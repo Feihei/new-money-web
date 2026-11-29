@@ -2,6 +2,7 @@
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { dateOf, HolidaySet, isDividendDay } from './calendar';
+import { CompanyLedgers, payCompanyDividends } from './company';
 import { buyPlan, dividendPerShare, recordPrice, sellPlan, stockTick } from './economy';
 import { Landing } from './landing';
 import { Msg, type TradeSide } from './msgs';
@@ -72,15 +73,19 @@ function advancePrices(w: World, rules: GameRules, set: StockSet): void {
   }
 }
 
-/** 每月 15 号分红：`floor(股价 × rate) × 股数`（公司真账那一半未移植）。 */
+/** 每月 15 号分红：有公司账的股票分当月真账（company.ts），其余回落到 `floor(股价 × rate) × 股数`。 */
 function payDividends(w: World, ledger: Ledger, session: GameSession, rules: GameRules): void {
   const today = dateOf(w.res(MarketClock).tick, session.epoch);
   if (!isDividendDay(today, rules.dividendDay)) return;
+  // 先发公司真账这一半（会扣钱、会破产），兜底那一半随后重新收一遍持股人
+  payCompanyDividends(w);
+  const ledgers = w.res(CompanyLedgers);
   const prices = new Map<string, number>();
   for (const [, id, price] of w.q2(StockId, StockPrice)) prices.set(id.value, price.value);
   for (const [player] of ledger.solvent()) {
     let total = 0;
     for (const [id, shares] of ledger.holdingsOf(player)) {
+      if (ledgers.find(id) !== undefined) continue;
       const price = prices.get(id);
       if (price === undefined) continue;
       total += dividendPerShare(price, rules) * shares;

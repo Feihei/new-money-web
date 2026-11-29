@@ -71,6 +71,8 @@ export interface MarketRow {
   name: string;
   price: number;
   held: number;
+  /** 公司当月净额（有门面的那几只）；`null` = 这家没账，分红走市场兜底。 */
+  net: number | null;
 }
 
 export interface MarketView {
@@ -313,6 +315,11 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       const line = el('div', 'market-row');
       line.appendChild(el('span', 'market-name', row.name));
       line.appendChild(el('span', 'market-price', row.price.toFixed(2)));
+      if (row.net !== null) {
+        line.appendChild(
+          el('span', 'market-net', `本月 ${row.net >= 0 ? '+' : '-'}${money(Math.abs(row.net))}`),
+        );
+      }
       line.appendChild(el('span', 'market-held', `持 ${row.held}`));
       const buy = el('button', 'btn tiny', '买');
       buy.disabled = !view.canTrade || row.price <= 0;

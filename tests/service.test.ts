@@ -9,7 +9,7 @@ import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { PendingDecision } from '../src/core/game/landing';
 import { Msg } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
-import { Detention, StockHoldings, TokenPosition } from '../src/core/game/player';
+import { Detention, Insured, StockHoldings, TokenPosition } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
 import { LastRoll } from '../src/core/game/turn';
@@ -81,7 +81,7 @@ function makeGame(seed = 7n): Game {
     epoch: new GameDate(2048, 1, 2),
   });
   const ev = new Events(app.world);
-  for (const t of [Msg.ServiceCharged, Msg.CashChanged, Msg.PlayerDetained, Msg.BuyOffered]) ev.track(t);
+  for (const t of [Msg.ServiceCharged, Msg.CashChanged, Msg.PlayerDetained, Msg.BuyOffered, Msg.InsuranceBought]) ev.track(t);
   return { app, board, ev, ...handles };
 }
 
@@ -280,12 +280,20 @@ describe('公司企业（B/C 型 + 董事长）', () => {
     expect(cashOf(g, p)).toBe(20_000 - 600);
   });
 
-  it('保险公司（保单）暂不收费：踩上去什么都不发生', () => {
+  it('保险公司收的是保费：摇出天数、原地不动、留下一张保单（P10d②）', () => {
     const g = makeGame();
     const w = g.app.world;
-    landAt(g, COMPANY_INSURE_TILE);
+    const p = landAt(g, COMPANY_INSURE_TILE);
+    const ins = g.ev.of(Msg.InsuranceBought)[0]!;
+    expect(ins.player).toBe(p);
+    expect(ins.stock).toBe('stock_003');
+    expect(ins.days).toBeGreaterThanOrEqual(1);
+    expect(ins.days).toBeLessThanOrEqual(4);
+    expect(ins.premium).toBe(300 * ins.days);
+    expect(cashOf(g, p)).toBe(20_000 - ins.premium);
+    expect(w.get(p, Insured)).toEqual(new Insured('stock_003', ins.days, 800));
+    expect(w.get(p, Detention)).toBeUndefined();
     expect(services(g)).toEqual([]);
     expect(w.res(PendingDecision).active()).toBeUndefined();
-    expect(cashOf(g, g.order.current()!)).toBe(20_000);
   });
 });

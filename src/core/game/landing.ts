@@ -230,7 +230,7 @@ export function detain(w: World, player: Entity, place: DetentionPlace, turns: n
 /**
  * 收一笔事件费：摇数（走服务子流）→ `assess` → 过结算管线 → 发凭据。
  * B 型（住店/转盘）付完还把人送进 `Away` —— 离场天数由账本身给。
- * 返回是否真的产生了这笔账（董事长免费、步行没油费都不产生）。
+ * 返回过完管线的这一笔（公司账要记它的实付额）；`undefined` ＝根本没产生这笔账。
  */
 export function billService(
   w: World,
@@ -238,16 +238,16 @@ export function billService(
   proto: FeePrototype,
   label: string,
   payee: Entity | null,
-): boolean {
+): Charge | undefined {
   const sides = sidesOf(proto);
   const roll = sides > 0 ? w.res(Rng).pickService(1, sides) : 0;
   const last = w.res(LastRoll).value;
   const steps = last && last.player === player ? last.steps : 0;
   const mount = w.get(player, Mount)?.value ?? 'Foot';
   const bill = assess(proto, roll, steps, mount);
-  if (!bill) return false;
+  if (!bill) return undefined;
   const done = w.res(Ledger).settle(new Charge({ kind: 'Service' }, player, payee, bill.base));
-  if (!done) return true;
+  if (!done) return undefined;
   w.send(Msg.ServiceCharged, {
     player,
     payee,
@@ -257,7 +257,7 @@ export function billService(
     stayDays: bill.stayDays,
   });
   if (bill.stayDays > 0) detain(w, player, 'Away', bill.stayDays);
-  return true;
+  return done;
 }
 
 /** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */

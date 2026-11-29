@@ -292,6 +292,31 @@ export interface ServiceCharged {
   stayDays: number;
 }
 
+/** 买下一张保单（P10d②）：投保天数与保费都写在凭据上。 */
+export interface InsuranceBought {
+  player: Entity;
+  stock: string;
+  days: number;
+  premium: number;
+}
+
+/** 保单赔付：公司账记负数，钱进被保人的钱包。 */
+export interface IndemnityPaid {
+  player: Entity;
+  stock: string;
+  days: number;
+  amount: number;
+}
+
+/** 公司分红的一笔：`perShare` 带符号（亏损月按比例扣钱），`profit` 是当月净额。 */
+export interface CompanyPayout {
+  stock: string;
+  player: Entity;
+  shares: number;
+  perShare: number;
+  profit: number;
+}
+
 // ===== 证券 =====
 
 export type TradeSide = 'Buy' | 'Sell';
@@ -365,6 +390,9 @@ export const Msg = {
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),
   ServiceCharged: defineMessage<ServiceCharged>('ServiceCharged'),
+  InsuranceBought: defineMessage<InsuranceBought>('InsuranceBought'),
+  IndemnityPaid: defineMessage<IndemnityPaid>('IndemnityPaid'),
+  CompanyPayout: defineMessage<CompanyPayout>('CompanyPayout'),
   StockPriceChanged: defineMessage<StockPriceChanged>('StockPriceChanged'),
   StockTraded: defineMessage<StockTraded>('StockTraded'),
   StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),

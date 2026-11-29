@@ -8,7 +8,7 @@ import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
 import { CardSet } from './cards';
-import { settleCompanyLanding } from './company';
+import { CompanyLedgers, insuranceClaimSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
@@ -113,6 +113,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new CouponBoxes());
   world.setRes(new Jackpot());
   world.setRes(new ArcadeDeal());
+  world.setRes(new CompanyLedgers());
   const fateCards = config.fateCards ?? new CardSet([]);
   world.setRes(fateCards);
   world.setRes(Decks.dealt(fateCards.cards.length, rng));
@@ -146,7 +147,10 @@ export function installCore(app: App): void {
     sys('advance_beat_clock', advanceBeatClockSystem).runIf(inBeat).runIf(notPaused).runIf(notHeld),
   );
 
-  app.addSystems(OnEnter(TurnPhase, 'TurnStart'), chain(sys('begin_turn', beginTurnSystem)));
+  app.addSystems(
+    OnEnter(TurnPhase, 'TurnStart'),
+    chain(sys('begin_turn', beginTurnSystem), sys('tick_insurance', tickInsuranceSystem)),
+  );
 
   app.addSystems(
     'Update',
@@ -172,6 +176,7 @@ export function installCore(app: App): void {
     sys('bail_op', bailOpSystem).runIf(notPaused),
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
+    sys('insurance_claim', insuranceClaimSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('minigame_score', minigameScoreSystem).runIf(inState(TurnPhase, 'WaitDecision')),
     sys('end_turn', endTurnSystem)

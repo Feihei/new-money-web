@@ -5,6 +5,7 @@ import { AtmAccess } from '../core/game/bank';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet } from '../core/game/cards';
+import { CompanyLedgers } from '../core/game/company';
 import { calcMaxLoan, estateValue, mortgageCashout } from '../core/game/economy';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
@@ -640,11 +641,13 @@ export class GameController {
     const humanTurn = handles.order.current() === this.human;
     const canTrade = phase(world) === 'WaitRoll' && humanTurn && halt.kind === 'Open';
     const held = new Map(ledger.holdingsOf(this.human));
+    const ledgers = world.res(CompanyLedgers);
     const rows = set.stocks.map((def) => ({
       id: def.id,
       name: def.name,
       price: ledger.stockPrice(def.id),
       held: held.get(def.id) ?? 0,
+      net: ledgers.find(def.id)?.net() ?? null,
     }));
     return {
       date: dateOf(clock.tick, handles.session.epoch).toString(),
@@ -784,6 +787,27 @@ export class GameController {
         } else {
           this.pushLog(`${this.nameOf(m.player)} 在「${m.label}」付了 ${money(m.amount)}`);
         }
+      },
+    );
+    add(Msg.InsuranceBought, (m: { player: Entity; stock: string; days: number; premium: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 向「${this.stockName(m.stock)}」投保 ${m.days} 天，保费 ${money(m.premium)}`,
+      ),
+    );
+    add(Msg.IndemnityPaid, (m: { player: Entity; stock: string; days: number; amount: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 获「${this.stockName(m.stock)}」保险赔付 ${money(m.amount)}（${m.days} 天）`,
+      ),
+    );
+    add(
+      Msg.CompanyPayout,
+      (m: { stock: string; player: Entity; shares: number; perShare: number; profit: number }) => {
+        const amount = m.perShare * m.shares;
+        this.pushLog(
+          m.profit >= 0
+            ? `「${this.stockName(m.stock)}」分红：${this.nameOf(m.player)} 持 ${m.shares} 股得 ${money(amount)}`
+            : `「${this.stockName(m.stock)}」亏损 ${money(-m.profit)}：${this.nameOf(m.player)} 持 ${m.shares} 股摊 ${money(-amount)}`,
+        );
       },
     );
     add(Msg.PlayerBankrupt, (m: { player: Entity }) => this.pushLog(`${this.nameOf(m.player)} 破产出局`));

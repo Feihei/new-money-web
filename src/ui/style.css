@@ -626,6 +626,14 @@ body {
   color: var(--dim);
 }
 
+.market-net {
+  text-align: right;
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .panel-note {
   min-height: 14px;
   font-size: 12px;

@@ -146,6 +146,15 @@ export type DetentionPlace = 'Jail' | 'Hospital' | 'Away';
 
 export type Term = { kind: 'Turns'; n: number } | { kind: 'UntilBailed' };
 
+/** 人寿保单（P10d②）：一天 = 自己的一个回合，与拘留/停留同一把尺。 */
+export class Insured {
+  constructor(
+    readonly insurer: string,
+    public daysLeft: number,
+    readonly indemnityPerDay: number,
+  ) {}
+}
+
 export class Detention {
   constructor(
     readonly place: DetentionPlace,
