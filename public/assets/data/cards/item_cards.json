@@ -1,0 +1,117 @@
+[
+  {
+    "id": "item_frame",
+    "type": "item",
+    "title": "陷害卡",
+    "desc": "指定一名对手，把他关进监狱 5 天",
+    "cost_points": 30,
+    "target": "player",
+    "effects": [{ "action": "detain", "place": "jail", "turns": 5 }]
+  },
+  {
+    "id": "item_insulate",
+    "type": "item",
+    "title": "免罪卡",
+    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 挡掉那一次「把人关起来」的事（坐牢／住院／出国），一张抵一次。停留、转向、乌龟、女巫的法术与踩到联合航空那一下都不吃它",
+    "cost_points": 20,
+    "passive": "forgive",
+    "effects": []
+  },
+  {
+    "id": "item_hike",
+    "type": "item",
+    "title": "涨价卡",
+    "desc": "指定一条街，五天内过路费加倍",
+    "cost_points": 40,
+    "target": "land",
+    "effects": [{ "action": "land_status", "status": "price_hike", "days": 5, "area": "street" }]
+  },
+  {
+    "id": "item_seal",
+    "type": "item",
+    "title": "查封卡",
+    "desc": "指定一条街，五天内不收租、也不能加盖（抵掉那条街上的涨价）",
+    "cost_points": 35,
+    "target": "land",
+    "effects": [{ "action": "land_status", "status": "sealed", "days": 5, "area": "street" }]
+  },
+  {
+    "id": "item_free",
+    "type": "item",
+    "title": "免费卡",
+    "desc": "不能主动使用，只能被动触发：一笔超过 2000（跟着物价一起涨）的过路费或罚款落到头上那一刻问你一次 —— 用掉就整笔免付，不用就照付而卡留在手里。手里两张也是同一问，答「用」只消耗一张。",
+    "cost_points": 45,
+    "passive": "free_pass",
+    "effects": []
+  },
+  {
+    "id": "item_grab",
+    "type": "item",
+    "title": "购地卡",
+    "desc": "挑一块还没有主人的地，按市价当场买下来 —— 不必走到那一格",
+    "cost_points": 30,
+    "target": "unowned_land",
+    "effects": [{ "action": "buy_land" }]
+  },
+  {
+    "id": "item_turn",
+    "type": "item",
+    "title": "转向卡",
+    "desc": "让自己或任一对手掉头：还是绕这一圈，只是倒着走（再转一次就转回来）",
+    "cost_points": 20,
+    "target": "anybody",
+    "effects": [{ "action": "reverse" }]
+  },
+  {
+    "id": "item_stay",
+    "type": "item",
+    "title": "停留卡",
+    "desc": "让自己或任一对手原地停留 1 回合 —— 轮到他时掷骰按钮会翻成「停留」，点下去这一回合就不走了（人还在场上，地照样收租）",
+    "cost_points": 20,
+    "target": "anybody",
+    "effects": [{ "action": "stay", "turns": 1 }]
+  },
+  {
+    "id": "item_turtle",
+    "type": "item",
+    "title": "乌龟卡",
+    "desc": "让自己或任一对手接下来 3 个回合只走 1 格 —— 人还在动、地照收租，只是走不远（骰面照记，P10 的按步数收费读的仍是骰子）",
+    "cost_points": 70,
+    "target": "anybody",
+    "effects": [{ "action": "move_cap", "turns": 3 }]
+  },
+  {
+    "id": "item_summon",
+    "type": "item",
+    "title": "请神符",
+    "desc": "把路上离自己最近的那位神请上身 —— 前后都算、好坏由不得你挑（请来的那位照做他上身那一刻该做的事）",
+    "cost_points": 50,
+    "effects": [{ "action": "summon_god" }]
+  },
+  {
+    "id": "item_banish",
+    "type": "item",
+    "title": "送神符",
+    "desc": "送走自己身上那位神（只能送自己的），身上带着的定时炸弹也一并送走",
+    "cost_points": 50,
+    "effects": [{ "action": "banish_god" }]
+  },
+  {
+    "id": "item_auction",
+    "type": "item",
+    "title": "拍卖卡",
+    "desc": "把别人手里的一块地强制上架：起拍是它此刻的身价（连上面的楼一起），全场轮流喊价而你在旁边看着 —— 谁拍下来，那笔钱归你",
+    "cost_points": 40,
+    "target": "land",
+    "effects": [{ "action": "auction" }]
+  },
+  {
+    "id": "item_shift",
+    "type": "item",
+    "title": "嫁祸卡",
+    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 把那一次「坐牢／住院／出国」或那一笔超过 2000（随物价水涨）的过路费与罚款，转给你点名的另一个人。免不掉的事也转不出去（不可免者不可转），而同一件事最多转一次：接住的那个人不能再往下转，但他的免罪与免费照样吃",
+    "cost_points": 45,
+    "passive": "shift",
+    "effects": []
+  }
+]

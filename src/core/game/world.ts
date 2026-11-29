@@ -1,0 +1,183 @@
+/** 对局装配与系统接线（world.rs + lib.rs 的切片）。 */
+import { App, chain, inState, sys, OnEnter } from '../ecs/app';
+import type { Entity, World } from '../ecs/world';
+import { Rng } from '../rng';
+import { ActiveBoard } from './active';
+import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
+import type { BoardDef } from './board';
+import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
+import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
+import { spawnLands } from './land';
+import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { TurnOrder } from './order';
+import { setPhase, TurnPhase } from './phase';
+import { defaultSetup, spawnPlayers, type GameSetup } from './player';
+import { GameRules } from './rules';
+import { GameSession } from './session';
+import { Ledger } from './settle';
+import { MarketClock, PriceHistory, StockId, StockPrice, StockSet } from './stock';
+import {
+  advanceBeatClockSystem,
+  beginTurnSystem,
+  endTurnSystem,
+  finishBeatSystem,
+  gameOverSystem,
+  inBeat,
+  LastRoll,
+  notHeld,
+  notPaused,
+  Paused,
+  PerformanceHold,
+  rollDiceSystem,
+  skipBeatSystem,
+  takeStaySystem,
+  updatePriceIndexSystem,
+} from './turn';
+import { advanceWalkClockSystem, BeatClock, walkStepSystem, WalkClock } from './walk';
+
+export interface GameConfig {
+  board: BoardDef;
+  seed: bigint;
+  setup?: GameSetup;
+  /** 覆盖起始资金；不设就用棋盘数据里的默认档。 */
+  startCash?: number;
+  rules?: GameRules;
+  /** 股票表；不设 = 盘上没有股市（开发夹具用）。 */
+  stocks?: StockSet;
+  /** 节假日表；不设 = 只有固定公历四条。 */
+  holidays?: HolidaySet;
+  /** 钉死开局日期；不设 = 2048 年随机一个月的 1 日。 */
+  epoch?: GameDate;
+}
+
+export interface GameHandles {
+  players: Entity[];
+  order: TurnOrder;
+  session: GameSession;
+  rules: GameRules;
+}
+
+/** 开局装配：校验数据、建地块与玩家、装资源，最后把状态指向 `TurnStart`。 */
+export function beginGame(world: World, config: GameConfig): GameHandles {
+  const errs = config.board.validate();
+  if (errs.length > 0) throw new Error(`棋盘校验失败：${errs.join('；')}`);
+  if (config.stocks) {
+    const stockErrs = config.stocks.validate();
+    if (stockErrs.length > 0) throw new Error(`股票表校验失败：${stockErrs.join('；')}`);
+  }
+  const holidayErrs = config.holidays?.validate() ?? [];
+  if (holidayErrs.length > 0) throw new Error(`节假日表校验失败：${holidayErrs.join('；')}`);
+
+  const board = config.board;
+  const rules = config.rules ?? new GameRules();
+  rules.startCash = config.startCash ?? board.startCash;
+
+  const active = new ActiveBoard(board);
+  for (const [id, e] of spawnLands(world, board)) active.lands.set(id, e);
+
+  const rng = new Rng(config.seed);
+  const epoch = config.epoch ?? new GameDate(EPOCH_YEAR, rng.pickEpochMonth(), 1);
+  const setup = config.setup ?? defaultSetup();
+  const players = spawnPlayers(world, rng, setup, rules.startCash, board.loopLen());
+
+  const stocks = config.stocks ?? new StockSet([]);
+  for (const def of stocks.stocks) {
+    world.spawn(new StockId(def.id), new StockPrice(def.base_price), new PriceHistory());
+  }
+
+  world.setRes(rules);
+  world.setRes(rng);
+  world.setRes(active);
+  world.setRes(stocks);
+  world.setRes(config.holidays ?? new HolidaySet());
+  world.setRes(new MarketClock());
+  world.setRes(new AtmAccess());
+  const order = new TurnOrder(players.slice());
+  world.setRes(order);
+  const session = new GameSession(config.seed, epoch);
+  world.setRes(session);
+  world.setRes(new Landing());
+  world.setRes(new PendingDecision());
+  world.setRes(new BeatClock());
+  world.setRes(new WalkClock());
+  world.setRes(new LastRoll());
+  world.setRes(new Paused(false));
+  world.setRes(new PerformanceHold(false));
+  world.setRes(new Ledger(world));
+
+  setPhase(world, 'TurnStart');
+  return { players, order, session, rules };
+}
+
+/** 把切片的 system 挂到 App 上（顺序与 Rust `lib.rs` 一致）。 */
+export function installCore(app: App): void {
+  app.initState(TurnPhase);
+
+  app.addSystems(
+    'First',
+    sys('advance_walk_clock', advanceWalkClockSystem)
+      .runIf(inState(TurnPhase, 'Walking'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('advance_beat_clock', advanceBeatClockSystem).runIf(inBeat).runIf(notPaused).runIf(notHeld),
+  );
+
+  app.addSystems(OnEnter(TurnPhase, 'TurnStart'), chain(sys('begin_turn', beginTurnSystem)));
+
+  app.addSystems(
+    'Update',
+    sys('roll_dice', rollDiceSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('take_stay', takeStaySystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('trade_request', tradeRequestSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('walk_step', walkStepSystem)
+      .runIf(inState(TurnPhase, 'Walking'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    // 排在 walk_step 之后：instant 规则下整个行走一帧走完，ATM 要在落格那一帧就位。
+    sys('grant_atm_access', grantAtmAccessSystem),
+    sys('bank_op', bankOpSystem).runIf(notPaused),
+    sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
+    sys('end_turn', endTurnSystem)
+      .runIf(inState(TurnPhase, 'TurnEnd'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    chain(sys('skip_beat', skipBeatSystem), sys('finish_beat', finishBeatSystem))
+      .runIf(inBeat)
+      .runIf(notPaused)
+      .runIf(notHeld),
+  );
+
+  app.addSystems(
+    OnEnter(TurnPhase, 'Landed'),
+    chain(
+      sys('classify_landing', classifyLandingSystem),
+      sys('settle_property', settlePropertyLanding),
+      sys('settle_bank', settleBankLanding),
+      sys('settle_market', settleMarketLanding),
+      sys('close_landing', closeLandingSystem),
+    ),
+  );
+
+  app.addSystems(
+    OnEnter(TurnPhase, 'TurnEnd'),
+    chain(
+      sys('market_tick', marketTickOnTurnEndSystem),
+      sys('month_end_interest', applyMonthEndInterestSystem),
+      sys('update_price_index', updatePriceIndexSystem),
+    ),
+  );
+
+  app.addSystems(OnEnter(TurnPhase, 'Over'), chain(sys('game_over', gameOverSystem)));
+}
+
+export { TurnPhase } from './phase';
+export type { TurnPhaseName } from './phase';

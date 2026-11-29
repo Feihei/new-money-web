@@ -1,0 +1,251 @@
+/** 落格分派与决策闭环（landing.rs + property.rs 的切片）。 */
+import type { SysFn } from '../ecs/app';
+import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
+import { Charge } from './charge';
+import type { TileKind } from './board';
+import { canUpgrade } from './economy';
+import type { LandView } from './economy';
+import { Msg, type Decision } from './msgs';
+import { TurnOrder } from './order';
+import { setPhase } from './phase';
+import { TokenPosition, Walker } from './player';
+import { GameRules } from './rules';
+import { Ledger } from './settle';
+import { BeatClock } from './walk';
+
+export type LandingDomain =
+  | 'Property'
+  | 'Bank'
+  | 'Market'
+  | 'Card'
+  | 'Coupon'
+  | 'Shop'
+  | 'Arcade'
+  | 'Lottery'
+  | 'Bail'
+  | 'Company'
+  | 'News'
+  | 'Magic'
+  | 'Nothing'
+  | 'Unimplemented';
+
+/** 「这格归谁结算」的唯一一张表：新增 `TileKind` 而不表态会在这里编译失败。 */
+export const DOMAIN_OF: Record<TileKind, LandingDomain> = {
+  property: 'Property',
+  bank: 'Bank',
+  stock: 'Market',
+  fate: 'Card',
+  card: 'Card',
+  coupon: 'Coupon',
+  shop: 'Shop',
+  arcade: 'Arcade',
+  lottery: 'Lottery',
+  jail: 'Bail',
+  hospital: 'Bail',
+  company: 'Company',
+  news: 'News',
+  magic: 'Magic',
+  neutral: 'Nothing',
+  road: 'Nothing',
+  god_deity: 'Unimplemented',
+  transport: 'Unimplemented',
+};
+
+/** 本帧落格的结算目标。 */
+export interface Landed {
+  player: Entity;
+  tile: number;
+  kind: TileKind;
+  domain: LandingDomain;
+  land: number | undefined;
+}
+
+export class Landing {
+  value: Landed | null = null;
+}
+
+/** 待决事项：窗口的种类与关于哪块地。 */
+export type Pending =
+  | { kind: 'Buy'; land: number }
+  | { kind: 'Upgrade'; land: number }
+  | { kind: 'RentNotice'; land: number }
+  | { kind: 'Card' }
+  | { kind: 'BankTeller' };
+
+export class PendingDecision {
+  player: Entity | null = null;
+  about: Pending | null = null;
+  /** 这一问来自落脚流水线（停留开出来的窗口为 false）。 */
+  fromLanding = true;
+
+  offer(player: Entity, about: Pending): void {
+    this.player = player;
+    this.about = about;
+    this.fromLanding = true;
+  }
+
+  offerWithinTurn(player: Entity, about: Pending): void {
+    this.player = player;
+    this.about = about;
+    this.fromLanding = false;
+  }
+
+  active(): [Entity, Pending] | undefined {
+    if (this.player === null || this.about === null) return undefined;
+    return [this.player, this.about];
+  }
+
+  clear(): void {
+    this.player = null;
+    this.about = null;
+    this.fromLanding = true;
+  }
+}
+
+export const classifyLandingSystem: SysFn = (w) => {
+  const landing = w.res(Landing);
+  landing.value = null;
+  const player = w.res(TurnOrder).current();
+  if (player === undefined || !w.has(player, Walker)) return;
+  const pos = w.get(player, TokenPosition);
+  if (!pos) return;
+  const tile = w.res(ActiveBoard).def.tile(pos.tile);
+  if (!tile) return;
+  landing.value = {
+    player,
+    tile: pos.tile,
+    kind: tile.kind,
+    domain: DOMAIN_OF[tile.kind],
+    land: tile.landId,
+  };
+};
+
+/** 踩到地产格：无主报价、自己报价升级、别人的地收租（切片未接服务费）。 */
+export const settlePropertyLanding: SysFn = (w) => {
+  const landing = w.res(Landing).value;
+  if (!landing || landing.domain !== 'Property' || landing.land === undefined) return;
+  const ledger = w.res(Ledger);
+  const view = ledger.view(landing.land);
+  const selfId = ledger.idOf(landing.player);
+  if (!view || selfId === undefined) return;
+  const pending = w.res(PendingDecision);
+
+  if (view.owner === null) {
+    pending.offer(landing.player, { kind: 'Buy', land: landing.land });
+    w.send(Msg.BuyOffered, { player: landing.player, land: landing.land });
+    return;
+  }
+  if (view.owner === selfId) {
+    offerOwnLand(w, ledger, landing.player, landing.land, view, true);
+    return;
+  }
+  const defLand = w.res(ActiveBoard).def.land(landing.land);
+  if (!defLand || defLand.landType === 'commercial') return;
+  const ownerEntity = ledger.holder(view.owner);
+  if (ownerEntity === undefined) return;
+  const rent = ledger.rentOf(landing.land);
+  if (rent <= 0) return;
+  const done = ledger.settle(
+    new Charge({ kind: 'Rent', land: landing.land }, landing.player, ownerEntity, rent),
+  );
+  if (!done) return;
+  w.send(Msg.RentDue, {
+    payer: landing.player,
+    owner: ownerEntity,
+    land: landing.land,
+    amount: done.amount,
+  });
+  pending.offer(landing.player, { kind: 'RentNotice', land: landing.land });
+};
+
+/** 站在自己的地上：住宅 → 升级报价（商业地建设/设施升级属于后续阶段）。 */
+export function offerOwnLand(
+  w: World,
+  ledger: Ledger,
+  player: Entity,
+  land: number,
+  view: LandView,
+  fromLanding: boolean,
+): boolean {
+  const def = w.res(ActiveBoard).def.land(land);
+  if (!def || def.landType === 'commercial') return false;
+  const pid = ledger.idOf(player);
+  if (pid === undefined) return false;
+  const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
+  if (!canUpgrade(view, pid, ledger.views(), cost, ledger.balance(player), w.res(GameRules))) {
+    return false;
+  }
+  const pending = w.res(PendingDecision);
+  if (fromLanding) pending.offer(player, { kind: 'Upgrade', land });
+  else pending.offerWithinTurn(player, { kind: 'Upgrade', land });
+  w.send(Msg.UpgradeOffered, { player, land, cost });
+  return true;
+}
+
+/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */
+export const closeLandingSystem: SysFn = (w) => {
+  setPhase(w, w.res(PendingDecision).active() ? 'WaitDecision' : 'TurnEnd');
+};
+
+/** 执行玩家的回答。只认被挂着的那位；语义由 `Pending` 决定。 */
+export const decisionSystem: SysFn = (w, rt) => {
+  const pending = w.res(PendingDecision);
+  const active = pending.active();
+  if (!active) return;
+  const [asked, about] = active;
+  let answer: Decision | undefined;
+  for (const a of rt.read(Msg.DecisionChosen)) {
+    if (a.player === asked) answer = a.action;
+  }
+  if (answer === undefined) return;
+
+  const ledger = w.res(Ledger);
+  let placed = false;
+  switch (about.kind) {
+    case 'Buy': {
+      if (answer === 'Acknowledge') return;
+      if (answer === 'Accept') {
+        const price = ledger.buy(asked, about.land);
+        if (price !== undefined) {
+          placed = true;
+          w.send(Msg.LandBought, { player: asked, land: about.land, price });
+        }
+      }
+      break;
+    }
+    case 'Upgrade': {
+      if (answer === 'Acknowledge') return;
+      if (answer === 'Accept') {
+        const newLevel = ledger.upgrade(asked, about.land);
+        if (newLevel !== undefined) {
+          placed = true;
+          w.send(Msg.LandUpgraded, { player: asked, land: about.land, newLevel });
+        }
+      }
+      break;
+    }
+    case 'RentNotice':
+    case 'Card':
+      break;
+    case 'BankTeller':
+      // 柜台是「办完」才关的窗口：另两个答复不关窗（与 Rust 的窗口类待决同一口径）。
+      if (answer !== 'Acknowledge') return;
+      break;
+    default: {
+      const never: never = about;
+      throw new Error(`unknown pending ${String(never)}`);
+    }
+  }
+
+  pending.clear();
+  const rules = w.res(GameRules);
+  if (placed && rules.placeBeat > 0) {
+    const beat = w.res(BeatClock);
+    beat.elapsed = 0;
+    beat.exit = 'TurnEnd';
+    setPhase(w, 'Placing');
+  } else {
+    setPhase(w, 'TurnEnd');
+  }
+};

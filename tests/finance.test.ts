@@ -1,0 +1,503 @@
+/** 银行与证券（bank.rs / market.rs）：ATM 资格、柜台窗口、行情 tick、分红与账本中性。 */
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { App, SystemRuntime } from '../src/core/ecs/app';
+import type { MessageType } from '../src/core/ecs/messages';
+import type { Entity, World } from '../src/core/ecs/world';
+import { ActiveBoard } from '../src/core/game/active';
+import { applyMonthEndInterestSystem, AtmAccess } from '../src/core/game/bank';
+import { parseBoard, type BoardDef } from '../src/core/game/board';
+import { dateOf, GameDate, HolidaySet } from '../src/core/game/calendar';
+import {
+  buyCost,
+  buyPlan,
+  depositInterest,
+  depositPlan,
+  dividendPerShare,
+  loanInterest,
+  loanPlan,
+  repayPlan,
+  sellPlan,
+  sellProceeds,
+  stockTick,
+  withdrawPlan,
+} from '../src/core/game/economy';
+import { Owner } from '../src/core/game/land';
+import { PendingDecision } from '../src/core/game/landing';
+import { marketTickOnTurnEndSystem, marketTrade, priceOf } from '../src/core/game/market';
+import { Msg } from '../src/core/game/msgs';
+import { phase, setPhase } from '../src/core/game/phase';
+import { BankBalance, Heading, StockHoldings, TokenPosition, Wallet } from '../src/core/game/player';
+import { GameRules } from '../src/core/game/rules';
+import { GameSession } from '../src/core/game/session';
+import { Ledger } from '../src/core/game/settle';
+import { MarketClock, StockId, StockPrice, StockSet } from '../src/core/game/stock';
+import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
+import { Rng } from '../src/core/rng';
+
+const readJson = (rel: string): unknown =>
+  JSON.parse(readFileSync(new URL(`../public/assets/data/${rel}`, import.meta.url), 'utf8'));
+
+const loadBoard = (name: string): BoardDef =>
+  parseBoard(readFileSync(new URL(`../public/assets/data/boards/${name}.json`, import.meta.url), 'utf8'));
+
+const loadStocks = (): StockSet => StockSet.fromJson(readJson('stocks/stocks.json'));
+const loadHolidays = (): HolidaySet => HolidaySet.fromJson(readJson('calendar/holidays.json'));
+
+class Events {
+  private cursors = new Map<unknown, number>();
+  private all = new Map<unknown, unknown[]>();
+
+  constructor(private readonly w: World) {}
+
+  track<T>(type: MessageType<T>): void {
+    if (!this.cursors.has(type)) this.cursors.set(type, 0);
+  }
+
+  collect(): void {
+    for (const [type, cursor] of this.cursors) {
+      const [msgs, next] = this.w.messages.read(type as MessageType<unknown>, cursor);
+      this.cursors.set(type, next);
+      const arr = this.all.get(type) ?? [];
+      arr.push(...msgs);
+      this.all.set(type, arr);
+    }
+  }
+
+  of<T>(type: MessageType<T>): T[] {
+    return (this.all.get(type) ?? []) as T[];
+  }
+}
+
+interface Game extends GameHandles {
+  app: App;
+  board: BoardDef;
+  ev: Events;
+}
+
+/** 默认钉在 2048-01-02（周四）—— tick 0 就开盘，且不是节假日。 */
+function makeGame(seed = 7n, epoch = new GameDate(2048, 1, 2)): Game {
+  const board = loadBoard('prototype');
+  const app = new App();
+  installCore(app);
+  const handles = beginGame(app.world, {
+    board,
+    seed,
+    rules: GameRules.instant(),
+    stocks: loadStocks(),
+    holidays: loadHolidays(),
+    epoch,
+  });
+  const ev = new Events(app.world);
+  for (const t of [
+    Msg.TurnStarted,
+    Msg.TurnEnded,
+    Msg.TileStepped,
+    Msg.PlayerArrived,
+    Msg.CashChanged,
+    Msg.BuyOffered,
+    Msg.RentDue,
+    Msg.PlayerBankrupt,
+    Msg.GameOver,
+    Msg.BankVisited,
+    Msg.BankOpDone,
+    Msg.StockTraded,
+    Msg.StockVisited,
+    Msg.StockPriceChanged,
+  ]) {
+    ev.track(t);
+  }
+  return { app, board, ev, ...handles };
+}
+
+function step(g: Game, n = 1): void {
+  for (let i = 0; i < n; i++) {
+    g.app.update();
+    g.ev.collect();
+  }
+}
+
+function landEntity(g: Game, land: number): Entity {
+  const e = g.app.world.res(ActiveBoard).lands.get(land);
+  if (e === undefined) throw new Error(`land ${land} missing`);
+  return e;
+}
+
+/** 把当前玩家挪到某格并把状态机推进到 Landed（与 turn_slice 同一套夹具）。 */
+function forceLanding(g: Game, player: Entity, tile: number): void {
+  g.app.world.get(player, TokenPosition)!.tile = tile;
+  setPhase(g.app.world, 'Landed');
+  step(g);
+}
+
+function autoplay(g: Game, targetTurns: number): void {
+  let sentRoll: string | null = null;
+  let sentDecision: string | null = null;
+  for (let i = 0; i < 4000 && g.session.turnCount < targetTurns; i++) {
+    const w = g.app.world;
+    const ph = phase(w);
+    if (ph === 'WaitRoll') {
+      const key = `${g.session.turnCount}:${g.order.current()}`;
+      if (sentRoll !== key) {
+        sentRoll = key;
+        w.send(Msg.RequestRoll, { player: g.order.current()!, dice: 0 });
+      }
+    } else if (ph === 'WaitDecision') {
+      const pending = w.res(PendingDecision).active();
+      if (pending) {
+        const [asked, about] = pending;
+        const key = `${g.session.turnCount}:${asked}:${about.kind}`;
+        if (sentDecision !== key) {
+          sentDecision = key;
+          const action =
+            about.kind === 'Buy' ? 'Accept' : about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+          w.send(Msg.DecisionChosen, { player: asked, action });
+        }
+      }
+    }
+    step(g);
+  }
+  expect(g.session.turnCount, 'autoplay 没有跑够回合').toBeGreaterThanOrEqual(targetTurns);
+}
+
+/** 把回合推下去，直到指定玩家进入 `WaitRoll`（落格窗口一律「办完 / 不买」）。 */
+function untilWaitRoll(g: Game, player: Entity): void {
+  for (let i = 0; i < 400; i++) {
+    const w = g.app.world;
+    const ph = phase(w);
+    if (ph === 'WaitRoll' && g.order.current() === player) return;
+    if (ph === 'WaitRoll') {
+      w.send(Msg.RequestRoll, { player: g.order.current()!, dice: 0 });
+    } else if (ph === 'WaitDecision') {
+      const active = w.res(PendingDecision).active();
+      if (active) {
+        const [asked, about] = active;
+        const action = about.kind === 'Buy' || about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+        w.send(Msg.DecisionChosen, { player: asked, action });
+      }
+    }
+    step(g);
+  }
+  throw new Error(`没有等到玩家 ${player} 的 WaitRoll`);
+}
+
+describe('银行/股票纯函数', () => {
+  it('存取借还的合法额', () => {
+    expect(depositPlan(100, 100)).toBe(100);
+    expect(depositPlan(101, 100)).toBeUndefined();
+    expect(depositPlan(0, 100)).toBeUndefined();
+    expect(withdrawPlan(100, 100)).toBe(100);
+    expect(withdrawPlan(101, 100)).toBeUndefined();
+    expect(loanPlan(100, 0, 100)).toBe(100);
+    expect(loanPlan(1, 100, 100)).toBeUndefined();
+    expect(repayPlan(500, 1000, 300)).toBe(300);
+    expect(repayPlan(500, 100, 300)).toBeUndefined();
+    expect(repayPlan(500, 1000, 0)).toBeUndefined();
+  });
+
+  it('利息向下取整', () => {
+    const rules = new GameRules();
+    expect(depositInterest(10_000, rules)).toBe(1_000);
+    expect(depositInterest(9_999, rules)).toBe(999);
+    expect(loanInterest(5_000, rules)).toBe(750);
+    expect(loanInterest(0, rules)).toBe(0);
+  });
+
+  it('买卖取整方向相反，买不满按钱折算', () => {
+    expect(buyCost(80, 10)).toBe(800);
+    expect(buyCost(80.5, 3)).toBe(242);
+    expect(sellProceeds(80.5, 3)).toBe(241);
+    expect(buyPlan(80, 20_000, 1_000)).toEqual([250, 20_000]);
+    expect(buyPlan(80, 100, 10)).toEqual([1, 80]);
+    expect(buyPlan(80, 79, 10)).toBeUndefined();
+    expect(sellPlan(80, 5, 10)).toEqual([5, 400]);
+    expect(sellPlan(80, 0, 10)).toBeUndefined();
+  });
+
+  it('股价波动落在区间内并四舍五入到分', () => {
+    const def = loadStocks().find('stock_001')!;
+    const rules = new GameRules();
+    const rng = new Rng(5n);
+    let price = def.base_price;
+    for (let i = 0; i < 40; i++) {
+      const [old, next] = stockTick(price, def, rng, rules);
+      expect(old).toBe(price);
+      expect(next).toBeGreaterThanOrEqual(def.price_floor);
+      expect(next).toBeLessThanOrEqual(def.price_ceiling);
+      expect(Math.abs(next * 100 - Math.round(next * 100))).toBeLessThan(1e-3);
+      price = next;
+    }
+    const tight = { ...def, price_floor: 10, price_ceiling: 100 };
+    expect(stockTick(99.99, tight, rng, rules)[1]).toBeLessThanOrEqual(100);
+  });
+});
+
+describe('ATM 资格', () => {
+  it('经过银行格就发卡：从 7 号格掷骰必过 8 号银行', () => {
+    const g = makeGame(5n);
+    const w = g.app.world;
+    const [p0, p1] = [g.players[0]!, g.players[1]!];
+    step(g);
+
+    w.get(p0, TokenPosition)!.tile = 7;
+    w.get(p0, Heading)!.value = 'Forward';
+    w.send(Msg.RequestRoll, { player: p0, dice: 0 });
+    step(g, 4);
+
+    expect(g.ev.of(Msg.TileStepped).some((s) => s.tile === 8)).toBe(true);
+    expect(w.res(AtmAccess).allows(p0)).toBe(true);
+    expect(w.res(AtmAccess).allows(p1)).toBe(false);
+  });
+
+  it('卡跟着人走：别人回合开始不清，自己回合开始才清', () => {
+    const g = makeGame(5n);
+    const w = g.app.world;
+    const [p0, p1] = [g.players[0]!, g.players[1]!];
+    step(g);
+
+    // 这里只测清除时点，发卡本身由上面那条用例覆盖
+    w.res(AtmAccess).player = p0;
+    untilWaitRoll(g, p1);
+    expect(g.order.current()).toBe(p1);
+    expect(w.res(AtmAccess).allows(p0)).toBe(true);
+
+    untilWaitRoll(g, p0);
+    expect(g.order.current()).toBe(p0);
+    expect(w.res(AtmAccess).allows(p0)).toBe(false);
+  });
+});
+
+describe('银行柜台', () => {
+  it('踩到银行格开柜台，存/取/借/还各走对那一列', () => {
+    const g = makeGame(3n);
+    const w = g.app.world;
+    const [p0, p1] = [g.players[0]!, g.players[1]!];
+    step(g);
+
+    // 柜台之前既无 ATM 也无窗口：静默拒绝
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 1_000 });
+    step(g);
+    expect(g.ev.of(Msg.BankOpDone)).toEqual([]);
+    expect(w.get(p0, Wallet)!.cash).toBe(20_000);
+
+    forceLanding(g, p0, 8);
+    expect(w.res(PendingDecision).active()).toEqual([p0, { kind: 'BankTeller' }]);
+    expect(g.ev.of(Msg.BankVisited)).toEqual([{ player: p0, deposit: 0, loan: 0 }]);
+    expect(phase(w)).toBe('Landed');
+
+    // 借的额度来自名下地块：徐家汇 3800 × 2.0 = 7600
+    w.get(landEntity(g, 3), Owner)!.id = 0;
+
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 5_000 });
+    step(g);
+    expect(w.get(p0, Wallet)!.cash).toBe(15_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(5_000);
+    expect(g.ev.of(Msg.BankOpDone).at(-1)).toEqual({ player: p0, op: 'Deposit', amount: 5_000 });
+
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Withdraw', amount: 2_000 });
+    step(g);
+    expect(w.get(p0, Wallet)!.cash).toBe(17_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(3_000);
+
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 7_000 });
+    step(g);
+    expect(w.get(p0, Wallet)!.cash).toBe(24_000);
+    expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
+
+    // 超限：累计负债 8000 > 7600 —— 静默拒绝，一分不动
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
+    step(g);
+    expect(w.get(p0, Wallet)!.cash).toBe(24_000);
+    expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
+    expect(g.ev.of(Msg.BankOpDone).length).toBe(3);
+
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 3_000 });
+    step(g);
+    expect(w.get(p0, Wallet)!.cash).toBe(21_000);
+    expect(w.get(p0, BankBalance)!.loan).toBe(4_000);
+
+    // 柜台只认被挂着的那一位
+    w.send(Msg.BankOpRequested, { player: p1, op: 'Deposit', amount: 1_000 });
+    step(g);
+    expect(w.get(p1, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p1, BankBalance)!.deposit).toBe(0);
+
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+    step(g);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+  });
+
+  it('还款多还的部分不收，没地产可贷额度为 0', () => {
+    const g = makeGame(3n);
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    step(g);
+    forceLanding(g, p0, 8);
+
+    w.get(p0, BankBalance)!.loan = 500;
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 5_000 });
+    step(g);
+    expect(w.get(p0, BankBalance)!.loan).toBe(0);
+    expect(w.get(p0, Wallet)!.cash).toBe(19_500);
+
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
+    step(g);
+    expect(w.get(p0, BankBalance)!.loan).toBe(0);
+    expect(w.get(p0, Wallet)!.cash).toBe(19_500);
+  });
+
+  it('月末结息进余额与负债，不走现金', () => {
+    const g = makeGame(7n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    w.get(p0, BankBalance)!.deposit = 10_000;
+    w.get(p0, BankBalance)!.loan = 5_000;
+
+    w.res(MarketClock).tick = 29; // 1 月 30 日
+    applyMonthEndInterestSystem(w, new SystemRuntime(w));
+    expect(w.get(p0, BankBalance)!.deposit).toBe(10_000);
+    expect(w.get(p0, BankBalance)!.loan).toBe(5_000);
+
+    w.res(MarketClock).tick = 30; // 1 月 31 日
+    applyMonthEndInterestSystem(w, new SystemRuntime(w));
+    expect(w.get(p0, BankBalance)!.deposit).toBe(11_000);
+    expect(w.get(p0, BankBalance)!.loan).toBe(5_750);
+    expect(w.messages.read(Msg.CashChanged, 0)[0]).toEqual([]);
+  });
+});
+
+describe('证券交易', () => {
+  it('掷骰前可买卖，掷骰后不受理，只认当前玩家', () => {
+    const g = makeGame(3n);
+    const w = g.app.world;
+    const [p0, p1] = [g.players[0]!, g.players[1]!];
+    step(g);
+
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 10 });
+    step(g);
+    expect(g.ev.of(Msg.StockTraded)).toEqual([
+      { player: p0, stock: 'stock_001', shares: 10, price: 80, side: 'Buy' },
+    ]);
+    expect(w.get(p0, Wallet)!.cash).toBe(19_200);
+    expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(10);
+
+    w.send(Msg.StockTradeRequested, { player: p1, stock: 'stock_001', side: 'Buy', shares: 10 });
+    step(g);
+    expect(w.get(p1, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p1, StockHoldings)!.get('stock_001')).toBe(0);
+    expect(g.ev.of(Msg.StockTraded).length).toBe(1);
+
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Sell', shares: 4 });
+    step(g);
+    expect(g.ev.of(Msg.StockTraded).at(-1)).toEqual({
+      player: p0,
+      stock: 'stock_001',
+      shares: 4,
+      price: 80,
+      side: 'Sell',
+    });
+    expect(w.get(p0, Wallet)!.cash).toBe(19_520);
+    expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(6);
+
+    w.send(Msg.RequestRoll, { player: p0, dice: 0 });
+    step(g, 3);
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Sell', shares: 2 });
+    step(g, 3);
+    expect(g.ev.of(Msg.StockTraded).length).toBe(2);
+    expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(6);
+  });
+
+  it('休市只挡股市：元旦与周末拒单，银行照办', () => {
+    const g = makeGame(3n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    step(g);
+
+    // tick 0 = 元旦，tick 3 = 1 月 4 日周六
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
+    step(g);
+    w.res(MarketClock).tick = 3;
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
+    step(g);
+    expect(g.ev.of(Msg.StockTraded)).toEqual([]);
+
+    // tick 5 = 1 月 6 日周一
+    w.res(MarketClock).tick = 5;
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
+    step(g);
+    expect(g.ev.of(Msg.StockTraded).length).toBe(1);
+
+    // 同一张休市表不挡银行：元旦也一样能存
+    forceLanding(g, p0, 8);
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 1_000 });
+    step(g);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(1_000);
+  });
+
+  it('每回合结束推一次行情，价格始终在区间内', () => {
+    const g = makeGame(17n);
+    autoplay(g, 8);
+    const w = g.app.world;
+    expect(w.res(MarketClock).tick).toBe(g.session.turnCount);
+    expect(g.ev.of(Msg.StockPriceChanged).length).toBeGreaterThan(0);
+    const set = loadStocks();
+    for (const def of set.stocks) {
+      const price = priceOf(w, def.id)!;
+      expect(price).toBeGreaterThanOrEqual(def.price_floor);
+      expect(price).toBeLessThanOrEqual(def.price_ceiling);
+    }
+  });
+
+  it('15 号按持股分红，用的是当天推完的新价', () => {
+    const g = makeGame(9n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    w.res(Ledger).setHoldings(p0, 'stock_001', 10);
+    // 钉住高价位，免得随机游走把股息压成 0（那是被测的另一件事）
+    for (const [, id, price] of w.q2(StockId, StockPrice)) {
+      if (id.value === 'stock_001') price.value = 300;
+    }
+
+    w.res(MarketClock).tick = 13; // 1 月 14 日
+    const rt = new SystemRuntime(w);
+    marketTickOnTurnEndSystem(w, rt);
+    expect(w.res(MarketClock).tick).toBe(14);
+    expect(dateOf(w.res(MarketClock).tick, g.session.epoch).toString()).toBe('2048-01-15');
+
+    const cash = w.messages.read(Msg.CashChanged, 0)[0];
+    const expected = dividendPerShare(priceOf(w, 'stock_001')!, w.res(GameRules)) * 10;
+    expect(expected).toBeGreaterThan(0);
+    expect(cash).toEqual([{ player: p0, delta: expected, balance: 20_000 + expected }]);
+    expect(w.get(p0, Wallet)!.cash).toBe(20_000 + expected);
+
+    marketTickOnTurnEndSystem(w, rt);
+    expect(w.messages.read(Msg.CashChanged, 0)[0].length).toBe(1);
+  });
+
+  it('存款/借款/买股都不改变净资产的指数', () => {
+    const g = makeGame(3n);
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    const ledger = w.res(Ledger);
+    expect(ledger.totalAssets()).toBe(40_000);
+
+    expect(ledger.deposit(p0, 5_000)).toBe(true);
+    expect(ledger.totalAssets()).toBe(40_000);
+    expect(ledger.indexFor(ledger.totalAssets())).toBe(1);
+    expect(ledger.withdraw(p0, 5_000)).toBe(true);
+    expect(ledger.totalAssets()).toBe(40_000);
+
+    // 直接塞一块地会凭空抬总数（它绕过了购买），之后每一笔交易都要中性
+    w.get(landEntity(g, 3), Owner)!.id = 0;
+    expect(ledger.totalAssets()).toBe(43_800);
+    expect(ledger.borrow(p0, 7_600)).toBe(true);
+    expect(ledger.totalAssets()).toBe(43_800);
+    expect(ledger.borrow(p0, 1)).toBe(false);
+
+    expect(marketTrade(w, ledger, p0, 'stock_001', 'Buy', 10)).toEqual([10, 80]);
+    expect(ledger.totalAssets()).toBe(43_800);
+    expect(ledger.deposit(p0, 1_000)).toBe(true);
+    expect(ledger.totalAssets()).toBe(43_800);
+    expect(w.res(GameSession).turnCount).toBe(0);
+  });
+});

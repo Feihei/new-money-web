@@ -1,0 +1,20 @@
+[package]
+name = "game_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "《暴富》表现层：窗口、等轴测渲染、UI、字体、音频、存档"
+
+[dependencies]
+# complex_script_segmentation：不开的话中文换行分词会每帧刷 ICU4X 错误（B0 spike 实测）
+bevy = { workspace = true, features = [
+    "system_font_discovery",
+    "complex_script_segmentation",
+] }
+bevy_egui = "0.43.1"
+game_core = { path = "../game_core" }
+# 游乐场（P7）那一手的布局随机：种子由规则层发下来，展开在这里 —— 表现层不碰规则层的流
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

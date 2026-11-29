@@ -1,0 +1,50 @@
+/** 地块组件（land.rs）：归属、等级、抵押与设施。 */
+import type { Entity, World } from '../ecs/world';
+import type { BoardDef, BuildingKind } from './board';
+
+export class LandTag {
+  constructor(readonly id: number) {}
+}
+
+export class Owner {
+  constructor(public id: number | null) {}
+}
+
+/** 建筑等级：0 = 空地，1..=5 = 建筑 Lv1..Lv5。 */
+export class BuildingLevel {
+  constructor(public level: number) {}
+}
+
+/** 抵押本金（0 = 没押）。 */
+export class Mortgaged {
+  constructor(public proceeds: number = 0) {}
+
+  held(): boolean {
+    return this.proceeds > 0;
+  }
+}
+
+export class Facility {
+  constructor(readonly kind: BuildingKind) {}
+}
+
+/** 收过几次租金（审计用）。 */
+export class RentLedger {
+  times = 0;
+}
+
+export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {
+  const lands = new Map<number, Entity>();
+  for (const l of board.lands) {
+    const comps: object[] = [
+      new LandTag(l.id),
+      new Owner(null),
+      new BuildingLevel(l.buildingKind ? 1 : 0),
+      new Mortgaged(0),
+      new RentLedger(),
+    ];
+    if (l.buildingKind) comps.push(new Facility(l.buildingKind));
+    lands.set(l.id, world.spawn(...comps));
+  }
+  return lands;
+}

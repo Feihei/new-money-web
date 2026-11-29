@@ -1,0 +1,228 @@
+/** 回合状态机（turn.rs 的切片）：轮转、掷骰、停留、收尾与拍子钟。 */
+import { Time } from '../ecs/app';
+import type { RunCond, SysFn } from '../ecs/app';
+import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
+import { AtmAccess } from './bank';
+import { priceIndex } from './economy';
+import { offerOwnLand, PendingDecision } from './landing';
+import { Msg } from './msgs';
+import { TurnOrder } from './order';
+import { setPhase, TurnPhase, phase } from './phase';
+import {
+  Bankrupt,
+  Detention,
+  Mount,
+  MoveCap,
+  PlayerTag,
+  StaySentence,
+  TokenPosition,
+  Walker,
+} from './player';
+import { GameRules } from './rules';
+import { Rng } from '../rng';
+import { GameSession } from './session';
+import { Ledger } from './settle';
+import { applyPlan, BeatClock, planWalk, rollStateOf, WalkClock } from './walk';
+
+export { TurnPhase } from './phase';
+export type { TurnPhaseName } from './phase';
+export { TurnOrder } from './order';
+
+export class Paused {
+  constructor(public value: boolean = false) {}
+}
+
+export class PerformanceHold {
+  constructor(public value: boolean = false) {}
+}
+
+/** 本回合掷出的骰面（落格收费要读它，`DiceRolled` 消息活不过整段行走）。 */
+export class LastRoll {
+  value: { player: Entity; steps: number } | null = null;
+}
+
+export const notPaused: RunCond = (w) => !(w.tryRes(Paused)?.value ?? false);
+export const notHeld: RunCond = (w) => !(w.tryRes(PerformanceHold)?.value ?? false);
+export const inBeat: RunCond = (w) => phase(w) === 'Rolling' || phase(w) === 'Placing';
+
+function isActiveMover(w: Parameters<RunCond>[0], e: Entity): boolean {
+  return w.has(e, Walker) && !w.has(e, Bankrupt);
+}
+
+/** 这一掷用几颗骰子：`0` = 按载具满载；选了就夹在 `1..=上限`。 */
+export function diceCount(requested: number, mount: Mount): number {
+  if (requested === 0) return mount.dice();
+  return Math.min(Math.max(requested, 1), mount.dice());
+}
+
+/** 回合开始：跳过被拘留的人、到期放人，否则进 `WaitRoll`。 */
+export const beginTurnSystem: SysFn = (w) => {
+  const order = w.res(TurnOrder);
+  const player = order.currentActive((e) => isActiveMover(w, e));
+  if (player === undefined) {
+    w.send(Msg.GameOver, { winner: null });
+    setPhase(w, 'Over');
+    return;
+  }
+  // ATM 活到**持有人自己的**下一回合开始；别人回合开始不清。
+  const atm = w.tryRes(AtmAccess);
+  if (atm && atm.player === player) atm.player = null;
+  const pos = w.get(player, TokenPosition);
+  const held = w.get(player, Detention);
+  if (held) {
+    if (held.term.kind === 'UntilBailed') {
+      w.send(Msg.TurnStarted, { player });
+      w.send(Msg.DetentionSkipped, { player, place: held.place, left: null });
+      setPhase(w, 'TurnEnd');
+      return;
+    }
+    if (held.term.n > 1) {
+      const left = held.term.n - 1;
+      w.set(player, new Detention(held.place, { kind: 'Turns', n: left }));
+      w.send(Msg.TurnStarted, { player });
+      w.send(Msg.DetentionSkipped, { player, place: held.place, left });
+      setPhase(w, 'TurnEnd');
+      return;
+    }
+    w.remove(player, Detention);
+    if (pos) w.send(Msg.DetentionLifted, { player, place: held.place, junction: pos.tile });
+  }
+  w.send(Msg.TurnStarted, { player });
+  setPhase(w, 'WaitRoll');
+};
+
+/** 把这一回合用在「原地停留」上（点了才生效，可顺带在自家地上加盖）。 */
+export const takeStaySystem: SysFn = (w, rt) => {
+  const current = w.res(TurnOrder).current();
+  if (current === undefined) return;
+  let asked = false;
+  for (const r of rt.read(Msg.RequestStay)) asked ||= r.player === current;
+  if (!asked) return;
+  const sentence = w.get(current, StaySentence);
+  if (!sentence) return;
+  if (sentence.turnsLeft > 1) {
+    sentence.turnsLeft -= 1;
+    w.send(Msg.StaySkipped, { player: current, turnsLeft: sentence.turnsLeft });
+  } else {
+    w.remove(current, StaySentence);
+    w.send(Msg.StayLifted, { player: current });
+  }
+  const ledger = w.res(Ledger);
+  const offered = offerHere(w, ledger, current);
+  setPhase(w, offered ? 'WaitDecision' : 'TurnEnd');
+};
+
+function offerHere(w: World, ledger: Ledger, player: Entity): boolean {
+  const pending = w.res(PendingDecision);
+  if (pending.active() !== undefined) return false;
+  const pos = w.get(player, TokenPosition);
+  if (!pos) return false;
+  const land = w.res(ActiveBoard).def.landForTile(pos.tile);
+  if (!land) return false;
+  const view = ledger.view(land.id);
+  const me = ledger.idOf(player);
+  if (!view || me === undefined || view.owner !== me) return false;
+  return offerOwnLand(w, ledger, player, land.id, view, false);
+}
+
+/** 掷骰并定下本次移动（逻辑位置此刻即指向终点）。 */
+export const rollDiceSystem: SysFn = (w, rt) => {
+  const current = w.res(TurnOrder).current();
+  if (current === undefined) return;
+  let asked = false;
+  let wanted = 0;
+  for (const r of rt.read(Msg.RequestRoll)) {
+    if (r.player === current) {
+      asked = true;
+      wanted = r.dice;
+    }
+  }
+  if (!asked) return;
+  const st = rollStateOf(w, current);
+  if (!st) return;
+  if (w.has(current, StaySentence)) return;
+
+  const from = st.pos.tile;
+  const mount = w.get(current, Mount) ?? new Mount();
+  const dice = diceCount(wanted, mount);
+  const faces: number[] = [0, 0, 0];
+  const rng = w.res(Rng);
+  for (let i = 0; i < dice; i++) faces[i] = rng.rollDie();
+  const rolled = faces.slice(0, dice).reduce((a, b) => a + b, 0);
+
+  const cap = w.get(current, MoveCap);
+  const plan = planWalk(w.res(ActiveBoard).def, from, st.heading.value, rolled, cap?.turnsLeft);
+  w.res(LastRoll).value = { player: current, steps: plan.rolled };
+  applyPlan(
+    w,
+    { pos: st.pos, queue: st.queue, from },
+    plan,
+    { player: current, dice, faces, tumble: true },
+  );
+  if (cap) {
+    const left = plan.capLeft ?? 0;
+    if (left === 0) w.remove(current, MoveCap);
+    else cap.turnsLeft = left;
+    w.send(Msg.MoveCapped, { player: current, rolled: plan.rolled, moved: plan.moved, turnsLeft: left });
+  }
+};
+
+/** 回合收尾：先问「还剩几个玩家」（终局），再问「下一个是谁」（轮转）。 */
+export const endTurnSystem: SysFn = (w) => {
+  const order = w.res(TurnOrder);
+  const player = order.current();
+  if (player === undefined) return;
+  w.send(Msg.TurnEnded, { player });
+  w.res(GameSession).turnCount += 1;
+
+  let living = 0;
+  let winner: Entity | null = null;
+  for (const [e] of w.q1(Walker)) {
+    if (!w.has(e, PlayerTag) || w.has(e, Bankrupt)) continue;
+    living += 1;
+    winner ??= e;
+  }
+  if (living <= 1) {
+    w.send(Msg.GameOver, { winner });
+    setPhase(w, 'Over');
+    return;
+  }
+  order.advanceToActive((e) => isActiveMover(w, e));
+  setPhase(w, 'TurnStart');
+};
+
+/** 每个回合结束重算物价指数（分子按上一回合的指数折价地产）。 */
+export const updatePriceIndexSystem: SysFn = (w) => {
+  const ledger = w.res(Ledger);
+  const session = w.res(GameSession);
+  session.priceIndex = priceIndex(ledger.totalAssets(), ledger.initialAssets());
+};
+
+export const advanceBeatClockSystem: SysFn = (w) => {
+  w.res(BeatClock).elapsed += w.res(Time).delta;
+};
+
+/** 拍子的自然出口：钟走完规则给的时长，就去开拍时写下的那个出口。 */
+export const finishBeatSystem: SysFn = (w) => {
+  const now = phase(w);
+  const rules = w.res(GameRules);
+  const dur = now === 'Rolling' ? rules.diceBeat : now === 'Placing' ? rules.placeBeat : null;
+  if (dur === null) return;
+  const clock = w.res(BeatClock);
+  if (clock.elapsed >= dur) setPhase(w, clock.exit);
+};
+
+/** 玩家单击跳过这一拍：只认当前回合玩家。 */
+export const skipBeatSystem: SysFn = (w, rt) => {
+  const current = w.res(TurnOrder).current();
+  if (current === undefined) return;
+  let asked = false;
+  for (const r of rt.read(Msg.RequestSkip)) asked ||= r.player === current;
+  if (asked) setPhase(w, w.res(BeatClock).exit);
+};
+
+export const gameOverSystem: SysFn = (w) => {
+  const session = w.res(GameSession);
+  console.info(`对局结束：${session.turnCount} 回合（种子 ${session.seed.toString()}）`);
+};

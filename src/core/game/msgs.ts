@@ -1,0 +1,237 @@
+/** 规则层消息：形状与 `game_core/src/msg.rs` 一一对应（字段名改驼峰）。 */
+import { defineMessage } from '../ecs/messages';
+import type { Entity } from '../ecs/world';
+import type { LandId, TileIndex } from '../ids';
+import type { DetentionPlace } from './player';
+
+export interface TurnStarted {
+  player: Entity;
+}
+
+export interface TurnEnded {
+  player: Entity;
+}
+
+/** 掷骰意图。`dice` 是玩家选的颗数（0 = 按载具满载）。 */
+export interface RequestRoll {
+  player: Entity;
+  dice: number;
+}
+
+/** 「这一回合原地停留」（停留卡）。 */
+export interface RequestStay {
+  player: Entity;
+}
+
+/** 单击跳过当前过场拍子。 */
+export interface RequestSkip {
+  player: Entity;
+}
+
+export interface DiceRolled {
+  player: Entity;
+  /** 骰面点数（乌龟卡夹步不改它）。 */
+  steps: number;
+  dice: number;
+  /** 每颗骰子的面，只有前 `dice` 个有效。 */
+  faces: number[];
+  from: TileIndex;
+  /** 不截断时本该落到的格。 */
+  to: TileIndex;
+  /** 「摇」出来的吗（遥控骰子为 false，不进 `Rolling`）。 */
+  tumble: boolean;
+}
+
+export interface WalkStarted {
+  player: Entity;
+  steps: number;
+  from: TileIndex;
+  to: TileIndex;
+}
+
+export interface TileStepped {
+  player: Entity;
+  tile: TileIndex;
+}
+
+export interface PlayerArrived {
+  player: Entity;
+  from: TileIndex;
+  to: TileIndex;
+}
+
+export interface GameOver {
+  winner: Entity | null;
+}
+
+export interface CashChanged {
+  player: Entity;
+  delta: number;
+  balance: number;
+}
+
+export interface PointsChanged {
+  player: Entity;
+  delta: number;
+  balance: number;
+}
+
+export interface PlayerBankrupt {
+  player: Entity;
+  unpaid: number;
+}
+
+export interface BuyOffered {
+  player: Entity;
+  land: LandId;
+}
+
+export interface LandBought {
+  player: Entity;
+  land: LandId;
+  price: number;
+}
+
+export interface UpgradeOffered {
+  player: Entity;
+  land: LandId;
+  cost: number;
+}
+
+export interface LandUpgraded {
+  player: Entity;
+  land: LandId;
+  newLevel: number;
+}
+
+export interface RentDue {
+  payer: Entity;
+  owner: Entity;
+  land: LandId;
+  amount: number;
+}
+
+export interface StaySkipped {
+  player: Entity;
+  turnsLeft: number;
+}
+
+export interface StayLifted {
+  player: Entity;
+}
+
+export interface DetentionSkipped {
+  player: Entity;
+  place: DetentionPlace;
+  /** `null` = 身上那条是笼子而不是钟（等保释）。 */
+  left: number | null;
+}
+
+export interface DetentionLifted {
+  player: Entity;
+  place: DetentionPlace;
+  junction: TileIndex;
+}
+
+export interface MoveCapped {
+  player: Entity;
+  rolled: number;
+  moved: number;
+  turnsLeft: number;
+}
+
+export interface DecisionChosen {
+  player: Entity;
+  action: Decision;
+}
+
+export type Decision = 'Accept' | 'Decline' | 'Acknowledge';
+
+// ===== 银行 =====
+
+export type BankOp = 'Deposit' | 'Withdraw' | 'Borrow' | 'Repay';
+
+/** 踩到银行格：柜台开起来，带上此刻的存贷余额供 HUD 显示。 */
+export interface BankVisited {
+  player: Entity;
+  deposit: number;
+  loan: number;
+}
+
+export interface BankOpRequested {
+  player: Entity;
+  op: BankOp;
+  amount: number;
+}
+
+/** 已办成的一笔；`amount` 是实际过手额，被拒的不发这条。 */
+export interface BankOpDone {
+  player: Entity;
+  op: BankOp;
+  amount: number;
+}
+
+// ===== 证券 =====
+
+export type TradeSide = 'Buy' | 'Sell';
+
+export interface StockPriceChanged {
+  stock: string;
+  old: number;
+  new: number;
+}
+
+export interface StockTraded {
+  player: Entity;
+  stock: string;
+  shares: number;
+  price: number;
+  side: TradeSide;
+}
+
+/** 只在 `WaitRoll`（掷骰之前）受理，且只认当前回合玩家。 */
+export interface StockTradeRequested {
+  player: Entity;
+  stock: string;
+  side: TradeSide;
+  shares: number;
+}
+
+/** 踩到证券格：只报到，行情已经改到每回合结束推进。 */
+export interface StockVisited {
+  player: Entity;
+}
+
+export const Msg = {
+  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
+  TurnEnded: defineMessage<TurnEnded>('TurnEnded'),
+  RequestRoll: defineMessage<RequestRoll>('RequestRoll'),
+  RequestStay: defineMessage<RequestStay>('RequestStay'),
+  RequestSkip: defineMessage<RequestSkip>('RequestSkip'),
+  DiceRolled: defineMessage<DiceRolled>('DiceRolled'),
+  WalkStarted: defineMessage<WalkStarted>('WalkStarted'),
+  TileStepped: defineMessage<TileStepped>('TileStepped'),
+  PlayerArrived: defineMessage<PlayerArrived>('PlayerArrived'),
+  GameOver: defineMessage<GameOver>('GameOver'),
+  CashChanged: defineMessage<CashChanged>('CashChanged'),
+  PointsChanged: defineMessage<PointsChanged>('PointsChanged'),
+  PlayerBankrupt: defineMessage<PlayerBankrupt>('PlayerBankrupt'),
+  BuyOffered: defineMessage<BuyOffered>('BuyOffered'),
+  LandBought: defineMessage<LandBought>('LandBought'),
+  UpgradeOffered: defineMessage<UpgradeOffered>('UpgradeOffered'),
+  LandUpgraded: defineMessage<LandUpgraded>('LandUpgraded'),
+  RentDue: defineMessage<RentDue>('RentDue'),
+  StaySkipped: defineMessage<StaySkipped>('StaySkipped'),
+  StayLifted: defineMessage<StayLifted>('StayLifted'),
+  DetentionSkipped: defineMessage<DetentionSkipped>('DetentionSkipped'),
+  DetentionLifted: defineMessage<DetentionLifted>('DetentionLifted'),
+  MoveCapped: defineMessage<MoveCapped>('MoveCapped'),
+  DecisionChosen: defineMessage<DecisionChosen>('DecisionChosen'),
+  BankVisited: defineMessage<BankVisited>('BankVisited'),
+  BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
+  BankOpDone: defineMessage<BankOpDone>('BankOpDone'),
+  StockPriceChanged: defineMessage<StockPriceChanged>('StockPriceChanged'),
+  StockTraded: defineMessage<StockTraded>('StockTraded'),
+  StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),
+  StockVisited: defineMessage<StockVisited>('StockVisited'),
+} as const;

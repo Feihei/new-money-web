@@ -1,0 +1,25 @@
+{
+  "name": "new-money-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "《暴富》Web 版：TS 规则层 + three.js 表现层 + DOM 界面",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^4.1.12"
+  }
+}

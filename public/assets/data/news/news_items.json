@@ -1,0 +1,121 @@
+[
+	{
+		"id": "news_001",
+		"title": "财政补贴发放",
+		"desc": "每个在场玩家进账 $1500",
+		"scope": "everyone",
+		"effects": [{"action": "add_cash", "amount": 1500}]
+	},
+	{
+		"id": "news_002",
+		"title": "稽查现金大户",
+		"desc": "手上现金最多的一位付出 $3000",
+		"scope": {"one": "richest"},
+		"effects": [{"action": "deduct_cash", "amount": 3000}]
+	},
+	{
+		"id": "news_003",
+		"title": "街头劫案",
+		"desc": "随机另一位玩家付出 $2000 —— 挨打的不是踩格的人",
+		"scope": {"one": "random_other"},
+		"effects": [{"action": "deduct_cash", "amount": 2000}]
+	},
+	{
+		"id": "news_004",
+		"title": "外星人攻打地球",
+		"desc": "播报者脚下那一整条街的建筑被夷为平地，土地一并收回",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": "street"}]
+	},
+	{
+		"id": "news_005",
+		"title": "山洪爆发土地流失",
+		"desc": "播报者脚下这一带（前后各一格）的房屋与土地一起没了",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": {"nearby": {"span": 1}}}]
+	},
+	{
+		"id": "news_006",
+		"title": "这一带地价调涨",
+		"desc": "播报者脚下那一整条街租金翻倍，5 个回合之后自己失效",
+		"scope": "around",
+		"effects": [{"action": "land_status", "status": "price_hike", "days": 5, "area": "street"}]
+	},
+	{
+		"id": "news_007",
+		"title": "地价税开征",
+		"desc": "每个在场玩家按名下地产现值的 5% 补缴地价税",
+		"scope": "everyone",
+		"effects": [{"action": "levy", "basis": "land_value", "percent": 5}]
+	},
+	{
+		"id": "news_008",
+		"title": "所得税申报",
+		"desc": "每个在场玩家按手上现金的 10% 缴所得税",
+		"scope": "everyone",
+		"effects": [{"action": "levy", "basis": "cash", "percent": 10}]
+	},
+	{
+		"id": "news_009",
+		"title": "表扬第一大地主",
+		"desc": "名下地产最多的一位领走 $3000 奖金；场上还没人买到地时，这一条谁都不点名",
+		"scope": {"one": "landlord"},
+		"effects": [{"action": "add_cash", "amount": 3000}]
+	},
+	{
+		"id": "news_010",
+		"title": "豪雨袭城",
+		"desc": "走路的那几位原地停留 1 回合 —— 开车的不受影响",
+		"scope": {"everyone_if": "on_foot"},
+		"effects": [{"action": "stay", "turns": 1}]
+	},
+	{
+		"id": "news_011",
+		"title": "交通堵塞",
+		"desc": "开车的那几位原地停留 1 回合 —— 走路的反而照常前进",
+		"scope": {"everyone_if": "riding"},
+		"effects": [{"action": "stay", "turns": 1}]
+	},
+	{
+		"id": "news_012",
+		"title": "医院传出好消息",
+		"desc": "所有住院的人立刻出院，从那条分支的接入点继续走",
+		"scope": {"everyone_if": {"detained": "hospital"}},
+		"effects": [{"action": "release", "place": "hospital"}]
+	},
+	{
+		"id": "news_013",
+		"title": "公有土地公开拍卖",
+		"desc": "播报者脚下那一整条街还没有主人的地一块块挂牌竞价，所得归银行——有主的地不在名单上",
+		"scope": "around",
+		"effects": [{"action": "auction", "area": "street"}]
+	},
+	{
+		"id": "news_014",
+		"title": "政府强制征收",
+		"desc": "播报者脚下最近那一块地房屋同灭、土地收回，业主拿不到一分补偿",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": "one"}]
+	},
+	{
+		"id": "news_015",
+		"title": "这一带地价调跌",
+		"desc": "播报者脚下那一整条街的过路费减半 5 天——与「这一带地价调涨」互为抵消，后播的那条盖掉前一条",
+		"scope": "around",
+		"effects": [{"action": "land_status", "status": "price_drop", "days": 5, "area": "street"}]
+	},
+	{
+		"id": "news_016",
+		"title": "股市临时停牌",
+		"desc": "接下来 3 天股市不开盘：下单不受理、行情也不往前走，价格冻在停牌那一刻（分红照发）",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "suspend", "what": "stock_market", "days": 3}]
+	},
+	{
+		"id": "news_017",
+		"title": "银行停止放款",
+		"desc": "接下来 3 天银行不受理新贷款——存款、取款与还款照办，欠着的钱不会因为这条新闻变成逾期",
+		"scope": {"institution": "bank"},
+		"effects": [{"action": "suspend", "what": "bank", "days": 3}]
+	}
+]

@@ -1,0 +1,584 @@
+/** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
+import type { BankOp, Decision, TradeSide } from '../core/game/msgs';
+import type { TurnPhaseName } from '../core/game/phase';
+import { clear, cssColor, el, money } from './dom';
+
+export interface BoardOption {
+  id: string;
+  label: string;
+  note: string;
+}
+
+export interface CharacterOption {
+  name: string;
+  color: string;
+  quote: string;
+}
+
+export interface SetupResult {
+  boardId: string;
+  playerCount: number;
+}
+
+const PHASE_LABEL: Record<TurnPhaseName, string> = {
+  Boot: '启动',
+  TurnStart: '回合开始',
+  WaitRoll: '等待掷骰',
+  Rolling: '掷骰中',
+  Walking: '行走中',
+  Halted: '受阻',
+  Landed: '落格',
+  WaitDecision: '待决定',
+  Placing: '落定',
+  TurnEnd: '回合结束',
+  Over: '对局结束',
+};
+
+export interface HudPlayer {
+  id: number;
+  name: string;
+  color: string;
+  cash: number;
+  points: number;
+  lands: number;
+  current: boolean;
+  bankrupt: boolean;
+  ai: boolean;
+}
+
+/** 银行四项读数：柜台模态与 ATM 浮层共用。 */
+export interface BankView {
+  cash: number;
+  deposit: number;
+  loan: number;
+  maxLoan: number;
+}
+
+export interface MarketRow {
+  id: string;
+  name: string;
+  price: number;
+  held: number;
+}
+
+export interface MarketView {
+  date: string;
+  open: boolean;
+  why?: string;
+  canTrade: boolean;
+  rows: MarketRow[];
+}
+
+export type HudModal =
+  | { kind: 'Buy'; land: string; price: number; cash: number }
+  | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
+  | { kind: 'Rent'; payer: string; owner: string; land: string; amount: number }
+  | { kind: 'Bank'; bank: BankView }
+  | { kind: 'Card'; text: string };
+
+export interface HudState {
+  turn: number;
+  phase: TurnPhaseName;
+  priceIndex: number;
+  players: HudPlayer[];
+  canRoll: boolean;
+  rollLabel: string;
+  hint: string;
+  dice: { faces: number[]; steps: number } | null;
+  log: string[];
+  modal: HudModal | null;
+  /** 真人手里有 ATM 卡时的浮层读数；柜台开着时为 `null`（同一批操作在模态里）。 */
+  atm: BankView | null;
+  market: MarketView | null;
+  over: { winner: string | null } | null;
+}
+
+export interface HudCallbacks {
+  onRoll(): void;
+  onAnswer(action: Decision): void;
+  onBankOp(op: BankOp, amount: number): void;
+  onTrade(stock: string, side: TradeSide, shares: number): void;
+  onRestart(): void;
+  onMenu(): void;
+}
+
+export function createMenu(onNew: () => void): HTMLElement {
+  const root = el('div', 'screen menu');
+  const card = el('div', 'menu-card');
+  card.appendChild(el('div', 'menu-title', '暴富'));
+  card.appendChild(el('div', 'menu-sub', 'Web 移植版 · 垂直切片'));
+
+  const start = el('button', 'btn primary big', '新游戏');
+  start.addEventListener('click', onNew);
+  card.appendChild(start);
+
+  const cont = el('button', 'btn big', '继续游戏');
+  cont.disabled = true;
+  cont.title = '存档尚未接入';
+  card.appendChild(cont);
+
+  card.appendChild(el('div', 'menu-foot', '规则层 TypeScript · 表现层 three.js · 数据与 Bevy 版同源'));
+  root.appendChild(card);
+  return root;
+}
+
+export function createSetup(
+  boards: readonly BoardOption[],
+  characters: readonly CharacterOption[],
+  onStart: (result: SetupResult) => void,
+  onBack: () => void,
+): { root: HTMLElement; setBusy(busy: boolean): void; setError(text: string): void } {
+  let boardId = boards[0]?.id ?? 'prototype';
+  let playerCount = 2;
+
+  const root = el('div', 'screen setup');
+  const panel = el('div', 'setup-panel');
+  panel.appendChild(el('div', 'panel-title', '对局设置'));
+
+  const boardLabel = el('div', 'field-label', '地图');
+  panel.appendChild(boardLabel);
+  const boardRow = el('div', 'board-row');
+  const boardButtons = boards.map((b) => {
+    const btn = el('button', 'board-option');
+    btn.appendChild(el('div', 'board-name', b.label));
+    btn.appendChild(el('div', 'board-note', b.note));
+    btn.addEventListener('click', () => {
+      boardId = b.id;
+      refresh();
+    });
+    boardRow.appendChild(btn);
+    return { btn, id: b.id };
+  });
+  panel.appendChild(boardRow);
+
+  panel.appendChild(el('div', 'field-label', '玩家'));
+  const countRow = el('div', 'count-row');
+  const countButtons = [2, 3, 4].map((n) => {
+    const btn = el('button', 'count-option', `${n} 人`);
+    btn.addEventListener('click', () => {
+      playerCount = n;
+      refresh();
+    });
+    countRow.appendChild(btn);
+    return { btn, n };
+  });
+  panel.appendChild(countRow);
+
+  const roster = el('div', 'roster');
+  panel.appendChild(roster);
+
+  const error = el('div', 'setup-error');
+  panel.appendChild(error);
+
+  const actions = el('div', 'setup-actions');
+  const back = el('button', 'btn', '返回');
+  back.addEventListener('click', onBack);
+  const start = el('button', 'btn primary', '开始对局');
+  start.addEventListener('click', () => onStart({ boardId, playerCount }));
+  actions.append(back, start);
+  panel.appendChild(actions);
+  root.appendChild(panel);
+
+  function refresh(): void {
+    for (const { btn, id } of boardButtons) btn.classList.toggle('selected', id === boardId);
+    for (const { btn, n } of countButtons) btn.classList.toggle('selected', n === playerCount);
+    clear(roster);
+    characters.slice(0, playerCount).forEach((c, i) => {
+      const chip = el('div', 'roster-chip');
+      const dot = el('span', 'dot');
+      dot.style.background = c.color;
+      chip.appendChild(dot);
+      chip.appendChild(el('span', 'roster-name', c.name));
+      chip.appendChild(el('span', 'roster-tag', i === 0 ? '真人' : '电脑'));
+      chip.title = c.quote;
+      roster.appendChild(chip);
+    });
+    if (characters.length < playerCount) {
+      roster.appendChild(el('div', 'dim', '角色表不足，将重复使用可用角色'));
+    }
+  }
+
+  refresh();
+
+  return {
+    root,
+    setBusy(busy: boolean) {
+      start.disabled = busy;
+      start.textContent = busy ? '载入中…' : '开始对局';
+    },
+    setError(text: string) {
+      error.textContent = text;
+    },
+  };
+}
+
+export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: HudState): void } {
+  const root = el('div', 'hud');
+
+  const topbar = el('div', 'topbar');
+  const turnChip = el('div', 'chip', '第 1 回合');
+  const phaseChip = el('div', 'chip dim-chip', '启动');
+  const indexChip = el('div', 'chip dim-chip', '物价 1.000');
+  const marketChip = el('button', 'chip chip-action', '股市');
+  topbar.append(turnChip, phaseChip, indexChip, marketChip);
+  const playerRow = el('div', 'player-row');
+  topbar.appendChild(playerRow);
+  root.appendChild(topbar);
+
+  const logBox = el('div', 'log-box');
+  root.appendChild(logBox);
+
+  const toolbar = el('div', 'toolbar');
+  const diceBox = el('div', 'dice-box', '—');
+  const hint = el('div', 'hint');
+  const rollBtn = el('button', 'btn primary roll-btn', '掷骰');
+  rollBtn.addEventListener('click', () => cb.onRoll());
+  toolbar.append(diceBox, rollBtn, hint);
+  root.appendChild(toolbar);
+
+  // ---- 证券（常驻浮层）----
+  let marketOpen = true;
+  let marketSig = '';
+  let lastMarket: MarketView | null = null;
+  const marketPanel = el('div', 'side-panel market-panel hidden');
+  const marketHead = el('div', 'panel-head');
+  marketHead.appendChild(el('span', 'panel-name', '证券市场'));
+  const marketDate = el('span', 'panel-sub', '');
+  const marketClose = el('button', 'panel-x', '×');
+  marketClose.title = '收起';
+  marketHead.append(marketDate, marketClose);
+  marketPanel.appendChild(marketHead);
+  const marketRows = el('div', 'market-rows');
+  marketPanel.appendChild(marketRows);
+  const marketNote = el('div', 'panel-note', '');
+  marketPanel.appendChild(marketNote);
+  const marketFoot = el('div', 'panel-foot');
+  marketFoot.appendChild(el('span', 'dim', '股数'));
+  const sharesInput = el('input', 'num-input');
+  sharesInput.type = 'number';
+  sharesInput.min = '1';
+  sharesInput.value = '10';
+  marketFoot.appendChild(sharesInput);
+  marketPanel.appendChild(marketFoot);
+  root.appendChild(marketPanel);
+
+  const sharesWanted = (): number => Math.max(1, amountOf(sharesInput) || 10);
+
+  marketChip.addEventListener('click', () => {
+    marketOpen = !marketOpen;
+    marketPanel.classList.toggle('hidden', !(lastMarket && marketOpen));
+  });
+  marketClose.addEventListener('click', () => {
+    marketOpen = false;
+    marketPanel.classList.add('hidden');
+  });
+
+  function renderMarket(view: MarketView | null): void {
+    lastMarket = view;
+    marketPanel.classList.toggle('hidden', !(view && marketOpen));
+    if (!view) return;
+    const sig = JSON.stringify(view);
+    if (sig === marketSig) return;
+    marketSig = sig;
+    marketDate.textContent = view.date;
+    clear(marketRows);
+    for (const row of view.rows) {
+      const line = el('div', 'market-row');
+      line.appendChild(el('span', 'market-name', row.name));
+      line.appendChild(el('span', 'market-price', row.price.toFixed(2)));
+      line.appendChild(el('span', 'market-held', `持 ${row.held}`));
+      const buy = el('button', 'btn tiny', '买');
+      buy.disabled = !view.canTrade || row.price <= 0;
+      buy.addEventListener('click', () => cb.onTrade(row.id, 'Buy', sharesWanted()));
+      const sell = el('button', 'btn tiny', '卖');
+      sell.disabled = !view.canTrade || row.held <= 0;
+      sell.addEventListener('click', () => cb.onTrade(row.id, 'Sell', sharesWanted()));
+      line.append(buy, sell);
+      marketRows.appendChild(line);
+    }
+    marketNote.textContent = view.why ?? (view.canTrade ? '' : '只能在自己掷骰前交易');
+  }
+
+  // ---- ATM（路过银行格后出现）----
+  let atmSig = '';
+  let atmView: BankView | null = null;
+  const atmPanel = el('div', 'side-panel atm-panel hidden');
+  const atmHead = el('div', 'panel-head');
+  atmHead.appendChild(el('span', 'panel-name', 'ATM'));
+  atmHead.appendChild(el('span', 'panel-sub', '路过银行格可存可取'));
+  atmPanel.appendChild(atmHead);
+  const atmFigures = el('div', 'atm-figures');
+  atmPanel.appendChild(atmFigures);
+  const atmFoot = el('div', 'panel-foot');
+  const atmInput = el('input', 'num-input');
+  atmInput.type = 'number';
+  atmInput.min = '1';
+  atmInput.value = '2000';
+  const atmDeposit = el('button', 'btn small', '存款');
+  const atmWithdraw = el('button', 'btn small', '取款');
+  atmFoot.append(atmInput, atmDeposit, atmWithdraw);
+  atmPanel.appendChild(atmFoot);
+  root.appendChild(atmPanel);
+
+  function refreshAtmButtons(): void {
+    const view = atmView;
+    if (!view) return;
+    const n = amountOf(atmInput);
+    atmDeposit.disabled = n <= 0 || n > view.cash;
+    atmWithdraw.disabled = n <= 0 || n > view.deposit;
+  }
+
+  atmInput.addEventListener('input', refreshAtmButtons);
+  atmDeposit.addEventListener('click', () => cb.onBankOp('Deposit', amountOf(atmInput)));
+  atmWithdraw.addEventListener('click', () => cb.onBankOp('Withdraw', amountOf(atmInput)));
+
+  function renderAtm(view: BankView | null): void {
+    atmView = view;
+    atmPanel.classList.toggle('hidden', view === null);
+    if (!view) return;
+    const sig = `${view.cash}:${view.deposit}`;
+    if (sig === atmSig) return;
+    atmSig = sig;
+    clear(atmFigures);
+    atmFigures.appendChild(row('现金', money(view.cash)));
+    atmFigures.appendChild(row('存款', money(view.deposit)));
+    refreshAtmButtons();
+  }
+
+  const modalLayer = el('div', 'modal-layer');
+  root.appendChild(modalLayer);
+
+  const overLayer = el('div', 'over-layer hidden');
+  root.appendChild(overLayer);
+
+  let playerSig = '';
+  let logSig = '';
+  let modalSig = '';
+  let overSig = '';
+  let bankAmount = 5000;
+  let playerChips = new Map<number, { root: HTMLElement; name: HTMLElement; cash: HTMLElement; meta: HTMLElement; dot: HTMLElement }>();
+
+  function rebuildPlayers(players: HudPlayer[]): void {
+    clear(playerRow);
+    playerChips = new Map();
+    for (const p of players) {
+      const chip = el('div', 'player-chip');
+      const dot = el('span', 'dot');
+      dot.style.background = p.color;
+      const name = el('span', 'player-name', p.name);
+      const cash = el('span', 'player-cash', money(p.cash));
+      const meta = el('span', 'player-meta', '');
+      chip.append(dot, name, cash, meta);
+      if (p.ai) chip.appendChild(el('span', 'ai-tag', 'AI'));
+      playerRow.appendChild(chip);
+      playerChips.set(p.id, { root: chip, name, cash, meta, dot });
+    }
+  }
+
+  function updatePlayers(players: HudPlayer[]): void {
+    for (const p of players) {
+      const chip = playerChips.get(p.id);
+      if (!chip) continue;
+      chip.root.classList.toggle('current', p.current);
+      chip.root.classList.toggle('bankrupt', p.bankrupt);
+      chip.cash.textContent = money(p.cash);
+      chip.meta.textContent = `地产 ${p.lands} · 点券 ${p.points}`;
+    }
+  }
+
+  function renderModal(modal: HudModal | null): void {
+    clear(modalLayer);
+    modalLayer.classList.toggle('open', modal !== null);
+    if (!modal) return;
+    const cardEl = el('div', 'modal-card');
+    if (modal.kind === 'Buy') {
+      cardEl.appendChild(el('div', 'modal-title', '是否购买此地？'));
+      cardEl.appendChild(el('div', 'modal-land', modal.land));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('地价', money(modal.price)));
+      rows.appendChild(row('你的现金', money(modal.cash)));
+      cardEl.appendChild(rows);
+      const actions = el('div', 'modal-actions');
+      const buy = el('button', 'btn primary', '买下');
+      buy.disabled = modal.cash < modal.price;
+      buy.addEventListener('click', () => cb.onAnswer('Accept'));
+      const skip = el('button', 'btn', '放弃');
+      skip.addEventListener('click', () => cb.onAnswer('Decline'));
+      actions.append(buy, skip);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Upgrade') {
+      cardEl.appendChild(el('div', 'modal-title', '是否加盖？'));
+      cardEl.appendChild(el('div', 'modal-land', modal.land));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('当前', levelLabel(modal.level)));
+      rows.appendChild(row('加盖费用', money(modal.cost)));
+      rows.appendChild(row('你的现金', money(modal.cash)));
+      cardEl.appendChild(rows);
+      const actions = el('div', 'modal-actions');
+      const up = el('button', 'btn primary', '加盖');
+      up.disabled = modal.cash < modal.cost;
+      up.addEventListener('click', () => cb.onAnswer('Accept'));
+      const skip = el('button', 'btn', '跳过');
+      skip.addEventListener('click', () => cb.onAnswer('Decline'));
+      actions.append(up, skip);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Rent') {
+      cardEl.appendChild(el('div', 'modal-title', '支付租金'));
+      cardEl.appendChild(el('div', 'modal-land', modal.land));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('付给', modal.owner));
+      rows.appendChild(row('租金', money(modal.amount)));
+      cardEl.appendChild(rows);
+      const actions = el('div', 'modal-actions');
+      const ok = el('button', 'btn primary', '知道了');
+      ok.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(ok);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Bank') {
+      const bank = modal.bank;
+      cardEl.appendChild(el('div', 'modal-title', '银行柜台'));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('你的现金', money(bank.cash)));
+      rows.appendChild(row('存款', money(bank.deposit)));
+      rows.appendChild(row('贷款', money(bank.loan)));
+      rows.appendChild(row('还可借', money(Math.max(bank.maxLoan - bank.loan, 0))));
+      cardEl.appendChild(rows);
+      const amountRow = el('div', 'modal-amount');
+      amountRow.appendChild(el('span', 'row-label', '金额'));
+      const input = el('input', 'num-input');
+      input.type = 'number';
+      input.min = '1';
+      input.value = String(bankAmount);
+      amountRow.appendChild(input);
+      cardEl.appendChild(amountRow);
+      const opsWrap = el('div', 'modal-ops');
+      cardEl.appendChild(opsWrap);
+      const ops: HTMLButtonElement[] = [];
+      const addOp = (op: BankOp, label: string): void => {
+        const btn = el('button', 'btn small', label);
+        btn.addEventListener('click', () => cb.onBankOp(op, amountOf(input)));
+        ops.push(btn);
+        opsWrap.appendChild(btn);
+      };
+      addOp('Deposit', '存款');
+      addOp('Withdraw', '取款');
+      addOp('Borrow', '借款');
+      addOp('Repay', '还款');
+      const refresh = (): void => {
+        const n = amountOf(input);
+        ops[0]!.disabled = n <= 0 || n > bank.cash;
+        ops[1]!.disabled = n <= 0 || n > bank.deposit;
+        ops[2]!.disabled = n <= 0 || bank.loan + n > bank.maxLoan;
+        ops[3]!.disabled = n <= 0 || bank.loan <= 0 || n > bank.cash;
+      };
+      input.addEventListener('input', () => {
+        bankAmount = amountOf(input);
+        refresh();
+      });
+      refresh();
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '办完');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
+    } else {
+      cardEl.appendChild(el('div', 'modal-title', '通知'));
+      cardEl.appendChild(el('div', 'modal-land', modal.text));
+      const actions = el('div', 'modal-actions');
+      const ok = el('button', 'btn primary', '知道了');
+      ok.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(ok);
+      cardEl.appendChild(actions);
+    }
+    modalLayer.appendChild(cardEl);
+  }
+
+  function renderOver(over: { winner: string | null } | null): void {
+    clear(overLayer);
+    overLayer.classList.toggle('hidden', over === null);
+    if (!over) return;
+    const cardEl = el('div', 'over-card');
+    cardEl.appendChild(el('div', 'over-title', nz(over.winner, '无人')));
+    cardEl.appendChild(el('div', 'over-sub', over.winner ? '成为最后的赢家' : '对局结束'));
+    const actions = el('div', 'modal-actions');
+    const again = el('button', 'btn primary', '再来一局');
+    again.addEventListener('click', () => cb.onRestart());
+    const menu = el('button', 'btn', '回主菜单');
+    menu.addEventListener('click', () => cb.onMenu());
+    actions.append(again, menu);
+    cardEl.appendChild(actions);
+    overLayer.appendChild(cardEl);
+  }
+
+  function update(state: HudState): void {
+    turnChip.textContent = `第 ${state.turn + 1} 回合`;
+    phaseChip.textContent = PHASE_LABEL[state.phase] ?? state.phase;
+    indexChip.textContent = `物价 ${state.priceIndex.toFixed(3)}`;
+
+    const sig = state.players
+      .map((p) => `${p.id}:${p.name}:${p.cash}:${p.points}:${p.lands}:${p.current}:${p.bankrupt}:${p.ai}`)
+      .join('|');
+    if (sig !== playerSig) {
+      const ids = state.players.map((p) => p.id).join(',');
+      const prevIds = [...playerChips.keys()].join(',');
+      if (ids !== prevIds) rebuildPlayers(state.players);
+      updatePlayers(state.players);
+      playerSig = sig;
+    }
+
+    const logJoined = state.log.join('\n');
+    if (logJoined !== logSig) {
+      logSig = logJoined;
+      clear(logBox);
+      for (const line of [...state.log].reverse()) logBox.appendChild(el('div', 'log-line', line));
+    }
+
+    diceBox.textContent = state.dice
+      ? `${state.dice.faces.slice(0, state.dice.faces.length).join(' + ')} = ${state.dice.steps}`
+      : '—';
+    rollBtn.disabled = !state.canRoll;
+    rollBtn.textContent = state.rollLabel;
+    hint.textContent = state.hint;
+
+    const msig = state.modal ? JSON.stringify(state.modal) : '';
+    if (msig !== modalSig) {
+      modalSig = msig;
+      renderModal(state.modal);
+    }
+    const osig = state.over ? JSON.stringify(state.over) : '';
+    if (osig !== overSig) {
+      overSig = osig;
+      renderOver(state.over);
+    }
+
+    renderMarket(state.market);
+    renderAtm(state.atm);
+  }
+
+  return { root, update };
+}
+
+function row(label: string, value: string): HTMLElement {
+  const r = el('div', 'modal-row');
+  r.appendChild(el('span', 'row-label', label));
+  r.appendChild(el('span', 'row-value', value));
+  return r;
+}
+
+function nz(text: string | null, fallback: string): string {
+  return text ?? fallback;
+}
+
+/** 金额输入框读一个正整数；空、NaN、非正一律当 0（按钮随之灰掉）。 */
+function amountOf(input: HTMLInputElement): number {
+  const n = Number.parseInt(input.value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function levelLabel(level: number): string {
+  return level <= 0 ? '空地' : `建筑 Lv${level}`;
+}
+
+export function colorOf(rgb: readonly number[]): string {
+  return cssColor(rgb);
+}

@@ -1,0 +1,732 @@
+/** 对局控制器：把 core 的 ECS 世界、three.js 场景与 DOM HUD 接在同一帧里。 */
+import { App } from '../core/ecs/app';
+import type { Entity, World } from '../core/ecs/world';
+import { AtmAccess } from '../core/game/bank';
+import { parseBoard, type BoardDef } from '../core/game/board';
+import { dateOf, HolidaySet } from '../core/game/calendar';
+import { calcMaxLoan, estateValue } from '../core/game/economy';
+import { PendingDecision } from '../core/game/landing';
+import { haltWhy, marketHaltNow } from '../core/game/market';
+import { Msg, type BankOp, type Decision, type TradeSide } from '../core/game/msgs';
+import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
+import {
+  Bankrupt,
+  PlayerColor,
+  PlayerName,
+  PlayerTag,
+  Points,
+  TokenPosition,
+  Wallet,
+  type GameSetup,
+} from '../core/game/player';
+import { GameRules } from '../core/game/rules';
+import { Ledger } from '../core/game/settle';
+import { MarketClock, StockSet } from '../core/game/stock';
+import { beginGame, installCore, type GameHandles } from '../core/game/world';
+import { BoardScene } from '../render/board-scene';
+import { clear, cssColor, el, money } from '../ui/dom';
+import {
+  createHud,
+  createMenu,
+  createSetup,
+  levelLabel,
+  type BankView,
+  type BoardOption,
+  type CharacterOption,
+  type HudModal,
+  type HudState,
+  type MarketView,
+} from '../ui/screens';
+
+interface RawCharacter {
+  id: string;
+  name: string;
+  color: number[];
+  quote?: string;
+}
+
+interface Tracked {
+  type: { name: string };
+  cursor: number;
+  fn: (msg: unknown) => void;
+}
+
+const BOARD_OPTIONS: BoardOption[] = [
+  { id: 'prototype', label: '演示盘', note: '8×8 · 6 块地 · 垂直切片' },
+  { id: 'taiwan', label: '台湾', note: '100 格 · 16 条街' },
+  { id: 'china', label: '中国大陆', note: '140 格 · 20 条街' },
+];
+
+const PHASE_HINT: Record<TurnPhaseName, string> = {
+  Boot: '',
+  TurnStart: '回合结算…',
+  WaitRoll: '',
+  Rolling: '掷骰中 · 点击画面跳过',
+  Walking: '行走中…',
+  Halted: '受阻…',
+  Landed: '结算中…',
+  WaitDecision: '',
+  Placing: '落地中 · 点击画面跳过',
+  TurnEnd: '回合结算…',
+  Over: '对局结束',
+};
+
+const ROLL_LABEL: Record<TurnPhaseName, string> = {
+  Boot: '掷骰',
+  TurnStart: '结算中…',
+  WaitRoll: '掷骰',
+  Rolling: '掷骰中…',
+  Walking: '行走中…',
+  Halted: '受阻…',
+  Landed: '结算中…',
+  WaitDecision: '结算中…',
+  Placing: '落定中…',
+  TurnEnd: '结算中…',
+  Over: '对局结束',
+};
+
+const BANK_OP_LABEL: Record<BankOp, string> = {
+  Deposit: '存款',
+  Withdraw: '取款',
+  Borrow: '借款',
+  Repay: '还款',
+};
+
+export class GameController {
+  private app: App | undefined;
+  private world: World | undefined;
+  private board: BoardDef | undefined;
+  private handles: GameHandles | undefined;
+  private human: Entity | undefined;
+  private hud: ReturnType<typeof createHud> | undefined;
+  private readonly tooltip: HTMLElement;
+  private visualTiles = new Map<Entity, number>();
+  private log: string[] = [];
+  private lastDice: { faces: number[]; steps: number } | null = null;
+  private winner: Entity | null | undefined;
+  private lastBoardId = 'prototype';
+  private lastCount = 2;
+  private characters: CharacterOption[] = [];
+  private charactersLoaded = false;
+  private stockSet: StockSet | undefined;
+  private holidaySet: HolidaySet | undefined;
+
+  private aiKey = '';
+  private aiTimer = 0;
+  private aiFired = false;
+
+  private readonly tracked: Tracked[] = [];
+
+  constructor(
+    private readonly scene: BoardScene,
+    private readonly root: HTMLElement,
+    private readonly canvas: HTMLCanvasElement,
+  ) {
+    this.tooltip = el('div', 'tooltip hidden');
+    document.body.appendChild(this.tooltip);
+    canvas.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
+    canvas.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'));
+    canvas.addEventListener('click', () => this.onCanvasClick());
+    this.trackMessages();
+    if (import.meta.env.DEV) {
+      // 冒烟用的开发入口（对应 Rust 侧的 NM_* 旋钮）：把当前玩家挪到某一格并按落格结算。
+      Object.assign(window, {
+        __nm: {
+          controller: this,
+          forceLand: (tile: number) => this.devForceLand(tile),
+        },
+      });
+    }
+  }
+
+  private devForceLand(tile: number): void {
+    const world = this.world;
+    const current = this.handles?.order.current();
+    if (!world || current === undefined) return;
+    const pos = world.get(current, TokenPosition);
+    if (!pos) return;
+    pos.tile = tile;
+    world.send(Msg.TileStepped, { player: current, tile });
+    setPhase(world, 'Landed');
+  }
+
+  showMenu(): void {
+    this.stopGame();
+    this.mount(createMenu(() => void this.showSetup()));
+  }
+
+  private async showSetup(): Promise<void> {
+    this.stopGame();
+    const loading = el('div', 'screen menu');
+    const card = el('div', 'menu-card');
+    card.appendChild(el('div', 'menu-title', '载入数据…'));
+    loading.appendChild(card);
+    this.mount(loading);
+
+    let error = '';
+    if (!this.charactersLoaded) {
+      try {
+        const raw = await fetchJson<RawCharacter[]>('/assets/data/characters.json');
+        this.characters = raw.map((c) => ({
+          name: c.name,
+          color: cssColor(c.color.map((v) => v / 255)),
+          quote: c.quote ?? '',
+        }));
+        this.charactersLoaded = true;
+      } catch (err) {
+        error = `角色表载入失败：${String(err)}`;
+        this.characters = [];
+      }
+    }
+
+    const setup = createSetup(
+      BOARD_OPTIONS,
+      this.characters,
+      (result) => void this.startGame(result.boardId, result.playerCount, setup),
+      () => this.showMenu(),
+    );
+    if (error) setup.setError(error);
+    this.mount(setup.root);
+    this.activeSetup = setup;
+  }
+
+  private activeSetup: ReturnType<typeof createSetup> | undefined;
+
+  /** 股票表与节假日表各只取一次；失败时把原因抛给开局提示。 */
+  private async loadMarketData(): Promise<void> {
+    if (this.stockSet === undefined) {
+      const raw = await fetchJson<unknown>('/assets/data/stocks/stocks.json');
+      const set = StockSet.fromJson(raw);
+      const errs = set.validate();
+      if (errs.length > 0) throw new Error(`股票表校验失败：${errs.slice(0, 3).join('；')}`);
+      this.stockSet = set;
+    }
+    if (this.holidaySet === undefined) {
+      const raw = await fetchJson<unknown>('/assets/data/calendar/holidays.json');
+      const set = HolidaySet.fromJson(raw);
+      const errs = set.validate();
+      if (errs.length > 0) throw new Error(`节假日表校验失败：${errs.slice(0, 3).join('；')}`);
+      this.holidaySet = set;
+    }
+  }
+
+  private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
+    const ui = setupUi ?? this.activeSetup;
+    ui?.setBusy(true);
+    try {
+      const raw = await fetchJson<unknown>(`/assets/data/boards/${boardId}.json`);
+      const board = parseBoard(JSON.stringify(raw));
+      const errors = board.validate();
+      if (errors.length > 0) throw new Error(errors.slice(0, 3).join('；'));
+      if (this.characters.length === 0) throw new Error('没有可用角色');
+      await this.loadMarketData();
+
+      this.stopGame();
+      const app = new App();
+      installCore(app);
+      const players = pickPlayers(this.characters, playerCount);
+      const setup: GameSetup = { players };
+      const handles = beginGame(app.world, {
+        board,
+        seed: randomSeed(),
+        setup,
+        rules: new GameRules(),
+        stocks: this.stockSet,
+        holidays: this.holidaySet,
+      });
+
+      this.app = app;
+      this.world = app.world;
+      this.board = board;
+      this.handles = handles;
+      this.human = handles.players[0];
+      this.lastBoardId = boardId;
+      this.lastCount = playerCount;
+      this.visualTiles = new Map(handles.players.map((p) => [p, app.world.get(p, TokenPosition)?.tile ?? 0]));
+      const label = BOARD_OPTIONS.find((b) => b.id === boardId)?.label ?? board.name;
+      this.log = [`进入「${label}」· ${playerCount} 人对局`];
+      this.lastDice = null;
+      this.winner = undefined;
+
+      this.scene.build(board);
+      const hud = createHud({
+        onRoll: () => this.requestRoll(),
+        onAnswer: (action) => this.answer(action),
+        onBankOp: (op, amount) => this.bankOp(op, amount),
+        onTrade: (stock, side, shares) => this.trade(stock, side, shares),
+        onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
+        onMenu: () => this.showMenu(),
+      });
+      this.hud = hud;
+      this.mount(hud.root);
+      this.activeSetup = undefined;
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      ui?.setError(`开局失败：${text}`);
+      console.error(err);
+    } finally {
+      ui?.setBusy(false);
+    }
+  }
+
+  private stopGame(): void {
+    this.app = undefined;
+    this.world = undefined;
+    this.board = undefined;
+    this.handles = undefined;
+    this.hud = undefined;
+    this.human = undefined;
+    this.visualTiles.clear();
+    this.scene.clearBoard();
+    this.tooltip.classList.add('hidden');
+  }
+
+  private mount(node: HTMLElement): void {
+    clear(this.root);
+    this.root.appendChild(node);
+  }
+
+  frame(dt: number): void {
+    const app = this.app;
+    const world = this.world;
+    if (app && world) {
+      this.tickAi(dt);
+      app.update(dt);
+      this.collectMessages();
+      this.scene.sync(this.landStates(), this.playerStates(), Math.min(dt, 0.05));
+      const hud = this.hud;
+      if (hud) hud.update(this.hudState());
+    }
+    this.scene.render();
+  }
+
+  private tickAi(dt: number): void {
+    const world = this.world;
+    const handles = this.handles;
+    if (!world || !handles || this.human === undefined) return;
+    const ph = phase(world);
+    const current = handles.order.current();
+    let key = '';
+    let delay = 0.7;
+    let action: (() => void) | null = null;
+
+    if (ph === 'WaitRoll' && current !== undefined && current !== this.human) {
+      key = `roll:${handles.session.turnCount}:${current}`;
+      action = () => world.send(Msg.RequestRoll, { player: current, dice: 0 });
+    } else if (ph === 'WaitDecision') {
+      const pending = world.res(PendingDecision).active();
+      if (pending && pending[0] !== this.human) {
+        const [asked, about] = pending;
+        key = `dec:${handles.session.turnCount}:${asked}:${about.kind}`;
+        delay = 0.55;
+        const ledger = world.res(Ledger);
+        if (about.kind === 'Buy') {
+          const buy = ledger.buyPrice(asked, about.land);
+          action = () => world.send(Msg.DecisionChosen, { player: asked, action: buy === undefined ? 'Decline' : 'Accept' });
+        } else if (about.kind === 'Upgrade') {
+          const def = this.board?.land(about.land);
+          const cost = def ? ledger.quoted({ kind: 'Upgrade', land: about.land }, asked, def.upgradeCost) : Infinity;
+          const ok = cost <= ledger.balance(asked) * 0.4;
+          action = () => world.send(Msg.DecisionChosen, { player: asked, action: ok ? 'Accept' : 'Decline' });
+        } else {
+          action = () => world.send(Msg.DecisionChosen, { player: asked, action: 'Acknowledge' });
+        }
+      }
+    }
+
+    if (!action) {
+      this.aiKey = '';
+      this.aiTimer = 0;
+      this.aiFired = false;
+      return;
+    }
+    if (this.aiKey !== key) {
+      this.aiKey = key;
+      this.aiTimer = 0;
+      this.aiFired = false;
+    }
+    this.aiTimer += dt;
+    if (!this.aiFired && this.aiTimer >= delay) {
+      this.aiFired = true;
+      action();
+    }
+  }
+
+  private requestRoll(): void {
+    if (!this.world || this.human === undefined) return;
+    if (phase(this.world) !== 'WaitRoll') return;
+    this.world.send(Msg.RequestRoll, { player: this.human, dice: 0 });
+  }
+
+  private answer(action: Decision): void {
+    const world = this.world;
+    if (!world) return;
+    const active = world.res(PendingDecision).active();
+    if (!active) return;
+    const [asked] = active;
+    if (asked !== this.human) return;
+    world.send(Msg.DecisionChosen, { player: asked, action });
+  }
+
+  private bankOp(op: BankOp, amount: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.BankOpRequested, { player: this.human, op, amount });
+  }
+
+  private trade(stock: string, side: TradeSide, shares: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.StockTradeRequested, { player: this.human, stock, side, shares });
+  }
+
+  private onCanvasClick(): void {
+    const world = this.world;
+    const handles = this.handles;
+    if (!world || !handles) return;
+    const ph = phase(world);
+    const current = handles.order.current();
+    if ((ph === 'Rolling' || ph === 'Placing') && current !== undefined) {
+      world.send(Msg.RequestSkip, { player: current });
+    }
+  }
+
+  private onPointerMove(ev: PointerEvent): void {
+    if (!this.app || !this.board) {
+      this.tooltip.classList.add('hidden');
+      return;
+    }
+    const info = this.scene.updateHover(ev.clientX, ev.clientY);
+    if (!info) {
+      this.tooltip.classList.add('hidden');
+      return;
+    }
+    clear(this.tooltip);
+    this.tooltip.appendChild(el('div', 'tt-title', info.title));
+    for (const line of info.lines) this.tooltip.appendChild(el('div', 'tt-line', line));
+    if (info.landId !== undefined) {
+      const ledger = this.world?.res(Ledger);
+      const view = ledger?.view(info.landId);
+      if (ledger && view) {
+        const ownerEntity = view.owner === null ? undefined : ledger.holder(view.owner);
+        const owner = view.owner === null ? '无主' : nameOfEntity(ownerEntity, this.world);
+        this.tooltip.appendChild(el('div', 'tt-line', `归属：${owner} · ${levelLabel(view.level)}`));
+        this.tooltip.appendChild(el('div', 'tt-line', `当前租金：${money(ledger.rentOf(info.landId))}`));
+      }
+    }
+    this.tooltip.classList.remove('hidden');
+    const pad = 14;
+    const width = this.tooltip.offsetWidth;
+    const height = this.tooltip.offsetHeight;
+    const x = Math.min(ev.clientX + pad, window.innerWidth - width - pad);
+    const y = Math.min(ev.clientY + pad, window.innerHeight - height - pad);
+    this.tooltip.style.left = `${x}px`;
+    this.tooltip.style.top = `${y}px`;
+  }
+
+  private landStates(): { id: number; ownerColor: string | null; level: number; landType: string }[] {
+    const world = this.world;
+    const board = this.board;
+    if (!world || !board) return [];
+    const ledger = world.res(Ledger);
+    return board.lands.map((land) => {
+      const view = ledger.view(land.id);
+      const owner = view?.owner ?? null;
+      return {
+        id: land.id,
+        ownerColor: owner === null ? null : playerCssColor(world, ledger.holder(owner)),
+        level: view?.level ?? 0,
+        landType: land.landType,
+      };
+    });
+  }
+
+  private playerStates(): { id: number; tile: number; color: string; current: boolean }[] {
+    const world = this.world;
+    const handles = this.handles;
+    if (!world || !handles) return [];
+    const current = handles.order.current();
+    return handles.players.map((p) => {
+      const color = world.get(p, PlayerColor);
+      return {
+        id: p,
+        tile: this.visualTiles.get(p) ?? world.get(p, TokenPosition)?.tile ?? 0,
+        color: color ? cssColor(color.rgb) : '#ffffff',
+        current: p === current,
+      };
+    });
+  }
+
+  private hudState(): HudState {
+    const world = this.world;
+    const board = this.board;
+    const handles = this.handles;
+    if (!world || !board || !handles) throw new Error('no game');
+    const ledger = world.res(Ledger);
+    const current = handles.order.current();
+    const ph = phase(world);
+    const humanTurn = current !== undefined && current === this.human;
+    const canRoll = ph === 'WaitRoll' && humanTurn;
+
+    const players = handles.players.map((p) => {
+      const tag = world.get(p, PlayerTag);
+      const id = tag?.id ?? -1;
+      const color = world.get(p, PlayerColor);
+      return {
+        id,
+        name: world.get(p, PlayerName)?.name ?? `玩家 ${id}`,
+        color: color ? cssColor(color.rgb) : '#ffffff',
+        cash: world.get(p, Wallet)?.cash ?? 0,
+        points: world.get(p, Points)?.points ?? 0,
+        lands: board.lands.filter((l) => ledger.view(l.id)?.owner === id).length,
+        current: p === current,
+        bankrupt: world.has(p, Bankrupt),
+        ai: p !== this.human,
+      };
+    });
+
+    let hint = PHASE_HINT[ph];
+    if (ph === 'WaitRoll') {
+      hint = humanTurn ? '轮到你了：点「掷骰」' : `${nameOfEntity(current, world)} 正在行动…`;
+    } else if (ph === 'WaitDecision' && !humanTurn) {
+      hint = '等待电脑决策…';
+    } else if (ph === 'WaitDecision' && humanTurn) {
+      hint = '请作出选择';
+    }
+
+    const modal = this.buildModal();
+    return {
+      turn: handles.session.turnCount,
+      phase: ph,
+      priceIndex: handles.session.priceIndex,
+      players,
+      canRoll,
+      rollLabel: ROLL_LABEL[ph],
+      hint,
+      dice: this.lastDice,
+      log: this.log.slice(-9),
+      modal,
+      atm: modal?.kind === 'Bank' ? null : this.atmView(),
+      market: this.marketView(),
+      over: ph === 'Over' ? { winner: this.winnerName() } : null,
+    };
+  }
+
+  /** 真人手里有 ATM 卡时的浮层读数（柜台开着时由模态接管）。 */
+  private atmView(): BankView | null {
+    const world = this.world;
+    if (!world || this.human === undefined) return null;
+    const ph = phase(world);
+    if (ph === 'Boot' || ph === 'Over') return null;
+    if (!world.res(AtmAccess).allows(this.human)) return null;
+    return this.bankView(this.human);
+  }
+
+  private bankView(player: Entity): BankView {
+    const world = this.world!;
+    const board = this.board!;
+    const ledger = world.res(Ledger);
+    const bank = ledger.bankOf(player);
+    const pid = ledger.idOf(player) ?? -1;
+    const maxLoan = calcMaxLoan(board, ledger.views(), pid, world.res(GameRules));
+    return { cash: ledger.balance(player), deposit: bank.deposit, loan: bank.loan, maxLoan };
+  }
+
+  private marketView(): MarketView | null {
+    const world = this.world;
+    const handles = this.handles;
+    if (!world || !handles || this.human === undefined) return null;
+    const set = world.res(StockSet);
+    if (set.stocks.length === 0) return null;
+    const clock = world.res(MarketClock);
+    const halt = marketHaltNow(world.res(HolidaySet), handles.session, clock.tick);
+    const ledger = world.res(Ledger);
+    const humanTurn = handles.order.current() === this.human;
+    const canTrade = phase(world) === 'WaitRoll' && humanTurn && halt.kind === 'Open';
+    const held = new Map(ledger.holdingsOf(this.human));
+    const rows = set.stocks.map((def) => ({
+      id: def.id,
+      name: def.name,
+      price: ledger.stockPrice(def.id),
+      held: held.get(def.id) ?? 0,
+    }));
+    return {
+      date: dateOf(clock.tick, handles.session.epoch).toString(),
+      open: halt.kind === 'Open',
+      why: haltWhy(halt),
+      canTrade,
+      rows,
+    };
+  }
+
+  private buildModal(): HudModal | null {
+    const world = this.world;
+    const board = this.board;
+    if (!world || !board || this.human === undefined) return null;
+    if (phase(world) !== 'WaitDecision') return null;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human) return null;
+    const [asked, about] = active;
+    const ledger = world.res(Ledger);
+    const cash = ledger.balance(asked);
+
+    if (about.kind === 'Buy') {
+      const view = ledger.view(about.land);
+      const land = board.land(about.land);
+      if (!view || !land) return null;
+      const price = ledger.quoted(
+        { kind: 'BuyLand', land: about.land },
+        asked,
+        estateValue(board, view),
+      );
+      return { kind: 'Buy', land: land.name, price, cash };
+    }
+    if (about.kind === 'Upgrade') {
+      const view = ledger.view(about.land);
+      const land = board.land(about.land);
+      if (!view || !land) return null;
+      const cost = ledger.quoted({ kind: 'Upgrade', land: about.land }, asked, land.upgradeCost);
+      return { kind: 'Upgrade', land: land.name, level: view.level, cost, cash };
+    }
+    if (about.kind === 'RentNotice') {
+      const land = board.land(about.land);
+      if (!land) return null;
+      const owner = ledger.view(about.land)?.owner ?? null;
+      const ownerEntity = owner === null ? undefined : ledger.holder(owner);
+      const rent = ledger.rentOf(about.land);
+      return {
+        kind: 'Rent',
+        land: land.name,
+        payer: world.get(asked, PlayerName)?.name ?? '你',
+        owner: nameOfEntity(ownerEntity, world),
+        amount: rent,
+      };
+    }
+    if (about.kind === 'BankTeller') {
+      return { kind: 'Bank', bank: this.bankView(asked) };
+    }
+    return { kind: 'Card', text: '落格结算完成' };
+  }
+
+  private winnerName(): string | null {
+    if (this.winner === undefined || this.winner === null) return null;
+    return this.world?.get(this.winner, PlayerName)?.name ?? null;
+  }
+
+  private trackMessages(): void {
+    const add = <T>(type: { name: string }, fn: (msg: T) => void): void => {
+      this.tracked.push({ type: type as { name: string }, cursor: 0, fn: fn as (msg: unknown) => void });
+    };
+    add(Msg.TurnStarted, (m: { player: Entity }) => this.pushLog(`轮到 ${this.nameOf(m.player)}`));
+    add(Msg.DiceRolled, (m: { player: Entity; dice: number; faces: number[]; steps: number }) => {
+      this.lastDice = { faces: m.faces.slice(0, m.dice), steps: m.steps };
+      this.pushLog(`${this.nameOf(m.player)} 掷出 ${m.faces.slice(0, m.dice).join(' + ')} = ${m.steps}`);
+    });
+    add(Msg.TileStepped, (m: { player: Entity; tile: number }) => this.visualTiles.set(m.player, m.tile));
+    add(Msg.PlayerArrived, (m: { player: Entity; to: number }) => this.visualTiles.set(m.player, m.to));
+    add(Msg.LandBought, (m: { player: Entity; land: number; price: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 买下「${this.landName(m.land)}」${money(m.price)}`),
+    );
+    add(Msg.LandUpgraded, (m: { player: Entity; land: number; newLevel: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 加盖「${this.landName(m.land)}」→ ${levelLabel(m.newLevel)}`),
+    );
+    add(Msg.RentDue, (m: { payer: Entity; owner: Entity; land: number; amount: number }) =>
+      this.pushLog(`${this.nameOf(m.payer)} 付给 ${this.nameOf(m.owner)} 租金 ${money(m.amount)}`),
+    );
+    add(Msg.PlayerBankrupt, (m: { player: Entity }) => this.pushLog(`${this.nameOf(m.player)} 破产出局`));
+    add(Msg.GameOver, (m: { winner: Entity | null }) => {
+      this.winner = m.winner;
+      this.pushLog(`对局结束：${m.winner === null ? '无人' : this.nameOf(m.winner)} 获胜`);
+    });
+    add(Msg.StaySkipped, (m: { player: Entity; turnsLeft: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 停留（剩 ${m.turnsLeft} 回合）`),
+    );
+    add(Msg.DetentionSkipped, (m: { player: Entity; place: string }) =>
+      this.pushLog(`${this.nameOf(m.player)} 被拘留（${m.place}）`),
+    );
+    add(Msg.BankVisited, (m: { player: Entity }) =>
+      this.pushLog(`${this.nameOf(m.player)} 走进银行柜台`),
+    );
+    add(Msg.BankOpDone, (m: { player: Entity; op: BankOp; amount: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} ${BANK_OP_LABEL[m.op]} ${money(m.amount)}`),
+    );
+    add(Msg.StockTraded, (m: { player: Entity; stock: string; shares: number; price: number; side: TradeSide }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} ${m.side === 'Buy' ? '买入' : '卖出'} ${this.stockName(m.stock)} ${m.shares} 股 @ ${m.price.toFixed(2)}`,
+      ),
+    );
+    add(Msg.StockVisited, (m: { player: Entity }) =>
+      this.pushLog(`${this.nameOf(m.player)} 路过证券交易所`),
+    );
+  }
+
+  private collectMessages(): void {
+    const world = this.world;
+    if (!world) return;
+    for (const t of this.tracked) {
+      const [msgs, next] = world.messages.read(t.type as never, t.cursor);
+      t.cursor = next;
+      for (const msg of msgs) t.fn(msg);
+    }
+  }
+
+  private pushLog(line: string): void {
+    this.log.push(line);
+    if (this.log.length > 40) this.log = this.log.slice(-20);
+  }
+
+  private nameOf(e: Entity | undefined): string {
+    if (e === undefined || !this.world) return '未知';
+    return this.world.get(e, PlayerName)?.name ?? `#${e}`;
+  }
+
+  private landName(id: number): string {
+    return this.board?.land(id)?.name ?? `地块 ${id}`;
+  }
+
+  private stockName(id: string): string {
+    const world = this.world;
+    if (!world) return id;
+    return world.res(StockSet).find(id)?.name ?? id;
+  }
+}
+
+function pickPlayers(characters: readonly CharacterOption[], count: number): GameSetup['players'] {
+  const picks = characters.length > 0 ? characters.slice(0, Math.min(count, characters.length)) : [];
+  const out: GameSetup['players'] = [];
+  for (let i = 0; i < count; i++) {
+    const c = picks[i % Math.max(1, picks.length)] ?? { name: `玩家 ${i + 1}`, color: '#ffffff' };
+    out.push({ name: c.name, color: parseCss(c.color), ai: i > 0 });
+  }
+  return out;
+}
+
+function parseCss(color: string): [number, number, number] {
+  const m = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(color);
+  if (!m) return [1, 1, 1];
+  return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+}
+
+function randomSeed(): bigint {
+  const hi = BigInt(Math.floor(Math.random() * 2 ** 26));
+  const lo = BigInt(Math.floor(Math.random() * 2 ** 26));
+  return (hi << 26n) ^ lo;
+}
+
+async function fetchJson<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`${path} HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+function nameOfEntity(e: Entity | undefined, world: World | undefined): string {
+  if (e === undefined || !world) return '无主';
+  return world.get(e, PlayerName)?.name ?? `#${e}`;
+}
+
+function playerCssColor(world: World, e: Entity | undefined): string | null {
+  if (e === undefined) return null;
+  const color = world.get(e, PlayerColor);
+  return color ? cssColor(color.rgb) : null;
+}
+

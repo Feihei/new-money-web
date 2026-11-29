@@ -1,0 +1,352 @@
+/** 账本（settle.rs 的 `Books`）：钱的唯一出口、地产成交与破产清算。 */
+import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
+import { Charge, stage, type ChargeKind } from './charge';
+import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, netWorth, priceIndex, repayPlan, withdrawPlan } from './economy';
+import type { LandView } from './economy';
+import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
+import { Msg } from './msgs';
+import {
+  BankBalance,
+  Bankrupt,
+  Detention,
+  PlayerTag,
+  Points,
+  StockHoldings,
+  Wallet,
+} from './player';
+import { GameRules } from './rules';
+import { GameSession } from './session';
+import { StockId, StockPrice } from './stock';
+
+export class InsufficientFunds extends Error {
+  constructor(
+    readonly needed: number,
+    readonly available: number,
+  ) {
+    super(`need ${needed}, have ${available}`);
+    this.name = 'InsufficientFunds';
+  }
+}
+
+export class Ledger {
+  constructor(private readonly world: World) {}
+
+  private get active(): ActiveBoard {
+    return this.world.res(ActiveBoard);
+  }
+
+  private get rules(): GameRules {
+    return this.world.res(GameRules);
+  }
+
+  private get index(): number {
+    return this.world.res(GameSession).priceIndex;
+  }
+
+  landEntity(land: number): Entity | undefined {
+    return this.active.lands.get(land);
+  }
+
+  view(land: number): LandView | undefined {
+    const e = this.landEntity(land);
+    if (e === undefined) return undefined;
+    const tag = this.world.get(e, LandTag);
+    const owner = this.world.get(e, Owner);
+    const level = this.world.get(e, BuildingLevel);
+    const mortgage = this.world.get(e, Mortgaged);
+    if (!tag || !owner || !level || !mortgage) return undefined;
+    const def = this.active.def.land(tag.id);
+    const holder = owner.id === null ? undefined : this.holder(owner.id);
+    const detained = holder !== undefined && this.world.has(holder, Detention);
+    return {
+      id: tag.id,
+      group: def?.group,
+      owner: owner.id,
+      level: level.level,
+      mortgaged: mortgage.held(),
+      status: null,
+      ownerDetained: detained,
+    };
+  }
+
+  views(): LandView[] {
+    const out: LandView[] = [];
+    for (const land of this.active.lands.keys()) {
+      const v = this.view(land);
+      if (v) out.push(v);
+    }
+    return out;
+  }
+
+  idOf(player: Entity): number | undefined {
+    return this.world.get(player, PlayerTag)?.id;
+  }
+
+  holder(id: number): Entity | undefined {
+    for (const [e, tag] of this.world.q1(PlayerTag)) {
+      if (tag.id === id) return e;
+    }
+    return undefined;
+  }
+
+  ownerOf(land: number): Entity | undefined {
+    const owner = this.view(land)?.owner;
+    return owner === null || owner === undefined ? undefined : this.holder(owner);
+  }
+
+  balance(player: Entity): number {
+    return this.world.get(player, Wallet)?.cash ?? 0;
+  }
+
+  isBankrupt(player: Entity): boolean {
+    return this.world.has(player, Bankrupt);
+  }
+
+  solvent(): [Entity, number][] {
+    const out: [Entity, number][] = [];
+    for (const [e, tag] of this.world.q1(PlayerTag)) {
+      if (!this.world.has(e, Bankrupt)) out.push([e, tag.id]);
+    }
+    return out;
+  }
+
+  /** 名义价对这位玩家实际是多少（物价指数；切片还没有修正登记处）。 */
+  quoted(kind: ChargeKind, player: Entity, base: number): number {
+    return stage(new Charge(kind, player, null, base), this.index).amount;
+  }
+
+  rentOf(land: number): number {
+    const view = this.view(land);
+    if (!view) return 0;
+    return calculateRent(this.active.def, view, this.views(), this.rules);
+  }
+
+  /** 买下来实付多少；`undefined` = 买不了（无主才卖、钱要够）。 */
+  buyPrice(player: Entity, land: number): number | undefined {
+    const view = this.view(land);
+    if (!view) return undefined;
+    const price = this.quoted({ kind: 'BuyLand', land }, player, estateValue(this.active.def, view));
+    return canBuy(view, price, this.balance(player)) ? price : undefined;
+  }
+
+  buy(player: Entity, land: number): number | undefined {
+    const price = this.buyPrice(player, land);
+    if (price === undefined) return undefined;
+    const pid = this.idOf(player);
+    const e = this.landEntity(land);
+    if (pid === undefined || e === undefined) return undefined;
+    if (!this.tryDebit(player, price)) return undefined;
+    const owner = this.world.get(e, Owner);
+    if (owner) owner.id = pid;
+    return price;
+  }
+
+  /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（切片只走住宅）。 */
+  upgrade(player: Entity, land: number): number | undefined {
+    const view = this.view(land);
+    if (!view) return undefined;
+    const def = this.active.def.land(land);
+    if (!def || def.landType === 'commercial') return undefined;
+    const pid = this.idOf(player);
+    const e = this.landEntity(land);
+    if (pid === undefined || e === undefined) return undefined;
+    const cost = this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
+    if (!canUpgrade(view, pid, this.views(), cost, this.balance(player), this.rules)) {
+      return undefined;
+    }
+    if (!this.tryDebit(player, cost)) return undefined;
+    const level = this.world.get(e, BuildingLevel);
+    if (!level) return undefined;
+    level.level += 1;
+    return level.level;
+  }
+
+  /** 走管线的一笔收付；付不起当场破产并返回 `undefined`。 */
+  settle(charge: Charge): Charge | undefined {
+    const staged = stage(charge, this.index);
+    if (staged.payer === null) {
+      if (staged.payee !== null) this.credit(staged.payee, staged.amount);
+      return staged;
+    }
+    if (!this.tryDebit(staged.payer, staged.amount)) {
+      this.bankrupt(staged.payer, staged.amount);
+      return undefined;
+    }
+    if (staged.payee !== null) this.credit(staged.payee, staged.amount);
+    return staged;
+  }
+
+  /** 加钱的唯一入口；`amount <= 0` 什么都不做。 */
+  credit(player: Entity, amount: number): void {
+    if (amount <= 0) return;
+    const wallet = this.world.get(player, Wallet);
+    if (!wallet) return;
+    wallet.cash += amount;
+    this.world.send(Msg.CashChanged, { player, delta: amount, balance: wallet.cash });
+  }
+
+  /** 扣钱：不够时**一分都不扣**并返回 false。 */
+  tryDebit(player: Entity, amount: number): boolean {
+    if (amount <= 0) return true;
+    const wallet = this.world.get(player, Wallet);
+    if (!wallet || wallet.cash < amount) return false;
+    wallet.cash -= amount;
+    this.world.send(Msg.CashChanged, { player, delta: -amount, balance: wallet.cash });
+    return true;
+  }
+
+  debit(player: Entity, amount: number): void {
+    if (this.tryDebit(player, amount)) return;
+    const available = this.balance(player);
+    throw new InsufficientFunds(amount, available);
+  }
+
+  /** 该付而付不起 → 当场破产：现金清零、地块摘归属、抵押清零。 */
+  bankrupt(player: Entity, unpaid: number): void {
+    if (this.isBankrupt(player)) return;
+    const wallet = this.world.get(player, Wallet);
+    if (wallet && wallet.cash !== 0) {
+      const lost = wallet.cash;
+      wallet.cash = 0;
+      this.world.send(Msg.CashChanged, { player, delta: -lost, balance: 0 });
+    }
+    const pid = this.idOf(player);
+    if (pid !== undefined) {
+      for (const e of this.active.lands.values()) {
+        const owner = this.world.get(e, Owner);
+        const mortgage = this.world.get(e, Mortgaged);
+        if (owner && owner.id === pid) {
+          owner.id = null;
+          if (mortgage) mortgage.proceeds = 0;
+        }
+      }
+    }
+    this.world.set(player, new Bankrupt());
+    this.world.send(Msg.PlayerBankrupt, { player, unpaid });
+  }
+
+  /** 全场现资产（物价指数的分子）：现金 + 存款 − 负债 + 地产折价 + 股票市值。 */
+  totalAssets(): number {
+    const def = this.active.def;
+    const views = this.views();
+    let total = 0;
+    for (const [player, pid] of this.solvent()) {
+      const cash = this.balance(player);
+      const bank = this.bankOf(player);
+      let nominal = 0;
+      for (const l of views) {
+        if (l.owner === pid) nominal += estateValue(def, l);
+      }
+      const estate = Math.round(nominal * this.index);
+      let stocks = 0;
+      for (const [id, n] of this.holdingsOf(player)) {
+        stocks += Math.trunc(Math.fround(this.stockPrice(id) * Math.fround(n)));
+      }
+      total += netWorth(cash, bank.deposit, bank.loan + this.mortgageDebt(pid), estate, stocks);
+    }
+    return total;
+  }
+
+  /** 抵押本金也是「欠银行的钱」：不扣它，抵押就等于把钱从分子里抹掉。 */
+  private mortgageDebt(pid: number): number {
+    let debt = 0;
+    for (const e of this.active.lands.values()) {
+      if (this.world.get(e, Owner)?.id !== pid) continue;
+      debt += this.world.get(e, Mortgaged)?.proceeds ?? 0;
+    }
+    return debt;
+  }
+
+  // ===== 银行账本（bank_system.gd）=====
+
+  bankOf(player: Entity): BankBalance {
+    return this.world.get(player, BankBalance) ?? new BankBalance();
+  }
+
+  holdingsOf(player: Entity): [string, number][] {
+    return this.world.get(player, StockHoldings)?.entries() ?? [];
+  }
+
+  setHoldings(player: Entity, stock: string, shares: number): void {
+    this.world.get(player, StockHoldings)?.set(stock, shares);
+  }
+
+  /** 现价；盘上没有这只股按 0（不另开「未知」分支）。 */
+  stockPrice(id: string): number {
+    for (const [, sid, price] of this.world.q2(StockId, StockPrice)) {
+      if (sid.value === id) return price.value;
+    }
+    return 0;
+  }
+
+  /** 存款：现金 → 余额；非法额或现金不足 → `false`，两边都不动。 */
+  deposit(player: Entity, amount: number): boolean {
+    const moved = depositPlan(amount, this.balance(player));
+    const bank = this.world.get(player, BankBalance);
+    if (moved === undefined || !bank) return false;
+    bank.deposit += moved;
+    this.debit(player, moved);
+    return true;
+  }
+
+  /** 取款：余额 → 现金。 */
+  withdraw(player: Entity, amount: number): boolean {
+    const bank = this.world.get(player, BankBalance);
+    if (!bank) return false;
+    const moved = withdrawPlan(amount, bank.deposit);
+    if (moved === undefined) return false;
+    bank.deposit -= moved;
+    this.credit(player, moved);
+    return true;
+  }
+
+  /** 借款：累计负债不超「未抵押地价 × 系数」（缺陷 #1 的修复点）。 */
+  borrow(player: Entity, amount: number): boolean {
+    const pid = this.idOf(player);
+    const bank = this.world.get(player, BankBalance);
+    if (pid === undefined || !bank) return false;
+    const max = calcMaxLoan(this.active.def, this.views(), pid, this.rules);
+    const got = loanPlan(amount, bank.loan, max);
+    if (got === undefined) return false;
+    bank.loan += got;
+    this.credit(player, got);
+    return true;
+  }
+
+  /** 还款：多还的部分不收。 */
+  repay(player: Entity, amount: number): boolean {
+    const bank = this.world.get(player, BankBalance);
+    if (!bank) return false;
+    const paid = repayPlan(amount, this.balance(player), bank.loan);
+    if (paid === undefined) return false;
+    bank.loan -= paid;
+    this.debit(player, paid);
+    return true;
+  }
+
+  /** 月末结息：储金与贷款各按利率进余额/负债，都不经过现金。 */
+  applyInterestAll(): void {
+    for (const [player] of this.solvent()) {
+      const bank = this.world.get(player, BankBalance);
+      if (!bank) continue;
+      bank.deposit += depositInterest(bank.deposit, this.rules);
+      bank.loan += loanInterest(bank.loan, this.rules);
+    }
+  }
+
+  /** 初始资产总和：开局人数 × 起始现金。 */
+  initialAssets(): number {
+    return this.world.q1(PlayerTag).length * this.rules.startCash;
+  }
+
+  /** 点券与现金分账（本切片只用开局点数与将来卡牌消费）。 */
+  points(player: Entity): number {
+    return this.world.get(player, Points)?.points ?? 0;
+  }
+
+  /** 测试与将来重算之间的桥：直接按给定指数返回一个比值。 */
+  indexFor(total: number): number {
+    return priceIndex(total, this.initialAssets());
+  }
+}

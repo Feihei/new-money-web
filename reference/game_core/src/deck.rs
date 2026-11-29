@@ -1,0 +1,967 @@
+//! 牌堆：命运 / 道具两副牌（`card_deck.gd`）。命运格与卡片格各抽一副；百货货架另算。
+//!
+//! 卡定义是静态资产（`Assets<CardSet>`），牌堆实体只持 **下标**（`CardId`），
+//! 于是「洗牌」是排下标，不复制卡面数据，也不会出现两份卡面真相。
+//!
+//! 与 Godot 有两处实质差别：
+//! - 洗牌用全局 `_rng.randomize()`（`card_deck.gd:53`）不可复现（缺陷 #6），这里改用 `Rng`
+//!   的**牌堆子流** —— 同种子复现同一副顺序，而抽卡不会挪动骰子流（见 `rng.rs` 的分流理由）。
+//! - 命运那副**不再洗**：PLAN §三 把 4 代的命运记成「固定顺序循环」，于是发法成了牌堆自己的
+//!   一个位（[`DeckOrder`]），而不是散在抽卡处的一个 `if`。机会照旧随机。
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::auction::Gavel;
+use crate::board::TileIndex;
+use crate::card::{CardDef, CardEffect, CardKind, CardSet, LevyBasis};
+use crate::charge::{Charge, ChargeKind};
+use crate::data::DataHandles;
+use crate::gods::BestowKit;
+use crate::hand::deal_to;
+use crate::landing::{Landed, Landing, LandingDomain, Pending, teleport};
+use crate::msg::{
+    CardDrawn, CardNotice, CardPlayed, DetentionLifted, EffectOutcome, LandBought, PlayerDetained,
+    PlayerTeleported,
+};
+use crate::occupancy::{Occupancy, OccupancyAt, OccupancyKind};
+use crate::passive::{GateDesk, Job, Step, Tail, submit};
+use crate::player::{
+    Detention, Heading, Mount, MoveCap, PlayerId, StaySentence, TokenPosition, Walker,
+};
+use crate::rng::Rng;
+use crate::settle::Books;
+
+/// 牌堆里的一张牌 = 它在对应 `CardSet` 里的下标。
+///
+/// 用下标而不是 `String` id：卡池是加载后不变的静态数组，下标即身份，
+/// 存盘时随 `GameSeed` 一起足够重建（§九）；而 `CardNotice` 给 UI 的是 id 字符串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CardId(pub u32);
+
+/// 一副牌怎么发。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeckOrder {
+    /// 开局洗一次，抽穿再洗（机会格 —— 4 代那里也是随机的）。
+    Shuffled,
+    /// 按**数据顺序**循环发，抽穿回到第一张（命运格，PLAN §三「固定顺序循环」）。
+    ///
+    /// 这一支不读随机流：顺序完全由 `fate_cards.json` 的行序决定。所以「连踩四次命运能
+    /// 数出顺序」这条验收与种子无关，而存档也只要存「发到第几张」。
+    Fixed,
+}
+
+/// 每种牌怎么发。**穷尽表，不许出现 `_`** —— 与 [`crate::landing::domain_of`]、
+/// [`crate::charge::scales_with_price`] 同一条纪律：新增一副池必须当场决定它的发法。
+pub const fn order_of(kind: CardKind) -> DeckOrder {
+    match kind {
+        CardKind::Fate => DeckOrder::Fixed,
+        // 道具卡有两处来源：百货货架（点券买）与卡片格（踩到随机抽一张）。
+        // 抽卡走牌堆，与货架的「这一趟的货」互不影响，所以照常洗牌发。
+        CardKind::Item => DeckOrder::Shuffled,
+    }
+}
+
+/// 一副可循环抽的牌。存在即「这一堆牌」；事件池现在只有命运一副。
+#[derive(Component, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deck {
+    pub kind: CardKind,
+    /// 发法。由 [`order_of`] 在装配时定，之后不变。
+    pub order: DeckOrder,
+    /// 还能抽的牌，`last` 是堆顶（与 `card_deck.gd:63` 的 `pop_back()` 一致）。
+    pub draw_pile: Vec<CardId>,
+    /// 已抽出的牌。抽穿后整副重发（`card_deck.gd:59-62` 的自动洗牌）。
+    pub discard: Vec<CardId>,
+}
+
+impl Deck {
+    /// 按 `kind` 的发法装配一副满牌（开局用）。
+    pub fn dealt(kind: CardKind, cards: &CardSet, rng: &mut Rng) -> Self {
+        let n = cards.0.len();
+        let mut deck = Self {
+            kind,
+            order: order_of(kind),
+            draw_pile: Vec::new(),
+            discard: Vec::new(),
+        };
+        deck.deal(n, rng);
+        deck
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.draw_pile.len()
+    }
+
+    pub fn total(&self) -> usize {
+        self.draw_pile.len() + self.discard.len()
+    }
+
+    /// 发满 `n` 张。开局装配与抽穿重发走**同一条**，所以「循环」这件事只有一处实现。
+    ///
+    /// `Fixed` 那支按索引**倒序**入堆：`draw_pile` 从堆尾弹出，倒着放才正着发。
+    fn deal(&mut self, n: usize, rng: &mut Rng) {
+        self.discard.clear();
+        self.draw_pile = match self.order {
+            DeckOrder::Fixed => (0..n as u32).rev().map(CardId).collect(),
+            DeckOrder::Shuffled => {
+                let mut pile: Vec<CardId> = (0..n as u32).map(CardId).collect();
+                fisher_yates(&mut pile, rng);
+                pile
+            }
+        };
+    }
+
+    /// 整副重洗：恢复成完整的 n 张再打乱（`card_deck.gd:48-54` 的 `shuffle()` 就是这个，
+    /// 不是「弃牌堆倒回去」—— 弃牌堆只是记账，供存档与回放看「这局抽过哪些牌」。
+    /// 定序那副牌没有「重洗」这回事，走到这里会直接按顺序重发。
+    pub fn shuffle(&mut self, rng: &mut Rng) {
+        let n = self.total();
+        self.deal(n, rng);
+    }
+
+    /// 抽一张。牌堆空了先自动重发（Godot 的 `test_deck_auto_reshuffle_when_empty`）。
+    /// 空牌堆（一副都没有）返回 `None` —— 数据错误由 `CardSet::validate` 拦在加载期。
+    pub fn draw(&mut self, rng: &mut Rng) -> Option<CardId> {
+        if self.draw_pile.is_empty() {
+            if self.total() == 0 {
+                return None;
+            }
+            self.shuffle(rng);
+        }
+        let card = self.draw_pile.pop()?;
+        self.discard.push(card);
+        Some(card)
+    }
+}
+
+/// 种子化 Fisher-Yates：从堆尾往前，每个位置与本机之前的某处交换。
+fn fisher_yates(pile: &mut [CardId], rng: &mut Rng) {
+    for i in (1..pile.len()).rev() {
+        let j = rng.pick(0..=i as u32) as usize;
+        pile.swap(i, j);
+    }
+}
+
+/// 牌堆 → 卡定义的查询（牌堆只存下标，卡面在资产里）。
+pub fn card_of(set: &CardSet, id: CardId) -> Option<&CardDef> {
+    set.0.get(id.0 as usize)
+}
+
+/// 三副卡池的查询入口：「读哪三个文件」+「加载出来的资产」。
+///
+/// 这两样永远成对出现 —— 下标只有在**正确的那副池**里才指得对一张卡，所以打包成一个
+/// 参数包而不是让每个调用方各拿两份（`CardSink` 同一条房规，§六 坑 8）。
+/// `kind → handle` 这张分派表写在这里一次，抽卡与出牌两条入口共用它。
+#[derive(SystemParam)]
+pub struct Shelf<'w> {
+    sets: Res<'w, Assets<CardSet>>,
+    data: Res<'w, DataHandles>,
+}
+
+impl<'w> Shelf<'w> {
+    /// 某副池的整副卡（开局校验、牌堆装配、货架用）。
+    pub fn set(&self, kind: CardKind) -> Option<&CardSet> {
+        let handle = self.handle(kind);
+        self.sets.get(handle)
+    }
+
+    /// 某副池里的一张卡。
+    pub fn get(&self, kind: CardKind, id: CardId) -> Option<&CardDef> {
+        self.set(kind).and_then(|set| card_of(set, id))
+    }
+
+    /// 整副货架（`Item` 池）。百货公司列货位用的就是这一张。
+    pub fn items(&self) -> &[CardDef] {
+        self.set(CardKind::Item).map_or(&[], |set| &set.0)
+    }
+
+    fn handle(&self, kind: CardKind) -> &Handle<CardSet> {
+        match kind {
+            CardKind::Fate => &self.data.fate,
+            // 道具卡没有对应的格子（`domain_of` 不产出 `Card(Item)`），它的「池」是货架。
+            // 这一支行文与上面那行同形，是为了让「哪天给道具卡开一格」这件事在
+            // 分派表上留痕，而不是靠调用方记得去拿 `data.items`
+            CardKind::Item => &self.data.items,
+        }
+    }
+}
+
+// ===== 效果的执行：抽到与打出共用同一条 =====
+
+/// 结算一张卡要动的全部东西。打包成参数包是这仓库的房规（§六 坑 8），而这张包正好
+/// 也是**两条入口共用的那一份**：踩到格子抽卡（[`settle_card_landing`]）与玩家主动
+/// 打出一张卡（[`crate::hand::play_card_system`]）走的是同一个 [`apply_card`]。
+///
+/// 这不是顺手复用，是刻意的：一张卡的效果只有一套语义。两条入口各写一遍的话，
+/// 「陷害卡把对手关进去」与「命运牌把自己关进去」就会在某一天开始各修一半。
+#[derive(SystemParam)]
+pub struct CardSink<'w, 's> {
+    pub books: Books<'w, 's>,
+    pub commands: Commands<'w, 's>,
+    /// 位置（P12 起按 `Walker` 收）。传给 [`crate::landing::detain`] 的签名要的是行动者那一族，
+    /// 而这一族里今天会被卡点到的仍然只有玩家 —— 恶人不在 `CardTarget` 的候选名单上。
+    pub positions: Query<'w, 's, &'static mut TokenPosition, With<Walker>>,
+    /// 身上挂着哪位神（P6b②）。**只读**，而且它不是效果的存放处 —— 神给的免疫与天数
+    /// 加倍每次都现读这一格（见 [`crate::gods::resists`]），因为「附身期间」这件事的
+    /// 真相只有 `Possession` 一份，抄进组件就会有两份到期时间（P13b② 删掉 `Insulation`
+    /// 的直接原因之一：上身把玩家那两层护身覆盖成「不限次」，离场又把整个组件摘走）。
+    pub possessions: Query<'w, 's, &'static crate::gods::Possession, With<PlayerId>>,
+    /// 绕行方向。转向卡要**就地**翻它（见 [`apply_card`] 里那一支），所以是 `&mut` 查询
+    /// 而不是 `Commands`。
+    pub headings: Query<'w, 's, &'static mut Heading, With<PlayerId>>,
+    /// 拘留计时**不在这里**，在 `sink.books.detained`（P4②）：账本要读得到「谁被关着」才填得出
+    /// `LandView.owner_detained`，而同一个 system 里对 `Detention` 一读一写会直接撞成借用冲突
+    /// （与本文件头那句「三块都要 `&mut Wallet` 就得集中一处」同一条理由）。就地写那条不变，
+    /// 见 [`crate::landing::detain`]。
+    /// 停留计时。与 `headings` 同样是**就地**写（见 [`apply_card`] 的 `Stay` 那一支）：
+    /// 第二张停留卡要看得见第一张，而这里读出来的数还要原样报进凭据。
+    pub stays: Query<'w, 's, &'static mut StaySentence>,
+    /// 乌龟卡的计时（P5）。与 `stays` 同样就地写：第二张要看得见第一张的剩余回合。
+    pub caps: Query<'w, 's, &'static mut MoveCap>,
+    /// 他骑的是什么（P5）。**只读**，而且只有新闻那条路需要它：`NewsScope::EveryoneIf` 的
+    /// 「步行的人／有车的人」那一筛（P11b② 的豪雨与交通堵塞）。
+    ///
+    /// 为什么在 `CardSink` 上而不是塞进 `Books`：账本要读的是钱与地，「他今天开不开车」
+    /// 不参与任何一条结算判据（`Mount` 只决定摇几颗骰子）。塞进 `Books` 的话，
+    /// 「谁被关着」那一格就有个邻居要说不出为什么在这儿。
+    pub mounts: Query<'w, 's, &'static Mount, With<PlayerId>>,
+    pub detained: MessageWriter<'w, PlayerDetained>,
+    /// 放人那一条（P11b② 的新闻「提前出院」）。与**期满同一条凭据**：世界效果那半
+    /// （摘组件 + 接入点）只有一份答案，差别只在谁开的门 —— 那条写在 `msg::EffectOutcome` 上。
+    pub released: MessageWriter<'w, crate::msg::DetentionLifted>,
+    pub teleported: MessageWriter<'w, PlayerTeleported>,
+    /// 买地成交的流水。购地卡走的是 `Books::buy` 那条正路，所以它必须和「踩到无主地买下来」
+    /// 发同一条凭据 —— 归属变了这件事只有一种说法，而顶栏与 dump 读的就是这一条。
+    pub bought: MessageWriter<'w, LandBought>,
+    /// 路上站着的东西（P6d 的两张符要读它：请神符找最近那位、送神符带走身上那颗炸弹）。
+    ///
+    /// **只读**：请神符把那位神从路上抹掉走的是 `Commands`（与落脚那条
+    /// [`settle_god_landing_system`](crate::gods::settle_god_landing_system) 同一个形状），
+    /// 而出牌发生在 `WaitRoll`、路上没有任何东西在同一帧改这些实体 —— 要 `&mut` 只会让
+    /// 这张包与漫游／放置那几条 system 撞起来。
+    pub occupancies: Query<'w, 's, (Entity, &'static Occupancy)>,
+    /// 上身那一刻要动的非账本那几样（随机流、货架、手牌、四条凭据）。
+    ///
+    /// **为什么在 `CardSink` 上而不是让出牌那条 system 另拿一个 `GodDesk`**：`GodDesk` 带着
+    /// `Books` 与 `Commands`，与这张包里的同两格在参数建立期直接撞（P4② 那条同一个坑）。
+    /// P6d 的请神符要在出牌时上身，所以拆的是包不是判据 —— `attach` 收零件，谁凑谁的事。
+    /// 连带后果：`play_card_system` 与 `settle_card_landing` 不再自己拿 `hands`／`shelf`，
+    /// 它们读 `sink.kit` 的那两份（同一 system 里两条 `&mut Hand` 同样会撞）。
+    pub kit: crate::gods::BestowKit<'w, 's>,
+}
+
+/// 一条动词是**一笔账**吗 —— 门上的「钱那侧」读这一句（[`crate::passive::affair_of`]）。
+///
+/// 三条钱都归门，而不在这里扣：③ 之后**没有任何一条路**能在玩家答话之前动钱。
+/// 归行与那一行的两列答案见 [`PassiveEvent::of_charge`](crate::passive::PassiveEvent::of_charge)
+/// —— `AddCash` 归 [`PassiveEvent::Windfall`](crate::passive::PassiveEvent::Windfall)
+/// 而那一行两列都答「否」，所以横财照样进门、照样当场落地，只是永远不会有人被问。
+///
+/// 基数在这里就**算完**（`Levy` 要读他此刻的现金与名下地块的现值）：门把这笔账在队列里
+/// 放几十帧等人回答，而「抽一成资产税」抽的是**被问的那一刻**的资产还是**事件那一刻**的
+/// 资产，必须是定死的 —— 取后者，因为前者会让一句回答改变另一笔账的基数。
+pub fn bill_of(sink: &CardSink, effect: &CardEffect, victim: Entity) -> Option<Charge> {
+    match effect {
+        CardEffect::AddCash { amount } => {
+            Some(Charge::new(ChargeKind::Bonus, None, Some(victim), *amount))
+        }
+        CardEffect::DeductCash { amount } => Some(Charge::new(
+            ChargeKind::Penalty,
+            Some(victim),
+            None,
+            *amount,
+        )),
+        CardEffect::Levy { basis, percent } => {
+            // 基数是**此刻**的数（他手上有多少钱、名下那些地今天值多少），不是条目上的
+            // 名义数 —— 所以这条在「缩不缩物价」那一格填「不缩」：基数已经含今天的价，
+            // 再乘一次指数就成了「物价 2 倍时 10% 的税悄悄变 20%」（见 `charge::scales_with_price`）
+            let base = match basis {
+                // 现金不会是负的（`debit` 挡在破产那一侧），`max(0)` 挡的是「负基数
+                // 乘出一个负税率、于是税变成一笔收入」这种形状
+                LevyBasis::Cash => sink.books.balance(victim).max(0),
+                LevyBasis::LandValue => sink.books.land_value_of(victim),
+            };
+            let amount = base.saturating_mul(*percent as i64) / 100;
+            Some(Charge::new(ChargeKind::Levy, Some(victim), None, amount))
+        }
+        _ => None,
+    }
+}
+
+/// 一组效果**当场**打在 `victim` 头上，返回每条效果的凭据。
+///
+/// ⚠️ 这是**不经过那道门**的那一条路，而它今天只有一个用户：新闻中心的地档与机构档
+/// （[`crate::news::fire_news`] 那两格）。它们的动词由 [`crate::news::mismatch`] 挡在
+/// 「一件灾落下来」那一族之外，所以没有人要回答「免不免、转给谁」。**落在人身上的事**
+/// 一律改走 [`crate::passive::submit`] —— 那才是 PLAN §五 第 1 条那个咽喉。
+///
+/// `source` 是「哪条数据要办这件事」（卡 id 或新闻 id），只进日志，不进判据。
+/// `effects` 收切片而不是收 `&CardDef`：新闻项与卡面的字段表本来就不同，共用的是**动词**那一层。
+///
+/// `gavel` 只有一条动词读它（[`crate::card::CardEffect::Auction`]），而那条的**含义**确实随
+/// 来路变：同一句 `auction`，从拍卖卡来是「拍别人手里那块地、钱归我」，从新闻中心来是
+/// 「把这一带的公有地挂牌、钱归银行」。由调用方显式交进来而不是在这里猜。
+pub fn apply_effects(
+    sink: &mut CardSink,
+    victim: Entity,
+    effects: &[CardEffect],
+    source: &str,
+    aim: Option<crate::hand::CardAim>,
+    gavel: crate::auction::Gavel,
+) -> Vec<EffectOutcome> {
+    let mut outcomes = Vec::new();
+    for effect in effects {
+        match apply_one(sink, effect, victim, source, aim, gavel) {
+            Some(done) => outcomes.extend(done),
+            // 扣不起那一笔：人已经离场，剩下的条目不必再办（旧 `apply_effects` 那句 `break`
+            // 的归宿，而 `CouldNotPay` 与 `PlayerBankrupt` 同帧成对已经发掉了）
+            None => break,
+        }
+    }
+    outcomes
+}
+
+/// 办**一条**动词，返回它办成的那几条凭据；`None` = 这一次调用到此为止（付不起→破产）。
+///
+/// 从「一组」收成「一条」是 P13b② 的形状要求：门截住的是**中间那一条**，它前面那些已经
+/// 落到世界上、后面那些还没跑。所以「办一条」必须是能单独调用的，而「一次调用办几条」
+/// 由 [`crate::passive::Job`] 带着走，不靠这里的循环。
+///
+/// 三条刻意的规则（沿用 [`crate::passive::submit`] 之前那一份）：
+/// - **钱不在这里**。三条钱的动词由 [`bill_of`] 在**进门之前**就被截走，落地只在门里
+///   那一句（`passive::land_now` 的 `Bill` 那一臂）—— ③ 之后「扣不到钱就当场破产」
+///   （缺陷 #3 那条）这句话在世界上只有一个位置。
+///   走到这里的钱只能是一条**装配错误**（见下面那一臂），因为新闻那两档带不了钱。
+/// - **`move_to` 不连锁结算新格子**：Godot 端踩到「回到起点」也不会领过路费奖金，这里照做。
+///   连锁会引入「卡牌把玩家送到卡牌格」这类环，属于设计而非移植。
+/// - **四条「事」不在这里挡也不在这里问**：免罪与嫁祸的回答归那道门（[`crate::passive`]），
+///   而**落地**那一步两边共用 [`crate::afflict::land`] —— 两条路各写一遍写状态就是
+///   「命运里的住院三天和新闻里的不一样长」那种分叉的来源。
+pub fn apply_one(
+    sink: &mut CardSink,
+    effect: &CardEffect,
+    victim: Entity,
+    source: &str,
+    aim: Option<crate::hand::CardAim>,
+    gavel: crate::auction::Gavel,
+) -> Option<Vec<EffectOutcome>> {
+    let mut outcomes = Vec::new();
+    match effect {
+        // 三条**账**（[`bill_of`] 对它们答 `Some`）。走到这里只可能是那条不落地的来路：
+        // 新闻的地档与机构档，而 [`crate::news::family_of`] 把钱全部归在「人」那一族、
+        // `mismatch` 又不许人族的动词出现在那两档里 —— 所以这一臂今天没有生产者。
+        //
+        // 它不是一条「以后会有人用」的占位：**经过门的那条路在 `one()` 里先问 `bill_of`**，
+        // 钱根本进不到这里；而不经门的那两档压根带不了钱。留这一臂是为了让
+        // 「同一句话在两个文件里各有一半」这件事在类型上说不出来（穷尽表不许 `_`），
+        // 而真走到了就照 `BuyLand` 那条落空的形状办：一声 `debug!`、什么都不做。
+        CardEffect::AddCash { .. } | CardEffect::DeductCash { .. } | CardEffect::Levy { .. } => {
+            debug!("{source} 要把一笔账打在 {victim:?} 身上，而这条路不结账（钱只在门里那一句动）");
+        }
+        // 四条「事」（[`crate::passive::affair_of_card`] 对它们答 `Some`）。走到这里
+        // 只可能是**不经过门**的那条来路 —— 新闻的地档与机构档，而
+        // [`crate::news::mismatch`] 那张配对表本来就不许它们出现在那两档里。
+        // 落地出口与门共用 [`crate::afflict::land`]：两条路各写一遍写状态，就是
+        // 「命运里的住院三天和新闻里的不一样长」那种分叉的来源。
+        // 天数倍率也在那一句里（旧 `doom_days_for` 三个调用点的归宿）。
+        CardEffect::Detain { .. }
+        | CardEffect::Stay { .. }
+        | CardEffect::MoveCap { .. }
+        | CardEffect::Reverse => {
+            let Some(aff) = crate::passive::affair_of_card(effect, victim) else {
+                warn!("这一条是「事」而表没认出它（`affair_of_card` 与这里分叉了）：{effect:?}");
+                return Some(outcomes);
+            };
+            return Some(crate::afflict::land(sink, &aff, source));
+        }
+        CardEffect::Release { place } => {
+            // 只放「确实关在这一处」的人。读的是 `books.detained`（P4② 之后账本读得到
+            // 谁被关着），而作用域那一档已经按处筛过一遍（`news::mismatch` 拦的就是
+            // 「筛医院、放监狱」这种写法）—— 两道之间若哪天分叉，这里是不发凭据的那一道：
+            // 宁可这一条新闻看起来没放到人，也不要凭空把一个人从监狱里放出去
+            let Some(held) = sink.books.detained.get(victim).ok().copied() else {
+                debug!("{} 要放人，可 {victim:?} 身上没有拘留计时", source);
+                return Some(outcomes);
+            };
+            if held.place != *place {
+                debug!(
+                    "{} 放的是「{}」，而他关在「{}」：两道判据分叉了",
+                    source,
+                    place.label(),
+                    held.place.label()
+                );
+                return Some(outcomes);
+            }
+            // 接入点 = 他此刻那一格。`detain` 早把他挪到了那条分支的接入点上，
+            // 所以这里不搬棋子、只报那一格（与期满同一条出口，见 `msg::DetentionLifted`）
+            let junction = sink
+                .positions
+                .get(victim)
+                .map(|p| p.tile)
+                .unwrap_or(TileIndex(0));
+            // 摘组件走 `Commands`（帧末生效）。同一帧连放好几个人是安全的：
+            // 名单在 `fire_news` 那里一次算完，而本帧内没有第二条路再读「他还关着吗」
+            sink.commands.entity(victim).remove::<Detention>();
+            sink.released.write(DetentionLifted {
+                player: victim,
+                place: held.place,
+                junction,
+            });
+            outcomes.push(EffectOutcome::Released {
+                place: held.place,
+                junction,
+            });
+        }
+        CardEffect::MoveTo { tile_name } => {
+            let target = sink
+                .books
+                .active
+                .def
+                .tiles
+                .iter()
+                .position(|t| t.name == *tile_name)
+                .map(|idx| TileIndex(idx as u32));
+            match target {
+                Some(tile) => {
+                    teleport(&mut sink.positions, victim, tile);
+                    sink.teleported.write(PlayerTeleported {
+                        player: victim,
+                        tile,
+                    });
+                    outcomes.push(EffectOutcome::Teleported {
+                        tile,
+                        name: tile_name.clone(),
+                    });
+                }
+                // 数据写了个棋盘上没有的格名：不猜、也不退回起点
+                // （`card_effects.gd:76-81` 已经修过一次「回退到 0=起点」的坑）
+                None => outcomes.push(EffectOutcome::UnknownTile {
+                    name: tile_name.clone(),
+                }),
+            }
+        }
+        CardEffect::LandStatus { status, days, area } => {
+            // 锚点来自**请求里的目标**，不在卡面上：同一张「涨价卡」打在南京路还是
+            // 上园路是玩家按下去那一刻才定的。抽卡那条路（`settle_card_landing`）
+            // 永远没有 aim，所以数据若把这种效果写进机会/命运池，这里就是落空 ——
+            // `CardSet::validate` 已经在加载期拦了（要求 target = land），这一句
+            // debug 是第二道：坏数据不该静默改着游戏状态。
+            let Some(crate::hand::CardAim::Land(center)) = aim else {
+                debug!("{} 要盖地块状态，但这次没有地块目标", source);
+                return Some(outcomes);
+            };
+            let lands = sink
+                .books
+                .stamp_status(&mut sink.commands, center, *status, *area, *days);
+            outcomes.push(EffectOutcome::Stamped {
+                status: *status,
+                lands,
+                days: *days,
+            });
+        }
+        CardEffect::Damage { depth, area } => {
+            // 与 `LandStatus` 同一条：锚点来自 aim（新闻给的是播报者脚下那块地，
+            // 卡给的是玩家点的那块），没有锚就落空而不猜一块 —— 猜哪一块都是替玩家做决定
+            let Some(crate::hand::CardAim::Land(center)) = aim else {
+                debug!("{} 要打建筑损害，但这次没有地块目标", source);
+                return Some(outcomes);
+            };
+            // 清单先问再打：地块类新闻要把「拆了哪几块」念出来（见 `Books::area_of`）
+            let lands = sink.books.area_of(center, *area);
+            let n = lands.len() as u32;
+            let tally = sink.books.damage_lands(&lands, *depth);
+            outcomes.push(EffectOutcome::Razed {
+                lands: n,
+                seized: tally.seized,
+            });
+        }
+        CardEffect::BuyLand => {
+            // 要买哪块地同样来自**请求**，不在卡面上（与 `LandStatus` 的锚点同一条理由）。
+            // 抽卡那条路没有 aim，所以数据把这张卡写进机会/命运池就是静默失效 ——
+            // `validate` 已在加载期要求 `target: "unowned_land"`，这一句是第二道
+            let Some(crate::hand::CardAim::Land(land)) = aim else {
+                debug!("{} 要买地，但这次没有地块目标", source);
+                return Some(outcomes);
+            };
+            // 买这一句走的是账本的正路：地价过物价、过小福神的「买地免费」，
+            // 扣的是实付额，归属与等级也由 `Books::buy` 一处改
+            match sink.books.buy(victim, land) {
+                Some(price) => {
+                    sink.bought.write(LandBought {
+                        player: victim,
+                        land,
+                        price,
+                    });
+                    outcomes.push(EffectOutcome::Purchased { land, price });
+                }
+                // 出牌那道门（`aim_is_legal`）读的正是 `buy` 读的同一个价，同一帧同一份
+                // 账本 —— 走到这里只剩一种可能：两道判据哪天开始分叉了。那是 bug，
+                // 不是玩家能遇到的处境，所以报给日志而不是编一条永远看不见的凭据
+                None => warn!("{} 打出去了却没买下这块地：出牌判据与账本分叉了", source),
+            }
+        }
+        CardEffect::Auction { area } => {
+            // 拍哪块地同样来自**请求**，不在卡面上（与 `BuyLand` 同一条理由）。
+            // 出牌那道门已经问过 `can_open`（`unmet_precondition`），所以走到这里
+            // 只剩「把这一槌许下去」—— 真正开场由 `auction::auction_hold_system` 做，
+            // 因为它才拿得到座位序（`TurnOrder`），而「先问谁」是拍卖机的事不是这张卡的事
+            let Some(crate::hand::CardAim::Land(center)) = aim else {
+                debug!("{} 要拍卖地，但这次没有地块目标", source);
+                return Some(outcomes);
+            };
+            let lands = match gavel {
+                // 卡那一槌：只拍挑中那一块（`area` 在卡面数据里缺省成 `One`），
+                // 而它走 `requested` 那一条快道 —— 拍卖卡是掷骰前打的，那一槌排在
+                // 任何清算之前（`next_lot` 的优先级）
+                crate::auction::Gavel::Card(founder) => {
+                    sink.books.auction.requested = Some(crate::auction::Listing {
+                        land: center,
+                        gavel: crate::auction::Gavel::Card(founder),
+                    });
+                    vec![center]
+                }
+                // 新闻那条「公开拍卖公有土地」：范围内**本来无主**的每一块各挂一场，
+                // 排队由拍卖机自己做（一次一块），所得归银行
+                crate::auction::Gavel::Public => {
+                    let found = sink.books.public_lands(center, *area);
+                    for land in found.clone() {
+                        sink.books
+                            .auction
+                            .standby
+                            .push_back(crate::auction::Listing { land, gavel });
+                    }
+                    found
+                }
+                // 清算那一槌不由任何一条数据发出：它是 `Books::bankrupt` 直接写
+                // `liquidation` 那份料的结果，走的是拍卖机自己的路。这一格不许省，
+                // 否则「哪条池子里真出现清算拍卖」这件事会在某次改动后静默选成 `Public`
+                crate::auction::Gavel::Liquidation(_) => {
+                    warn!(
+                        "{} 要替一场清算敲槌：清算的上拍由拍卖机自己排，不该经过这里",
+                        source
+                    );
+                    Vec::new()
+                }
+            };
+            outcomes.push(EffectOutcome::Auctioned { lands });
+        }
+        CardEffect::Suspend { what, days } => {
+            // 三条来路（卡／命运／新闻）里今天只有新闻走得通：`CardSet::validate` 把卡挡在
+            // 池外，而命运与机会池没有条目带它。这一格因此**不读 aim、不读 victim** ——
+            // 它改的是一条规矩，谁站在这儿都一样。
+            //
+            // 这里**不推凭据**：机构档的承受者既不是人也不是地，那条新闻的「办成了什么」
+            // 全在 `NewsAudience::Institution{what, days}` 那一格里（一家、几天）。
+            // 再发一条 `EffectOutcome` 就是同一个数存两处，而两处会各自漂
+            let _ = sink.books.session.suspensions.suspend(*what, *days);
+        }
+        CardEffect::SummonGod => {
+            // 选哪位**不由玩家挑**：那张表算的就是这张卡的赌性（见 `card.rs` 那条注）。
+            // 判据与手牌面板那句灰话读的是同一句 `nearest_god`，所以这里再算一次不会分叉
+            let (Ok(pos), Ok(heading)) = (sink.positions.get(victim), sink.headings.get(victim))
+            else {
+                debug!("请神被跳过：那位玩家没有位置或朝向可数");
+                return Some(outcomes);
+            };
+            let (at, heading) = (pos.tile, *heading);
+            // 名单先抄下来：`attach` 要 `&mut sink`，而那条借用了 `sink.occupancies` 的迭代
+            // 不能同时活着（P5 炸弹与 `bestow` 在同一处踩过）
+            let standing: Vec<(Entity, crate::gods::God, TileIndex)> = sink
+                .occupancies
+                .iter()
+                .filter_map(|(entity, occ)| match occ.kind {
+                    OccupancyKind::God(god) => occ.tile().map(|tile| (entity, god, tile)),
+                    _ => None,
+                })
+                .collect();
+            let Some((god, from, steps)) = crate::gods::nearest_god(
+                &sink.books.active.def,
+                at,
+                heading,
+                standing.iter().map(|&(_, god, tile)| (god, tile)),
+            ) else {
+                debug!("请神符没有可请的对象：路上现在一位神都没有");
+                return Some(outcomes);
+            };
+            // 走的是与「踩到」同一个出口：请来的人与踩到的人是同一个人，只是来的路不同，
+            // 所以那一次性的那一笔（给钱／抢钱／送卡）照做
+            crate::gods::attach(
+                &mut sink.commands,
+                &mut sink.books,
+                &mut sink.kit,
+                victim,
+                god,
+                at,
+            );
+            // 他已经从路上「不在了」：留在原地会变成一位站着没人能再踩到的神，
+            // 而那一格的槽位也得腾出来（ADR-002 一格一件）
+            if let Some((entity, _, _)) = standing.iter().find(|(_, _, tile)| *tile == from) {
+                sink.commands.entity(*entity).despawn();
+            }
+            outcomes.push(EffectOutcome::Summoned { god, from, steps });
+        }
+        CardEffect::BanishGod => {
+            let Some(held) = sink.books.god_of(victim) else {
+                debug!("送神符没有可送的对象：那位身上没有神");
+                return Some(outcomes);
+            };
+            if !crate::gods::banishable(held.god) {
+                debug!("{} 不吃送神符", held.god.label());
+                return Some(outcomes);
+            }
+            // 炸弹的账在 detach **之前**读：它读的是路上（携带中的）那件东西，
+            // 而 detach 要 `&mut sink`
+            let carried = sink.occupancies.iter().find_map(|(entity, occ)| {
+                let bomb = matches!(occ.kind, OccupancyKind::TimeBomb);
+                let mine = matches!(occ.at, OccupancyAt::Carried { by, .. } if by == victim);
+                (bomb && mine).then_some(entity)
+            });
+            crate::gods::detach(
+                &mut sink.commands,
+                &mut sink.books.corrections,
+                victim,
+                held.god,
+                crate::msg::GodExit::Banished,
+                &mut sink.kit.left,
+            );
+            // PLAN §三 神明行那句「送神符连带送走身上定时炸弹」：同一张符办两件事，
+            // 而第二件事要说出来（`bomb` 那个 bool），否则玩家不知道自己顺手丢了什么
+            if let Some(entity) = carried {
+                sink.commands.entity(entity).despawn();
+            }
+            outcomes.push(EffectOutcome::Banished {
+                god: held.god,
+                bomb: carried.is_some(),
+            });
+        }
+    }
+    Some(outcomes)
+}
+
+// ===== 落格那一段：抽卡并交给门 =====
+
+/// 踩到机会 / 命运格：抽一张、立刻结算效果、把卡面挂成「等玩家读完」。
+/// 对应 Godot `turn_manager.gd:389-407` + `card_effects.gd`。
+///
+/// **P13b② 换掉的是这一段的后半**：抽到那张牌之后不再「当场把效果办完、再发凭据」，
+/// 而是把这一次调用整份交给 [`crate::passive::submit`]。于是这条 system 今天做的事只剩
+/// 「从哪副牌抽、抽到的发给谁、以及那份收据找谁读」——「要不要问人」不在这里，
+/// 也不可在这里问（PLAN §五 第 1 条：判据只有一处）。
+///
+/// 旧签名带 `decks`／`shelf`／`pending`／`drawn` 四样，现在它们都在 [`GateDesk`] 里：
+/// 一条 system 里两份 `&mut Deck` 或两份 `ResMut<PendingDecision>` 会在参数建立期直接撞
+/// （§6.1 坑 33）。
+pub fn settle_card_landing(mut desk: GateDesk, landing: Res<'_, Landing>) {
+    let Some(Landed {
+        player,
+        domain: LandingDomain::Card(expect),
+        ..
+    }) = landing.0
+    else {
+        return;
+    };
+
+    // 牌堆与卡定义按种类配对：命运格抽命运牌、卡片格抽道具牌。
+    // 这条配对写在 `domain_of` 的分派表里，所以这里不必再 `match` 一遍格类型。
+    let kind = expect;
+    // 卡面先 clone 出来：`def` 借在 `desk.sink.kit.shelf` 里，而 `submit` 要整个 `desk`
+    let drawn_id = {
+        let GateDesk { decks, sink, .. } = &mut desk;
+        draw_one(decks, kind, &mut sink.kit.rng)
+    };
+    let Some(drawn) = drawn_id.and_then(|id| {
+        desk.sink
+            .kit
+            .shelf
+            .get(kind, id)
+            .cloned()
+            .map(|def| (id, def))
+    }) else {
+        debug!("{kind:?} 牌堆是空的或那张牌不在池里，本回合不抽卡");
+        return;
+    };
+    let (id, def) = drawn;
+
+    if kind == CardKind::Item {
+        // 卡片格与命运格的区别：道具卡**进手牌**，不在这里结算卡面效果。
+        // 抽到即用会让带目标的卡（陷害/购地/拍卖）在落地时没有目标可选，
+        // 而「获得」与「打出」本来就是两件事（`tests/cards.rs` 的第一条）。
+        let limit = desk.sink.books.rules.hand_limit;
+        {
+            let BestowKit {
+                hands,
+                shelf,
+                gained,
+                ..
+            } = &mut desk.sink.kit;
+            let Ok(mut hand) = hands.get_mut(player) else {
+                return;
+            };
+            deal_to(&mut hand, limit, id, player, shelf, gained);
+        }
+        // 卡面收据与命运抽卡共用同一屏：`CardDrawn` 给顶栏/模态，`Pending::Card` 把回合押住
+        desk.drawn.write(CardDrawn {
+            player,
+            card: crate::hand::card_notice(&desk.sink.kit.shelf, id),
+        });
+        desk.pending.offer(player, Pending::Card);
+        return;
+    }
+
+    // 抽到的卡没有目标可选（`aim: None`）：命运池的效果都是打在抽卡人自己身上的。
+    // 抽卡这条路没有「别人」：主语与承受者是同一个人
+    submit(
+        &mut desk,
+        Job::new(
+            player,
+            effect_steps(&def.effects),
+            def.id.clone(),
+            None,
+            Gavel::Card(player),
+            Tail::Drawn {
+                card: notice(&def),
+                player,
+                receipt: Some(player),
+            },
+        ),
+    );
+}
+
+/// 收尾那一条：把那张卡面与它办成的那几条交给流水，并按需把收据窗口挂上。
+///
+/// `receipt` 为 `None` 的是女巫「抽命运 3 张」那三张 —— 卡面照样上报（顶栏与 dump 念得出
+/// 是哪三张），但不挂那张一次装不下三张的窗口（P13 定的口径原样保留，见 `magic.rs`）。
+///
+/// **窗口挂在这里而不是抽卡那一刻**：门答完之后才知道那份清单是什么，而「收据要等人读」
+/// 与「收据上写了什么」是同一件事的两半，分在两处就是一张会说谎的收据。
+pub fn finish_drawn(
+    desk: &mut GateDesk,
+    card: CardNotice,
+    player: Entity,
+    receipt: Option<Entity>,
+) {
+    desk.drawn.write(CardDrawn { player, card });
+    if let Some(who) = receipt {
+        desk.pending.offer(who, Pending::Card);
+    }
+}
+
+/// 收尾那一条：出牌人打的那张卡，办成的那几条在这里成凭据。
+///
+/// `victim` 是**门答完之后**的那一位 —— 陷害卡把对手关进去、而对手把那一下嫁祸给了第三人
+/// 时，`CardPlayed.victim` 念的是真正挨它的人。出牌那一刻填进去的那个数会说出一个
+/// 世界上没有发生过的故事（P13b② 的验收③要看的就是这一格）。
+pub fn finish_played(
+    desk: &mut GateDesk,
+    card: CardId,
+    player: Entity,
+    victim: Entity,
+    outcomes: Vec<EffectOutcome>,
+) {
+    let mut notice = crate::hand::card_notice(&desk.sink.kit.shelf, card);
+    notice.outcomes = outcomes;
+    desk.played.write(CardPlayed {
+        player,
+        victim,
+        card: notice,
+    });
+}
+
+/// 卡面的一组动词 → 门里的一串条目。
+pub fn effect_steps(effects: &[CardEffect]) -> Vec<Step> {
+    effects.iter().cloned().map(Step::Effect).collect()
+}
+
+/// 一张卡定义 → 那份收据（凭据清单留空，由门一条条填上）。
+pub fn notice(def: &CardDef) -> CardNotice {
+    CardNotice {
+        id: def.id.clone(),
+        kind: def.kind,
+        title: def.title.clone(),
+        desc: def.desc.clone(),
+        outcomes: Vec::new(),
+    }
+}
+
+/// 从某一副牌堆抽一张。
+///
+/// 单独一句是因为 `Query` 与 `ResMut<Rng>` 住在同一个参数包里：就地写会写成
+/// 「借 `desk.decks` 的同时又改 `desk.sink.kit.rng`」，而解构成两个字段之后两条借用
+/// 各走各的（§6.1 坑 33 的解构版）。
+fn draw_one(
+    decks: &mut Query<'_, '_, &'static mut Deck>,
+    kind: CardKind,
+    rng: &mut Rng,
+) -> Option<CardId> {
+    let mut deck = decks.iter_mut().find(|d| d.kind == kind)?;
+    deck.draw(rng)
+}
+
+/// 从命运牌堆再抽一张，办它 —— 女巫「抽命运 3 张」的每一张。
+///
+/// 它返回的是一个**子信封**而不是直接办完：那三张里任何一张都可能是「直接入狱」那种
+/// 要问一句的事，而父信封（那道法术）必须等它们各自办完才收尾。抽与办分开的另一半代价是
+/// 随机流的消耗次序 —— 与旧 `cast_one` 那个循环逐字相同（抽一张、办一张），
+/// 所以同一个种子跑出同一局。
+pub fn draw_fate(desk: &mut GateDesk, target: Entity) -> Option<Job> {
+    // 拆成两个借用：`decks` 与 `sink` 是 `GateDesk` 的两个字段，解构出来就不会互相压住
+    let GateDesk { decks, sink, .. } = desk;
+    let id = draw_one(decks, CardKind::Fate, &mut sink.kit.rng)?;
+    let def = sink.kit.shelf.get(CardKind::Fate, id).cloned()?;
+    Some(Job::new(
+        target,
+        effect_steps(&def.effects),
+        def.id.clone(),
+        None,
+        Gavel::Card(target),
+        Tail::Drawn {
+            card: notice(&def),
+            player: target,
+            receipt: None,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::card::CardEffect;
+
+    fn set(n: usize, kind: CardKind) -> CardSet {
+        CardSet(
+            (0..n)
+                .map(|i| CardDef {
+                    id: format!("{kind:?}_{i:03}"),
+                    kind,
+                    title: format!("卡{i}"),
+                    desc: "测试".into(),
+                    cost_points: None,
+                    target: crate::card::CardTarget::SelfOnly,
+                    passive: None,
+                    effects: vec![CardEffect::AddCash { amount: 100 }],
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn shuffled_deck_holds_every_card_exactly_once() {
+        let cards = set(10, CardKind::Item);
+        let mut rng = Rng::new(3);
+        let deck = Deck::dealt(CardKind::Item, &cards, &mut rng);
+        assert_eq!(deck.remaining(), 10, "总张数不能因洗牌增减");
+        let mut sorted = deck.draw_pile.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            (0..10).map(CardId).collect::<Vec<_>>(),
+            "洗牌不该丢牌也不该重出一张"
+        );
+    }
+
+    #[test]
+    fn shuffle_is_seeded_and_seed_sensitive() {
+        let cards = set(7, CardKind::Item);
+        let order = |seed: u64| Deck::dealt(CardKind::Item, &cards, &mut Rng::new(seed)).draw_pile;
+        assert_eq!(order(21), order(21), "同种子必须复现同一副顺序");
+        assert_ne!(order(21), order(22), "换种子却同一副顺序说明洗牌没读种子");
+    }
+
+    /// 命运那副按**数据顺序**发，而且抽穿回到第一张（PLAN §三「固定顺序循环」）。
+    /// 「换种子顺序不变」这一半是重点：定序意味着它**不该**读随机流，
+    /// 于是存档只要存「发到第几张」，不必存一副洗好的牌。
+    #[test]
+    fn the_fate_deck_deals_in_data_order_and_wraps() {
+        let cards = set(3, CardKind::Fate);
+        let mut deck = Deck::dealt(CardKind::Fate, &cards, &mut Rng::new(77));
+        assert_eq!(deck.order, DeckOrder::Fixed, "命运的发法被改掉了");
+        let drawn: Vec<CardId> = (0..7)
+            .map(|_| deck.draw(&mut Rng::new(1)).expect("循环发牌不该抽空"))
+            .collect();
+        assert_eq!(
+            drawn,
+            vec![
+                CardId(0),
+                CardId(1),
+                CardId(2),
+                CardId(0),
+                CardId(1),
+                CardId(2),
+                CardId(0)
+            ],
+            "第三张之后该回到第一张"
+        );
+
+        let other_seed = Deck::dealt(CardKind::Fate, &cards, &mut Rng::new(5)).draw_pile;
+        assert_eq!(
+            other_seed,
+            Deck::dealt(CardKind::Fate, &cards, &mut Rng::new(9)).draw_pile,
+            "定序的牌堆读了种子，那 32 条的顺序就不是数据说了算的了"
+        );
+    }
+
+    #[test]
+    fn drawing_decrements_and_never_repeats_within_a_pass() {
+        let cards = set(5, CardKind::Item);
+        let mut deck = Deck::dealt(CardKind::Item, &cards, &mut Rng::new(9));
+        assert_eq!(deck.remaining(), 5);
+        let mut drawn = Vec::new();
+        for _ in 0..5 {
+            drawn.push(deck.draw(&mut Rng::new(1)).expect("还有牌"));
+        }
+        assert_eq!(deck.remaining(), 0);
+        assert_eq!(deck.discard.len(), 5, "抽出的牌进弃牌堆");
+        let mut uniq = drawn.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), 5, "一轮之内不该重样：{drawn:?}");
+    }
+
+    #[test]
+    fn empty_pile_reshuffles_and_keeps_going() {
+        // Godot 的 test_deck_auto_reshuffle_when_empty：抽穿后下一张照样有
+        let cards = set(3, CardKind::Item);
+        let mut deck = Deck::dealt(CardKind::Item, &cards, &mut Rng::new(4));
+        let mut rng = Rng::new(4);
+        let mut second_pass = Vec::new();
+        for i in 0..6 {
+            let c = deck
+                .draw(&mut rng)
+                .unwrap_or_else(|| panic!("第 {i} 次抽牌抽空了"));
+            if i >= 3 {
+                second_pass.push(c);
+            }
+        }
+        assert_eq!(second_pass.len(), 3, "重洗后仍该发满 3 张");
+        assert_eq!(deck.remaining(), 0);
+    }
+
+    #[test]
+    fn empty_deck_reports_none_instead_of_panicking() {
+        let cards = CardSet(Vec::new());
+        let mut deck = Deck {
+            kind: CardKind::Item,
+            order: DeckOrder::Shuffled,
+            draw_pile: Vec::new(),
+            discard: Vec::new(),
+        };
+        assert_eq!(
+            deck.draw(&mut Rng::new(0)),
+            None,
+            "一副空牌不该抽（也不该 panic）"
+        );
+        assert_eq!(deck.total(), 0);
+        let _ = cards;
+    }
+
+    #[test]
+    fn card_lookup_maps_index_to_definition() {
+        let cards = set(4, CardKind::Item);
+        assert_eq!(card_of(&cards, CardId(2)).unwrap().title, "卡2");
+        assert!(
+            card_of(&cards, CardId(99)).is_none(),
+            "越界下标应查不到而不是崩"
+        );
+    }
+}
