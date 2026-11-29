@@ -8,19 +8,14 @@
  */
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
-import { ActiveBoard } from './active';
 import { briefOf, type CardDef, ItemCards } from './cards';
-import { Charge } from './charge';
-import type { LandStatus } from './economy';
-import { areaOfLands } from './land';
-import { detain, PendingDecision } from './landing';
+import { PendingDecision } from './pending';
 import { Msg, type CardAim } from './msgs';
 import { TurnOrder } from './order';
+import { newJob, submitJob, type Step } from './passive';
 import { phase } from './phase';
-import { Heading, MoveCap, StaySentence } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
-import { setLandStatus } from './status';
 
 /** 手里拿着的卡，按获得顺序排（最前面那张最先被挤掉）。 */
 export class Hand {
@@ -106,12 +101,6 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'land_status',
 ]);
 
-/** 卡面的两种状态与规则层那张表的唯一翻译点。 */
-const LAND_STATUS_OF: Record<'price_hike' | 'sealed', LandStatus> = {
-  price_hike: 'PriceHike',
-  sealed: 'Sealed',
-};
-
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */
 export function effectsSupported(def: CardDef): boolean {
   return def.effects.every((e) => SUPPORTED.has(e.action));
@@ -188,82 +177,7 @@ export function playDeny(w: World, player: Entity, card: string, aim: CardAim): 
   return undefined;
 }
 
-/** 把卡上的效果逐条办掉；`false` = 一条也没落地。 */
-function applyEffects(
-  w: World,
-  def: CardDef,
-  player: Entity,
-  victim: Entity,
-  aim: CardAim,
-): boolean {
-  const ledger = w.res(Ledger);
-  let landed = false;
-  for (const e of def.effects) {
-    switch (e.action) {
-      case 'add_cash':
-        ledger.settle(new Charge({ kind: 'Bonus' }, null, victim, e.amount));
-        landed = true;
-        break;
-      case 'deduct_cash':
-        ledger.settle(new Charge({ kind: 'Penalty' }, victim, null, e.amount));
-        landed = true;
-        break;
-      case 'detain':
-        detain(w, victim, e.place, e.turns);
-        landed = true;
-        break;
-      case 'reverse': {
-        const heading = w.get(victim, Heading);
-        if (!heading) break;
-        heading.value = heading.value === 'Forward' ? 'Backward' : 'Forward';
-        landed = true;
-        break;
-      }
-      case 'stay': {
-        // 取较大而不是覆盖：给已经停留的人再落一个短的，覆盖等于替他减刑
-        const held = w.get(victim, StaySentence);
-        if (held) held.turnsLeft = Math.max(held.turnsLeft, e.turns);
-        else w.set(victim, new StaySentence(e.turns));
-        landed = true;
-        break;
-      }
-      case 'move_cap': {
-        const held = w.get(victim, MoveCap);
-        if (held) held.turnsLeft = Math.max(held.turnsLeft, e.turns);
-        else w.set(victim, new MoveCap(e.turns));
-        landed = true;
-        break;
-      }
-      case 'buy_land': {
-        if (aim?.kind !== 'Land') break;
-        const price = ledger.buy(player, aim.land);
-        if (price === undefined) break;
-        w.send(Msg.LandBought, { player, land: aim.land, price });
-        landed = true;
-        break;
-      }
-      case 'land_status': {
-        if (aim?.kind !== 'Land') break;
-        const lands = areaOfLands(w.res(ActiveBoard).def, aim.land, e.area);
-        for (const land of lands) setLandStatus(w, land, LAND_STATUS_OF[e.status], e.days);
-        landed = lands.length > 0;
-        break;
-      }
-      case 'auction':
-      case 'summon_god':
-      case 'banish_god':
-        // `playDeny` 已经把「没接上」的卡挡在门外；走到这里说明那张表与这里分叉了
-        break;
-      default: {
-        const never: never = e;
-        throw new Error(`unknown card effect ${String(never)}`);
-      }
-    }
-  }
-  return landed;
-}
-
-/** 出牌：主语只认当前回合玩家；先扣卡再结算（办到一半也不该留下还能再打一次的卡）。 */
+/** 出牌：主语只认当前回合玩家；先扣卡再把整套效果交给门（办到一半也不该留下能再打的卡）。 */
 export const playCardSystem: SysFn = (w, rt) => {
   const opener = playOpener(w);
   if (opener === undefined) return;
@@ -272,13 +186,12 @@ export const playCardSystem: SysFn = (w, rt) => {
     if (playDeny(w, r.player, r.card, r.aim) !== undefined) continue;
     const def = w.res(ItemCards).set.find(r.card);
     if (!def) continue;
-    const ledger = w.res(Ledger);
-    const victim = victimOf(ledger, def, r.aim, r.player);
     const hand = w.get(r.player, Hand);
-    if (victim === undefined || !hand) continue;
+    if (!hand) continue;
+    const victim = victimOf(w.res(Ledger), def, r.aim, r.player);
+    if (victim === undefined) continue;
     hand.spend(r.card);
-    if (applyEffects(w, def, r.player, victim, r.aim)) {
-      w.send(Msg.CardPlayed, { player: r.player, victim, card: briefOf(def) });
-    }
+    const steps: Step[] = def.effects.map((effect) => ({ kind: 'Effect', effect }));
+    submitJob(w, newJob(victim, steps, def.id, r.aim, { kind: 'Played', card: briefOf(def), player: r.player }));
   }
 };

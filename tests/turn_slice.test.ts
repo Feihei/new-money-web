@@ -310,7 +310,7 @@ describe('落地流程', () => {
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 120 }]);
     expect(w.get(p1, Wallet)!.cash).toBe(19_880);
     expect(w.get(p0, Wallet)!.cash).toBe(20_120);
-    expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'RentNotice', land: 0 });
+    expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'RentNotice', land: 0, paid: 120 });
 
     w.send(Msg.DecisionChosen, { player: p1, action: 'Acknowledge' });
     step(g);

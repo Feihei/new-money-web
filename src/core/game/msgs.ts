@@ -4,6 +4,7 @@ import type { Entity } from '../ecs/world';
 import type { LandId, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
 import type { DetentionPlace } from './player';
+import type { PassiveEvent } from './passive';
 import type { MinigameKind } from './rules';
 
 export interface TurnStarted {
@@ -189,6 +190,32 @@ export interface CardPlayed {
   player: Entity;
   victim: Entity;
   card: CardBrief;
+}
+
+// ===== 被动卡之门（P13b② 切片）=====
+
+export type PassiveMove = { kind: 'Use' } | { kind: 'Decline' } | { kind: 'Shift'; to: Entity };
+
+/** 被问到的那一位的回答；只认门上挂着的那一位。 */
+export interface PassiveAnswered {
+  player: Entity;
+  move: PassiveMove;
+}
+
+/** 一张被动卡真的花掉了：`saved` 是省下／转走的数（事那侧没有钱、是 0）。 */
+export interface PassiveUsed {
+  player: Entity;
+  card: CardBrief;
+  event: PassiveEvent;
+  movedTo: Entity | null;
+  saved: number;
+}
+
+/** 一件祸从甲挪到了乙。 */
+export interface BlameShifted {
+  from: Entity;
+  to: Entity;
+  event: PassiveEvent;
 }
 
 // ===== 保释（P4③）=====
@@ -416,6 +443,9 @@ export const Msg = {
   PlayCardRequested: defineMessage<PlayCardRequested>('PlayCardRequested'),
   CardGained: defineMessage<CardGained>('CardGained'),
   CardPlayed: defineMessage<CardPlayed>('CardPlayed'),
+  PassiveAnswered: defineMessage<PassiveAnswered>('PassiveAnswered'),
+  PassiveUsed: defineMessage<PassiveUsed>('PassiveUsed'),
+  BlameShifted: defineMessage<BlameShifted>('BlameShifted'),
   BailRequested: defineMessage<BailRequested>('BailRequested'),
   PlayerBailed: defineMessage<PlayerBailed>('PlayerBailed'),
   MortgageRequested: defineMessage<MortgageRequested>('MortgageRequested'),

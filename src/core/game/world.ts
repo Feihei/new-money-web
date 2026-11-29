@@ -32,6 +32,7 @@ import { GameSession } from './session';
 import { Ledger } from './settle';
 import { expireLandStatusSystem } from './status';
 import { MarketClock, PriceHistory, StockId, StockPrice, StockSet } from './stock';
+import { PassiveGate, passiveAnswerSystem } from './passive';
 import {
   advanceBeatClockSystem,
   beginTurnSystem,
@@ -131,6 +132,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(session);
   world.setRes(new Landing());
   world.setRes(new PendingDecision());
+  world.setRes(new PassiveGate());
   world.setRes(new BeatClock());
   world.setRes(new WalkClock());
   world.setRes(new LastRoll());
@@ -191,6 +193,7 @@ export function installCore(app: App): void {
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('insurance_claim', insuranceClaimSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
+    sys('passive_answer', passiveAnswerSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('minigame_score', minigameScoreSystem).runIf(inState(TurnPhase, 'WaitDecision')),
     sys('end_turn', endTurnSystem)
       .runIf(inState(TurnPhase, 'TurnEnd'))

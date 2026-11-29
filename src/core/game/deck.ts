@@ -2,10 +2,8 @@
 import type { SysFn } from '../ecs/app';
 import { Rng } from '../rng';
 import { briefOf, CardSet } from './cards';
-import { Charge } from './charge';
-import { detain, Landing, PendingDecision } from './landing';
-import { Msg } from './msgs';
-import { Ledger } from './settle';
+import { Landing } from './landing';
+import { newJob, submitJob, type Step } from './passive';
 
 export type CardKind = 'fate' | 'item';
 
@@ -105,8 +103,8 @@ export class Decks {
 }
 
 /**
- * 踩到命运格：抽一张、当场结算效果、把卡面挂成「等玩家读完」。
- * 命运池的效果都打在抽卡人自己身上，所以这里没有选目标的入口。
+ * 踩到命运格：抽一张、把整套效果交给门（免罪卡在事那侧、免费卡在钱那侧）、
+ * 收尾时把卡面挂成「等玩家读完」。命运池的效果都打在抽卡人自己身上。
  */
 export const settleCardLanding: SysFn = (w) => {
   const landing = w.res(Landing).value;
@@ -116,28 +114,9 @@ export const settleCardLanding: SysFn = (w) => {
   const def = w.res(CardSet).card(index);
   if (!def) return;
 
-  const ledger = w.res(Ledger);
-  let alive = true;
-  for (const effect of def.effects) {
-    switch (effect.action) {
-      case 'add_cash':
-        ledger.settle(new Charge({ kind: 'Bonus' }, null, landing.player, effect.amount));
-        break;
-      case 'deduct_cash':
-        // 扣不起当场破产；剩下几条不必再办。
-        alive = ledger.settle(new Charge({ kind: 'Penalty' }, landing.player, null, effect.amount)) !== undefined;
-        break;
-      case 'detain':
-        detain(w, landing.player, effect.place, effect.turns);
-        break;
-      default:
-        // 命运池的数据只许带这三条；别的动词是道具卡的，走到这里的只能是坏数据
-        throw new Error(`命运卡不支持的动作：${String(effect)}`);
-    }
-    if (!alive) break;
-  }
-
-  const card = briefOf(def);
-  w.send(Msg.CardDrawn, { player: landing.player, card });
-  w.res(PendingDecision).offer(landing.player, { kind: 'Card', card });
+  const steps: Step[] = def.effects.map((effect) => ({ kind: 'Effect', effect }));
+  submitJob(
+    w,
+    newJob(landing.player, steps, def.id, null, { kind: 'Drawn', card: briefOf(def), player: landing.player }),
+  );
 };

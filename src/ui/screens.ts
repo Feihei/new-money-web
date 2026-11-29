@@ -1,5 +1,5 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
-import type { BankOp, CardAim, Decision, TradeSide } from '../core/game/msgs';
+import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
 import { clear, cssColor, el, money } from './dom';
 import { createMinigameLayer, type MinigameView } from './minigame';
@@ -118,7 +118,15 @@ export type HudModal =
     }
   | { kind: 'Bail'; place: string; cost: number; points: number; targets: { player: number; name: string }[] }
   | { kind: 'Lottery'; pot: number; lastDraw: number | null; price: number; cash: number; rows: LotteryCell[] }
-  | { kind: 'Card'; text: string };
+  | { kind: 'Card'; text: string }
+  | {
+      kind: 'Passive';
+      title: string;
+      row: string;
+      card: string | null;
+      amount: number;
+      targets: { player: number; name: string }[];
+    };
 
 /** 号码阵里的一格：`why` 非 null 即灰着（自己买过的也灰，但带 ✓）。 */
 export interface LotteryCell {
@@ -167,6 +175,7 @@ export interface HudCallbacks {
   onRemoteUpgrade(land: number): void;
   onMinigameResult(score: number): void;
   onPlayCard(card: string, aim: CardAim): void;
+  onPassive(move: PassiveMove): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -572,6 +581,31 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       const ok = el('button', 'btn primary', '知道了');
       ok.addEventListener('click', () => cb.onAnswer('Acknowledge'));
       actions.appendChild(ok);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Passive') {
+      cardEl.appendChild(el('div', 'modal-title', modal.title));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('这一件', modal.row));
+      if (modal.amount > 0) rows.appendChild(row('这一笔', money(modal.amount)));
+      if (modal.card !== null) rows.appendChild(row('手上', `「${modal.card}」`));
+      cardEl.appendChild(rows);
+      const actions = el('div', 'modal-actions');
+      if (modal.targets.length > 0) {
+        const wrap = el('div', 'modal-ops');
+        for (const t of modal.targets) {
+          const btn = el('button', 'btn small', `嫁祸 ${t.name}`);
+          btn.addEventListener('click', () => cb.onPassive({ kind: 'Shift', to: t.player }));
+          wrap.appendChild(btn);
+        }
+        cardEl.appendChild(wrap);
+      } else if (modal.card !== null) {
+        const use = el('button', 'btn primary', `用「${modal.card}」`);
+        use.addEventListener('click', () => cb.onPassive({ kind: 'Use' }));
+        actions.appendChild(use);
+      }
+      const pass = el('button', 'btn', '算了');
+      pass.addEventListener('click', () => cb.onPassive({ kind: 'Decline' }));
+      actions.appendChild(pass);
       cardEl.appendChild(actions);
     } else if (modal.kind === 'Bail') {
       cardEl.appendChild(el('div', 'modal-title', `保释 · ${modal.place}`));

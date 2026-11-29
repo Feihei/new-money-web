@@ -17,8 +17,19 @@ import {
 } from '../core/game/lottery';
 import { haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
-import { Msg, type BankOp, type CardAim, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
+import { Msg, type BankOp, type CardAim, type Decision, type MortgageOp, type PassiveMove, type TradeSide } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
+import {
+  affairRow,
+  askLabel,
+  countPassive,
+  offsetCardOf,
+  PASSIVE_CARD_LABEL,
+  PASSIVE_ROW_LABEL,
+  PassiveGate,
+  stagedAmount,
+  shiftCandidates,
+} from '../core/game/passive';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import {
   Bankrupt,
@@ -347,6 +358,7 @@ export class GameController {
         onRemoteUpgrade: (land) => this.remoteUpgrade(land),
         onMinigameResult: (score) => this.finishMinigame(score),
         onPlayCard: (card, aim) => this.playCard(card, aim),
+        onPassive: (move) => this.passiveAnswer(move),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -414,7 +426,19 @@ export class GameController {
         key = `dec:${handles.session.turnCount}:${asked}:${about.kind}`;
         delay = 0.55;
         const ledger = world.res(Ledger);
-        if (about.kind === 'Buy') {
+        if (about.kind === 'Passive') {
+          // 电脑的手牌永远「能挡就挡」；嫁祸要挑人，它没这份判断力，算了
+          const asking = world.res(PassiveGate).asking();
+          if (asking) {
+            const [, ask, row] = asking;
+            key = `pas:${handles.session.turnCount}:${asked}:${ask}:${row}`;
+            action = () =>
+              world.send(Msg.PassiveAnswered, {
+                player: asked,
+                move: ask === 'Offset' ? { kind: 'Use' } : { kind: 'Decline' },
+              });
+          }
+        } else if (about.kind === 'Buy') {
           const buy = ledger.buyPrice(asked, about.land);
           action = () => world.send(Msg.DecisionChosen, { player: asked, action: buy === undefined ? 'Decline' : 'Accept' });
         } else if (about.kind === 'Upgrade') {
@@ -516,6 +540,14 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.PlayCardRequested, { player: this.human, card, aim });
+  }
+
+  private passiveAnswer(move: PassiveMove): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const asking = world.res(PassiveGate).asking();
+    if (!asking || asking[0] !== this.human) return;
+    world.send(Msg.PassiveAnswered, { player: this.human, move });
   }
 
   private onCanvasClick(): void {
@@ -855,13 +887,12 @@ export class GameController {
       if (!land) return null;
       const owner = ledger.view(about.land)?.owner ?? null;
       const ownerEntity = owner === null ? undefined : ledger.holder(owner);
-      const rent = ledger.rentOf(about.land);
       return {
         kind: 'Rent',
         land: land.name,
         payer: world.get(asked, PlayerName)?.name ?? '你',
         owner: nameOfEntity(ownerEntity, world),
-        amount: rent,
+        amount: about.paid,
       };
     }
     if (about.kind === 'BankTeller') {
@@ -929,6 +960,25 @@ export class GameController {
           player: target,
           name: this.nameOf(target),
         })),
+      };
+    }
+    if (about.kind === 'Passive') {
+      const gate = world.res(PassiveGate);
+      const asking = gate.asking();
+      if (!asking) return null;
+      const [, ask, row] = asking;
+      const card = ask === 'Offset' ? offsetCardOf(row) : null;
+      const aff = gate.affair();
+      return {
+        kind: 'Passive',
+        title: askLabel(ask, card),
+        row: PASSIVE_ROW_LABEL[row],
+        card: card === null ? null : PASSIVE_CARD_LABEL[card],
+        amount: aff && aff.kind === 'Bill' ? stagedAmount(world, aff.charge) : 0,
+        targets:
+          ask === 'Shift'
+            ? shiftCandidates(world, asked).map((p) => ({ player: p, name: this.nameOf(p) }))
+            : [],
       };
     }
     // 游乐场由整屏小游戏接管（`arcadeView`），不弹模态
@@ -1068,6 +1118,20 @@ export class GameController {
           ? `${this.nameOf(m.player)} 使用了「${m.card.title}」`
           : `${this.nameOf(m.player)} 对 ${this.nameOf(m.victim)} 使用了「${m.card.title}」`,
       ),
+    );
+    add(
+      Msg.PassiveUsed,
+      (m: { player: Entity; card: { title: string }; event: keyof typeof PASSIVE_ROW_LABEL; saved: number }) =>
+        this.pushLog(
+          `${this.nameOf(m.player)} 用「${m.card.title}」挡下了「${PASSIVE_ROW_LABEL[m.event]}」${m.saved > 0 ? `（省 ${money(m.saved)}）` : ''}`,
+        ),
+    );
+    add(
+      Msg.BlameShifted,
+      (m: { from: Entity; to: Entity; event: keyof typeof PASSIVE_ROW_LABEL }) =>
+        this.pushLog(
+          `${this.nameOf(m.from)} 把「${PASSIVE_ROW_LABEL[m.event]}」嫁祸给 ${this.nameOf(m.to)}`,
+        ),
     );
     add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>
       this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`),

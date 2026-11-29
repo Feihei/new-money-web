@@ -4,14 +4,13 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
-import type { CardBrief } from './cards';
 import { canUpgrade } from './economy';
 import type { LandView } from './economy';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
 import { Detention, Mount, type DetentionPlace, TokenPosition, Walker } from './player';
-import { GameRules, type MinigameKind } from './rules';
+import { GameRules } from './rules';
 import { assess, protoOf, sidesOf, type FeePrototype } from './service';
 import { Ledger } from './settle';
 import { LastRoll } from './turn';
@@ -69,47 +68,12 @@ export class Landing {
   value: Landed | null = null;
 }
 
-/** 待决事项：窗口的种类与关于哪块地。 */
-export type Pending =
-  | { kind: 'Buy'; land: number }
-  | { kind: 'Upgrade'; land: number }
-  | { kind: 'RentNotice'; land: number }
-  | { kind: 'Card'; card: CardBrief | null }
-  | { kind: 'BankTeller' }
-  | { kind: 'RemoteBuild' }
-  | { kind: 'Lottery' }
-  | { kind: 'Minigame'; game: MinigameKind }
-  | { kind: 'Bail'; place: DetentionPlace };
+/** 待决事项：窗口的种类与关于哪块地（住 `pending.ts`，这里转出保持老入口）。 */
+export { PendingDecision, type Pending } from './pending';
 
-export class PendingDecision {
-  player: Entity | null = null;
-  about: Pending | null = null;
-  /** 这一问来自落脚流水线（停留开出来的窗口为 false）。 */
-  fromLanding = true;
-
-  offer(player: Entity, about: Pending): void {
-    this.player = player;
-    this.about = about;
-    this.fromLanding = true;
-  }
-
-  offerWithinTurn(player: Entity, about: Pending): void {
-    this.player = player;
-    this.about = about;
-    this.fromLanding = false;
-  }
-
-  active(): [Entity, Pending] | undefined {
-    if (this.player === null || this.about === null) return undefined;
-    return [this.player, this.about];
-  }
-
-  clear(): void {
-    this.player = null;
-    this.about = null;
-    this.fromLanding = true;
-  }
-}
+import { PendingDecision } from './pending';
+import { newJob, PassiveGate, submitJob } from './passive';
+export { detain } from './afflict';
 
 export const classifyLandingSystem: SysFn = (w) => {
   const landing = w.res(Landing);
@@ -163,17 +127,17 @@ export const settlePropertyLanding: SysFn = (w) => {
   if (ownerEntity === undefined) return;
   const rent = ledger.rentOf(landing.land);
   if (rent <= 0) return;
-  const done = ledger.settle(
-    new Charge({ kind: 'Rent', land: landing.land }, landing.player, ownerEntity, rent),
+  // 过路费交给门：能不能免、要不要嫁祸由 `passive.ts` 答；结清与凭据在尾巴里
+  submitJob(
+    w,
+    newJob(
+      landing.player,
+      [{ kind: 'Bill', charge: new Charge({ kind: 'Rent', land: landing.land }, landing.player, ownerEntity, rent) }],
+      defLand.name,
+      null,
+      { kind: 'Rent', land: landing.land, payee: ownerEntity },
+    ),
   );
-  if (!done) return;
-  w.send(Msg.RentDue, {
-    payer: landing.player,
-    owner: ownerEntity,
-    land: landing.land,
-    amount: done.amount,
-  });
-  pending.offer(landing.player, { kind: 'RentNotice', land: landing.land });
 };
 
 /** 站在自己的地上：住宅 → 升级报价（商业地建设/设施升级属于后续阶段）。 */
@@ -201,37 +165,8 @@ export function offerOwnLand(
 }
 
 /**
- * 送进拘留：写入计时并把棋子挪到死胡同接入点（`Away` 不在棋盘上，原地不动）。
- * 「更久的那一张赢」——两张拘留不比谁后到，比谁长。
- */
-export function detain(w: World, player: Entity, place: DetentionPlace, turns: number): void {
-  const incoming = new Detention(place, { kind: 'Turns', n: turns });
-  const existing = w.get(player, Detention);
-  const pos = w.get(player, TokenPosition);
-  if (existing && existing.keptAgainst(incoming) === existing) {
-    if (pos) {
-      w.send(Msg.PlayerDetained, { player, place: existing.place, junction: pos.tile, end: null });
-    }
-    return;
-  }
-  const def = w.res(ActiveBoard).def;
-  const branch = place === 'Jail' ? 'jail' : place === 'Hospital' ? 'hospital' : undefined;
-  const junction = branch ? def.branchJunction(branch) : undefined;
-  const end = branch ? def.branchEnd(branch) : undefined;
-  if (pos && junction) pos.tile = junction.id;
-  w.set(player, incoming);
-  w.send(Msg.PlayerDetained, {
-    player,
-    place,
-    junction: pos?.tile ?? junction?.id ?? 0,
-    end: end ? { col: end.col, row: end.row } : null,
-  });
-}
-
-/**
- * 收一笔事件费：摇数（走服务子流）→ `assess` → 过结算管线 → 发凭据。
- * B 型（住店/转盘）付完还把人送进 `Away` —— 离场天数由账本身给。
- * 返回过完管线的这一笔（公司账要记它的实付额）；`undefined` ＝根本没产生这笔账。
+ * 收一笔事件费：摇数（走服务子流）→ `assess` → 交给门。B 型的「送人」在钱结清之后
+ * 由尾巴再交一份信封（付不起当场破产，人都没了就不必再走）。回执在尾巴里发。
  */
 export function billService(
   w: World,
@@ -239,31 +174,31 @@ export function billService(
   proto: FeePrototype,
   label: string,
   payee: Entity | null,
-): Charge | undefined {
+  company: string | null = null,
+): void {
   const sides = sidesOf(proto);
   const roll = sides > 0 ? w.res(Rng).pickService(1, sides) : 0;
   const last = w.res(LastRoll).value;
   const steps = last && last.player === player ? last.steps : 0;
   const mount = w.get(player, Mount)?.value ?? 'Foot';
   const bill = assess(proto, roll, steps, mount);
-  if (!bill) return undefined;
-  const done = w.res(Ledger).settle(new Charge({ kind: 'Service' }, player, payee, bill.base));
-  if (!done) return undefined;
-  w.send(Msg.ServiceCharged, {
-    player,
-    payee,
-    label,
-    amount: done.amount,
-    roll,
-    stayDays: bill.stayDays,
-  });
-  if (bill.stayDays > 0) detain(w, player, 'Away', bill.stayDays);
-  return done;
+  if (!bill) return;
+  submitJob(
+    w,
+    newJob(
+      player,
+      [{ kind: 'Bill', charge: new Charge({ kind: 'Service' }, player, payee, bill.base) }],
+      label,
+      null,
+      { kind: 'Service', label, payee, company, roll, stayDays: bill.stayDays },
+    ),
+  );
 }
 
-/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */
+/** 流水线最后一段：有人等回答（含门还押着）就停在 `WaitDecision`，否则收摊。 */
 export const closeLandingSystem: SysFn = (w) => {
-  setPhase(w, w.res(PendingDecision).active() ? 'WaitDecision' : 'TurnEnd');
+  const held = w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn();
+  setPhase(w, held ? 'WaitDecision' : 'TurnEnd');
 };
 
 /** 这一格是不是某条拘留分支的接入点，是的话它管哪一处。 */
@@ -295,6 +230,8 @@ export const decisionSystem: SysFn = (w, rt) => {
 
   const ledger = w.res(Ledger);
   const fromLanding = pending.fromLanding;
+  // 门的窗口归门：认了任何一条回答都会把窗口清掉，而门还在等下一问
+  if (about.kind === 'Passive') return;
   let placed = false;
   switch (about.kind) {
     case 'Buy': {
