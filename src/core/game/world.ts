@@ -13,6 +13,7 @@ import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { ArcadeDeal, minigameScoreSystem, settleArcadeLanding } from './minigame';
 import { mortgageOpSystem } from './mortgage';
 import {
   accrueJackpotInterestSystem,
@@ -110,6 +111,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new AtmAccess());
   world.setRes(new CouponBoxes());
   world.setRes(new Jackpot());
+  world.setRes(new ArcadeDeal());
   const fateCards = config.fateCards ?? new CardSet([]);
   world.setRes(fateCards);
   world.setRes(Decks.dealt(fateCards.cards.length, rng));
@@ -170,6 +172,7 @@ export function installCore(app: App): void {
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
+    sys('minigame_score', minigameScoreSystem).runIf(inState(TurnPhase, 'WaitDecision')),
     sys('end_turn', endTurnSystem)
       .runIf(inState(TurnPhase, 'TurnEnd'))
       .runIf(notPaused)
@@ -191,6 +194,7 @@ export function installCore(app: App): void {
       sys('settle_coupon', settleCouponLanding),
       sys('settle_bail', settleBailLanding),
       sys('settle_lottery', settleLotteryLanding),
+      sys('settle_arcade', settleArcadeLanding),
       sys('close_landing', closeLandingSystem),
     ),
   );

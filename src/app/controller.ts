@@ -14,6 +14,7 @@ import {
   takenByOther,
 } from '../core/game/lottery';
 import { haltWhy, marketHaltNow } from '../core/game/market';
+import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
 import { Msg, type BankOp, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
@@ -35,6 +36,7 @@ import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { BoardScene } from '../render/board-scene';
 import { clear, cssColor, el, money } from '../ui/dom';
+import type { MinigameView } from '../ui/minigame';
 import {
   createHud,
   createMenu,
@@ -282,6 +284,7 @@ export class GameController {
         onMortgage: (land, op) => this.mortgage(land, op),
         onBail: (target) => this.bail(target),
         onBuyTicket: (number) => this.buyTicket(number),
+        onMinigameResult: (score) => this.finishMinigame(score),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -357,6 +360,10 @@ export class GameController {
           const cost = def ? ledger.quoted({ kind: 'Upgrade', land: about.land }, asked, def.upgradeCost) : Infinity;
           const ok = cost <= ledger.balance(asked) * 0.4;
           action = () => world.send(Msg.DecisionChosen, { player: asked, action: ok ? 'Accept' : 'Decline' });
+        } else if (about.kind === 'Minigame') {
+          // 电脑不真玩：报一个「打一半」的成绩（与 Bevy 版 autopilot 同一口径）
+          const half = Math.floor(world.res(GameRules).payoutOf(about.game).perfect / 2);
+          action = () => world.send(Msg.MinigameResult, { player: asked, game: about.game, score: half, awarded: true });
         } else {
           action = () => world.send(Msg.DecisionChosen, { player: asked, action: 'Acknowledge' });
         }
@@ -419,6 +426,14 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.BuyTicketRequested, { player: this.human, number });
+  }
+
+  private finishMinigame(score: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human || active[1].kind !== 'Minigame') return;
+    world.send(Msg.MinigameResult, { player: this.human, game: active[1].game, score, awarded: true });
   }
 
   private trade(stock: string, side: TradeSide, shares: number): void {
@@ -555,7 +570,27 @@ export class GameController {
       modal,
       atm: modal?.kind === 'Bank' ? null : this.atmView(),
       market: this.marketView(),
+      arcade: this.arcadeView(),
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
+    };
+  }
+
+  /** 真人踩到游乐场：整屏小游戏接管；其余时候（含电脑在玩）为 `null`。 */
+  private arcadeView(): MinigameView | null {
+    const world = this.world;
+    if (!world || this.human === undefined) return null;
+    if (phase(world) !== 'WaitDecision') return null;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human) return null;
+    const about = active[1];
+    if (about.kind !== 'Minigame') return null;
+    const payout = world.res(GameRules).payoutOf(about.game);
+    return {
+      game: about.game,
+      seed: world.res(ArcadeDeal).seed.toString(),
+      best: payout.perScore * payout.perfect,
+      perfect: payout.perfect,
+      perScore: payout.perScore,
     };
   }
 
@@ -706,6 +741,8 @@ export class GameController {
         })),
       };
     }
+    // 游乐场由整屏小游戏接管（`arcadeView`），不弹模态
+    if (about.kind === 'Minigame') return null;
     if (about.kind === 'Card' && about.card) {
       return { kind: 'Card', text: `${about.card.title}：${about.card.desc}` };
     }
@@ -770,6 +807,13 @@ export class GameController {
           ? `乐透开出 ${m.number} 号：没人猜中，${money(m.pot)} 留到下月`
           : `乐透开出 ${m.number} 号：${this.nameOf(m.winner)} 独得 ${money(m.pot)}`,
       ),
+    );
+    add(
+      Msg.MinigameScore,
+      (m: { player: Entity; game: keyof typeof MINIGAME_LABEL; score: number; points: number; awarded: boolean }) =>
+        this.pushLog(
+          `${this.nameOf(m.player)} ${MINIGAME_LABEL[m.game]} 得 ${m.score} 分${m.awarded ? ` → ${m.points} 点券` : '（练习局，不计点券）'}`,
+        ),
     );
     add(Msg.StockTraded, (m: { player: Entity; stock: string; shares: number; price: number; side: TradeSide }) =>
       this.pushLog(

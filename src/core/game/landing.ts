@@ -11,7 +11,7 @@ import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
 import { Detention, type DetentionPlace, TokenPosition, Walker } from './player';
-import { GameRules } from './rules';
+import { GameRules, type MinigameKind } from './rules';
 import { Ledger } from './settle';
 import { BeatClock } from './walk';
 
@@ -74,6 +74,7 @@ export type Pending =
   | { kind: 'Card'; card: CardBrief | null }
   | { kind: 'BankTeller' }
   | { kind: 'Lottery' }
+  | { kind: 'Minigame'; game: MinigameKind }
   | { kind: 'Bail'; place: DetentionPlace };
 
 export class PendingDecision {
@@ -276,7 +277,9 @@ export const decisionSystem: SysFn = (w, rt) => {
       break;
     case 'BankTeller':
     case 'Lottery':
-      // 柜台/彩票中心是「办完」才关的窗口：另两个答复不关窗（与 Rust 的窗口类待决同一口径）。
+    case 'Minigame':
+      // 柜台/彩票中心是「办完」才关的窗口，游乐场是「不玩了/空手离开」（成绩另走一条路）：
+      // 另两个答复都不关窗（与 Rust 的窗口类待决同一口径）。
       if (answer !== 'Acknowledge') return;
       break;
     case 'Bail':

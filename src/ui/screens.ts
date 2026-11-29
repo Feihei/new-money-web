@@ -2,6 +2,7 @@
 import type { BankOp, Decision, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
 import { clear, cssColor, el, money } from './dom';
+import { createMinigameLayer, type MinigameView } from './minigame';
 
 export interface BoardOption {
   id: string;
@@ -110,6 +111,8 @@ export interface HudState {
   /** 真人手里有 ATM 卡时的浮层读数；柜台开着时为 `null`（同一批操作在模态里）。 */
   atm: BankView | null;
   market: MarketView | null;
+  /** 真人踩到游乐场、轮到他玩时的整屏小游戏；其余时候 `null`。 */
+  arcade: MinigameView | null;
   over: { winner: string | null } | null;
 }
 
@@ -120,6 +123,7 @@ export interface HudCallbacks {
   onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
   onBuyTicket(number: number): void;
+  onMinigameResult(score: number): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -370,6 +374,12 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
   const modalLayer = el('div', 'modal-layer');
   root.appendChild(modalLayer);
+
+  const arcade = createMinigameLayer({
+    onFinish: (score) => cb.onMinigameResult(score),
+    onLeave: () => cb.onAnswer('Acknowledge'),
+  });
+  root.appendChild(arcade.root);
 
   const overLayer = el('div', 'over-layer hidden');
   root.appendChild(overLayer);
@@ -639,6 +649,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
     renderMarket(state.market);
     renderAtm(state.atm);
+    arcade.render(state.arcade);
   }
 
   return { root, update };

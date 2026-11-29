@@ -4,6 +4,7 @@ import type { Entity } from '../ecs/world';
 import type { LandId, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
 import type { DetentionPlace } from './player';
+import type { MinigameKind } from './rules';
 
 export interface TurnStarted {
   player: Entity;
@@ -235,6 +236,26 @@ export interface LotteryWon {
   amount: number;
 }
 
+// ===== 小游戏（P7）=====
+
+/** 表现层报上来的一局成绩（单位由那一款自己定；定价由规则层那张表算）。 */
+export interface MinigameResult {
+  player: Entity;
+  game: MinigameKind;
+  score: number;
+  /** 主菜单练习局为 false：照样记一条凭据，但一分不发、也不关窗口。 */
+  awarded: boolean;
+}
+
+/** 规则层认了这份成绩：`points` 是真正发下去的点券（练习局恒为 0）。 */
+export interface MinigameScore {
+  player: Entity;
+  game: MinigameKind;
+  score: number;
+  points: number;
+  awarded: boolean;
+}
+
 // ===== 银行 =====
 
 export type BankOp = 'Deposit' | 'Withdraw' | 'Borrow' | 'Repay';
@@ -326,6 +347,8 @@ export const Msg = {
   JackpotChanged: defineMessage<JackpotChanged>('JackpotChanged'),
   LotteryDrawn: defineMessage<LotteryDrawn>('LotteryDrawn'),
   LotteryWon: defineMessage<LotteryWon>('LotteryWon'),
+  MinigameResult: defineMessage<MinigameResult>('MinigameResult'),
+  MinigameScore: defineMessage<MinigameScore>('MinigameScore'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),
