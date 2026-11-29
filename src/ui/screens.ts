@@ -88,6 +88,12 @@ export type HudModal =
   | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
   | { kind: 'Rent'; payer: string; owner: string; land: string; amount: number }
   | { kind: 'Bank'; bank: BankView }
+  | {
+      kind: 'RemoteBuild';
+      cash: number;
+      chairman: boolean;
+      rows: RemoteBuildRow[];
+    }
   | { kind: 'Bail'; place: string; cost: number; points: number; targets: { player: number; name: string }[] }
   | { kind: 'Lottery'; pot: number; lastDraw: number | null; price: number; cash: number; rows: LotteryCell[] }
   | { kind: 'Card'; text: string };
@@ -96,6 +102,15 @@ export type HudModal =
 export interface LotteryCell {
   number: number;
   mine: boolean;
+  why: string | null;
+}
+
+/** 远程加盖台的一行：`why` 非 null 即灰着（理由在 title 里）。 */
+export interface RemoteBuildRow {
+  land: number;
+  name: string;
+  level: number;
+  cost: number;
   why: string | null;
 }
 
@@ -125,6 +140,7 @@ export interface HudCallbacks {
   onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
   onBuyTicket(number: number): void;
+  onRemoteUpgrade(land: number): void;
   onMinigameResult(score: number): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
@@ -581,6 +597,30 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       }
       const actions = el('div', 'modal-actions');
       const done = el('button', 'btn primary', '办完');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'RemoteBuild') {
+      cardEl.appendChild(el('div', 'modal-title', '日产建设 · 远程加盖'));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('你的现金', money(modal.cash)));
+      if (modal.chairman) rows.appendChild(row('董事长特权', '免价 · 一次两层'));
+      cardEl.appendChild(rows);
+      const ops = el('div', 'modal-ops');
+      if (modal.rows.length === 0) {
+        ops.appendChild(el('div', 'modal-sub', '名下还没有能加盖的住宅'));
+      }
+      for (const r of modal.rows) {
+        const price = modal.chairman ? '免费两层' : money(r.cost);
+        const btn = el('button', 'btn small', `${r.name} ${levelLabel(r.level)} → ${price}`);
+        btn.disabled = r.why !== null;
+        if (r.why) btn.title = r.why;
+        btn.addEventListener('click', () => cb.onRemoteUpgrade(r.land));
+        ops.appendChild(btn);
+      }
+      cardEl.appendChild(ops);
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '先不建');
       done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
       actions.appendChild(done);
       cardEl.appendChild(actions);

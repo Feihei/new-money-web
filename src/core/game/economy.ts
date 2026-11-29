@@ -125,6 +125,37 @@ export function canUpgradeFacility(
   );
 }
 
+/** 加盖被判掉的理由；`undefined` = 办得成。灰按钮与规则层读同一张表。 */
+export type UpgradeDeny =
+  | 'NotOwner'
+  | 'Mortgaged'
+  | 'Maxed'
+  | 'Sealed'
+  | 'NoGroup'
+  | 'Monopoly'
+  | 'NotFloor'
+  | 'ShortOfCash';
+
+export function upgradeDeny(
+  land: LandView,
+  by: number,
+  all: readonly LandView[],
+  cost: number,
+  cash: number,
+  rules: GameRules,
+): UpgradeDeny | undefined {
+  if (land.owner !== by) return 'NotOwner';
+  if (land.mortgaged) return 'Mortgaged';
+  if (land.level >= rules.maxBuildingLevel) return 'Maxed';
+  if (land.status === 'Sealed') return 'Sealed';
+  const group = land.group;
+  if (group === undefined) return 'NoGroup';
+  if (!ownsFullGroup(all, by, group)) return 'Monopoly';
+  if (!isGroupFloor(all, land)) return 'NotFloor';
+  if (cash < cost) return 'ShortOfCash';
+  return undefined;
+}
+
 export function canUpgrade(
   land: LandView,
   by: number,
@@ -133,12 +164,7 @@ export function canUpgrade(
   cash: number,
   rules: GameRules,
 ): boolean {
-  if (land.owner !== by) return false;
-  if (land.mortgaged || land.level >= rules.maxBuildingLevel) return false;
-  if (land.status === 'Sealed') return false;
-  const group = land.group;
-  if (group === undefined) return false;
-  return ownsFullGroup(all, by, group) && isGroupFloor(all, land) && cash >= cost;
+  return upgradeDeny(land, by, all, cost, cash, rules) === undefined;
 }
 
 /** 未抵押地产总价：可贷额度的基数。 */

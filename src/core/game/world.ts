@@ -8,7 +8,7 @@ import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
 import { CardSet } from './cards';
-import { CompanyLedgers, insuranceClaimSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
+import { CompanyLedgers, insuranceClaimSystem, remoteBuildSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
@@ -175,6 +175,7 @@ export function installCore(app: App): void {
     sys('bank_op', bankOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
+    sys('remote_build', remoteBuildSystem).runIf(notPaused),
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('insurance_claim', insuranceClaimSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),

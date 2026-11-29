@@ -76,6 +76,7 @@ export type Pending =
   | { kind: 'RentNotice'; land: number }
   | { kind: 'Card'; card: CardBrief | null }
   | { kind: 'BankTeller' }
+  | { kind: 'RemoteBuild' }
   | { kind: 'Lottery' }
   | { kind: 'Minigame'; game: MinigameKind }
   | { kind: 'Bail'; place: DetentionPlace };
@@ -322,9 +323,10 @@ export const decisionSystem: SysFn = (w, rt) => {
     case 'Card':
       break;
     case 'BankTeller':
+    case 'RemoteBuild':
     case 'Lottery':
     case 'Minigame':
-      // 柜台/彩票中心是「办完」才关的窗口，游乐场是「不玩了/空手离开」（成绩另走一条路）：
+      // 柜台/升级台/彩票中心是「办完」才关的窗口，游乐场是「不玩了/空手离开」：
       // 另两个答复都不关窗（与 Rust 的窗口类待决同一口径）。
       if (answer !== 'Acknowledge') return;
       break;

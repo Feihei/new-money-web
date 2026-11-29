@@ -317,6 +317,18 @@ export interface CompanyPayout {
   profit: number;
 }
 
+/** 踩到日产建设：升级柜台开了（不收费，窗口等「先不建」）。 */
+export interface RemoteBuildOffered {
+  player: Entity;
+  label: string;
+}
+
+/** 柜台里的一次远程加盖请求：判据与扣款都在账本那一侧。 */
+export interface RemoteUpgradeRequested {
+  player: Entity;
+  land: number;
+}
+
 // ===== 证券 =====
 
 export type TradeSide = 'Buy' | 'Sell';
@@ -393,6 +405,8 @@ export const Msg = {
   InsuranceBought: defineMessage<InsuranceBought>('InsuranceBought'),
   IndemnityPaid: defineMessage<IndemnityPaid>('IndemnityPaid'),
   CompanyPayout: defineMessage<CompanyPayout>('CompanyPayout'),
+  RemoteBuildOffered: defineMessage<RemoteBuildOffered>('RemoteBuildOffered'),
+  RemoteUpgradeRequested: defineMessage<RemoteUpgradeRequested>('RemoteUpgradeRequested'),
   StockPriceChanged: defineMessage<StockPriceChanged>('StockPriceChanged'),
   StockTraded: defineMessage<StockTraded>('StockTraded'),
   StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),

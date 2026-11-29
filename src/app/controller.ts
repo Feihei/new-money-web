@@ -5,8 +5,8 @@ import { AtmAccess } from '../core/game/bank';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet } from '../core/game/cards';
-import { CompanyLedgers } from '../core/game/company';
-import { calcMaxLoan, estateValue, mortgageCashout } from '../core/game/economy';
+import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
+import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
   buyAllowed,
@@ -110,6 +110,17 @@ const PLACE_LABEL: Record<DetentionPlace, string> = {
   Jail: '监狱',
   Hospital: '医院',
   Away: '国外',
+};
+
+const UPGRADE_DENY_LABEL: Record<UpgradeDeny, string> = {
+  NotOwner: '不是你的地',
+  Mortgaged: '押着的地不能加盖',
+  Maxed: '已到最高级',
+  Sealed: '查封中不能加盖',
+  NoGroup: '这块地没有街',
+  Monopoly: '要整条街都是你的',
+  NotFloor: '先升同街最低的那块',
+  ShortOfCash: '现金不够',
 };
 
 export class GameController {
@@ -285,6 +296,7 @@ export class GameController {
         onMortgage: (land, op) => this.mortgage(land, op),
         onBail: (target) => this.bail(target),
         onBuyTicket: (number) => this.buyTicket(number),
+        onRemoteUpgrade: (land) => this.remoteUpgrade(land),
         onMinigameResult: (score) => this.finishMinigame(score),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
@@ -427,6 +439,14 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.BuyTicketRequested, { player: this.human, number });
+  }
+
+  private remoteUpgrade(land: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human || active[1].kind !== 'RemoteBuild') return;
+    world.send(Msg.RemoteUpgradeRequested, { player: this.human, land });
   }
 
   private finishMinigame(score: number): void {
@@ -704,6 +724,30 @@ export class GameController {
     if (about.kind === 'BankTeller') {
       return { kind: 'Bank', bank: this.bankView(asked, true) };
     }
+    if (about.kind === 'RemoteBuild') {
+      const pid = ledger.idOf(asked);
+      const views = ledger.views();
+      const chairman = chairmanOf(ledger, BUILD_STOCK) === asked;
+      const rules = world.res(GameRules);
+      const rows: { land: number; name: string; level: number; cost: number; why: string | null }[] = [];
+      for (const l of board.lands) {
+        const view = views.find((v) => v.id === l.id);
+        if (!view || pid === undefined || view.owner !== pid) continue;
+        if (l.landType === 'commercial') continue;
+        const cost = chairman
+          ? 0
+          : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
+        const deny = upgradeDeny(view, pid, views, cost, cash, rules);
+        rows.push({
+          land: l.id,
+          name: l.name,
+          level: view.level,
+          cost,
+          why: deny === undefined ? null : UPGRADE_DENY_LABEL[deny],
+        });
+      }
+      return { kind: 'RemoteBuild', cash, chairman, rows };
+    }
     if (about.kind === 'Lottery') {
       const rules = world.res(GameRules);
       const tickets = world.get(asked, LotteryTickets);
@@ -809,6 +853,9 @@ export class GameController {
             : `「${this.stockName(m.stock)}」亏损 ${money(-m.profit)}：${this.nameOf(m.player)} 持 ${m.shares} 股摊 ${money(-amount)}`,
         );
       },
+    );
+    add(Msg.RemoteBuildOffered, (m: { player: Entity; label: string }) =>
+      this.pushLog(`${this.nameOf(m.player)} 走进「${m.label}」的升级柜台`),
     );
     add(Msg.PlayerBankrupt, (m: { player: Entity }) => this.pushLog(`${this.nameOf(m.player)} 破产出局`));
     add(Msg.GameOver, (m: { winner: Entity | null }) => {

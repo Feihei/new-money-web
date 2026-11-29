@@ -8,11 +8,14 @@ import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import {
   CompanyLedgers,
+  BUILD_STOCK,
   insuranceClaimSystem,
   recordCompanyEntry,
   tickInsuranceSystem,
 } from '../src/core/game/company';
-import { detain } from '../src/core/game/landing';
+import { ActiveBoard } from '../src/core/game/active';
+import { BuildingLevel, Owner } from '../src/core/game/land';
+import { detain, PendingDecision } from '../src/core/game/landing';
 import { marketTickOnTurnEndSystem } from '../src/core/game/market';
 import { Msg } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
@@ -65,6 +68,7 @@ interface Game extends GameHandles {
 /** 科技公司 120/步（C 型）、保险公司 300/天保费 800/天赔付、航空公司 400/天（B 型）。 */
 const COMPANY_STEP_TILE = 13;
 const COMPANY_INSURE_TILE = 3;
+const COMPANY_BUILD_TILE = 4; // 日产建设：D 型（没有 fee），踩到只开升级柜台
 
 /** 固定 2048-01-02 开局：tick 13 = 1 月 15 日（分红日）。 */
 function makeGame(seed = 7n): Game {
@@ -85,6 +89,8 @@ function makeGame(seed = 7n): Game {
     Msg.InsuranceBought,
     Msg.IndemnityPaid,
     Msg.CompanyPayout,
+    Msg.RemoteBuildOffered,
+    Msg.LandUpgraded,
     Msg.CashChanged,
     Msg.PlayerBankrupt,
     Msg.PlayerDetained,
@@ -314,5 +320,107 @@ describe('保险', () => {
     expect(w.get(p, Insured)?.daysLeft).toBe(1);
     tickInsuranceSystem(w, rt);
     expect(w.get(p, Insured)).toBeUndefined();
+  });
+});
+
+/** 直接把一块地塞给某人（走升层柜台那条路之前的前置）。 */
+function giveLand(g: Game, land: number, owner: Entity, level = 0): void {
+  const w = g.app.world;
+  const e = w.res(ActiveBoard).lands.get(land)!;
+  const pid = w.res(Ledger).idOf(owner)!;
+  w.get(e, Owner)!.id = pid;
+  w.get(e, BuildingLevel)!.level = level;
+}
+
+function levelOf(g: Game, land: number): number {
+  const e = g.app.world.res(ActiveBoard).lands.get(land)!;
+  return g.app.world.get(e, BuildingLevel)!.level;
+}
+
+/** 柜台里按一颗按钮：发请求、推一帧让 `remote_build` 读到它。 */
+function requestRemote(g: Game, player: Entity, land: number): void {
+  g.app.world.send(Msg.RemoteUpgradeRequested, { player, land });
+  step(g);
+}
+
+describe('日产建设 · 远程加盖', () => {
+  it('D 型公司不收钱：踩到只开窗口，答「先不建」才交还回合', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p = landAt(g, COMPANY_BUILD_TILE);
+
+    expect(g.ev.of(Msg.ServiceCharged)).toEqual([]);
+    expect(cashOf(g, p)).toBe(20_000);
+    expect(g.ev.of(Msg.RemoteBuildOffered)).toEqual([{ player: p, label: '日产建设' }]);
+    expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
+
+    w.send(Msg.DecisionChosen, { player: p, action: 'Acknowledge' });
+    step(g);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+  });
+
+  it('远程加盖走正路：付整条街那一次价、升一层；不是组内最低层就办不动', () => {
+    const g = makeGame();
+    step(g);
+    const p = g.order.current()!;
+    giveLand(g, 0, p);
+    giveLand(g, 1, p);
+    landAt(g, COMPANY_BUILD_TILE);
+
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(1);
+    expect(cashOf(g, p)).toBe(20_000 - 800);
+    expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p, land: 0, newLevel: 1 }]);
+
+    // 1 号还是空地 → 0 号已经不是组内最低层，再点同一颗按钮什么也不办
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(1);
+    expect(cashOf(g, p)).toBe(20_000 - 800);
+    expect(g.ev.of(Msg.LandUpgraded).length).toBe(1);
+    expect(g.app.world.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
+  });
+
+  it('别人的地在这张柜台升不了：不扣钱、不发凭据', () => {
+    const g = makeGame();
+    step(g);
+    const [p0, p1] = g.players as [Entity, Entity];
+    giveLand(g, 3, p1);
+    landAt(g, COMPANY_BUILD_TILE);
+
+    requestRemote(g, p0, 3);
+    expect(levelOf(g, 3)).toBe(0);
+    expect(cashOf(g, p0)).toBe(20_000);
+    expect(g.ev.of(Msg.LandUpgraded)).toEqual([]);
+  });
+
+  it('董事长（这家公司最大股东）免费、一次两层，封顶不多盖', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    step(g);
+    const p = g.order.current()!;
+    w.get(p, StockHoldings)!.set(BUILD_STOCK, 5);
+    giveLand(g, 0, p);
+    giveLand(g, 1, p);
+    landAt(g, COMPANY_BUILD_TILE);
+
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(2);
+    expect(cashOf(g, p)).toBe(20_000);
+
+    requestRemote(g, p, 1);
+    expect(levelOf(g, 1)).toBe(2);
+
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(4);
+    requestRemote(g, p, 1);
+    expect(levelOf(g, 1)).toBe(4);
+
+    // 4 → 6 封在 5；到了顶再点就只剩一条 Maxed 的拒绝
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(5);
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(5);
+    expect(g.ev.of(Msg.LandUpgraded).filter((m) => m.land === 0).length).toBe(3);
+    expect(cashOf(g, p)).toBe(20_000);
   });
 });

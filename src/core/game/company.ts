@@ -4,7 +4,7 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { dateOf, isDividendDay, type GameDate } from './calendar';
 import { Charge } from './charge';
-import { billService, Landing } from './landing';
+import { billService, Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { phase } from './phase';
 import { Detention, Insured } from './player';
@@ -105,6 +105,14 @@ export const settleCompanyLanding: SysFn = (w) => {
   if (!tile || !stock) return;
 
   const ledger = w.res(Ledger);
+  const fee = tile.data.fee;
+  // D 型（日产建设）：没有 fee —— 踩到不收费，只开远程升级窗口。
+  // 窗口对谁都开（包括董事长：他「免费升两层」的特权就发生在这一格里）。
+  if (!fee) {
+    w.res(PendingDecision).offer(landing.player, { kind: 'RemoteBuild' });
+    w.send(Msg.RemoteBuildOffered, { player: landing.player, label: tile.name });
+    return;
+  }
   if (chairmanOf(ledger, stock) === landing.player) {
     w.send(Msg.ServiceCharged, {
       player: landing.player,
@@ -116,8 +124,6 @@ export const settleCompanyLanding: SysFn = (w) => {
     });
     return;
   }
-  const fee = tile.data.fee;
-  if (!fee) return;
   if ('insure' in fee) {
     buyInsurance(w, ledger, landing.player, stock, fee.insure);
     return;
@@ -126,6 +132,30 @@ export const settleCompanyLanding: SysFn = (w) => {
   if (!proto) return;
   const done = billService(w, landing.player, proto, tile.name, null);
   if (done) recordCompanyEntry(w, stock, done.amount, '服务费');
+};
+
+/** 建设公司（日产建设）的股票：它的董事长远程盖楼免钱、一次两层。 */
+export const BUILD_STOCK = 'stock_002';
+
+/**
+ * 远程升级柜台：逐笔受理 `RemoteUpgradeRequested`，窗口照开 —— 交还回合是
+ * 「先不建」那一下（与银行柜台同一条窗口纪律）。判据与扣款全在 `Ledger::upgrade`；
+ * 唯一分叉是建设公司的董事长（同一条判据、不花钱、一次升两层）。办不成的静默丢弃，
+ * 面板该把按不动的按钮亮成灰的。
+ */
+export const remoteBuildSystem: SysFn = (w, rt) => {
+  const active = w.res(PendingDecision).active();
+  if (!active || active[1].kind !== 'RemoteBuild') return;
+  const asked = active[0];
+  const ledger = w.res(Ledger);
+  const chairman = chairmanOf(ledger, BUILD_STOCK);
+  for (const r of rt.read(Msg.RemoteUpgradeRequested)) {
+    if (r.player !== asked) continue;
+    const newLevel =
+      chairman === asked ? ledger.upgradeChairman(asked, r.land) : ledger.upgrade(asked, r.land);
+    if (newLevel === undefined) continue;
+    w.send(Msg.LandUpgraded, { player: asked, land: r.land, newLevel });
+  }
 };
 
 /** 保险（P10d②）：转盘摇出的是投保天数，人原地不动，付保费换一张保单。 */

@@ -143,7 +143,7 @@ export class Ledger {
   }
 
   /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（切片只走住宅）。 */
-  upgrade(player: Entity, land: number): number | undefined {
+  upgrade(player: Entity, land: number, chairman = false): number | undefined {
     const view = this.view(land);
     if (!view) return undefined;
     const def = this.active.def.land(land);
@@ -151,15 +151,21 @@ export class Ledger {
     const pid = this.idOf(player);
     const e = this.landEntity(land);
     if (pid === undefined || e === undefined) return undefined;
-    const cost = this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
+    const cost = chairman ? 0 : this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
     if (!canUpgrade(view, pid, this.views(), cost, this.balance(player), this.rules)) {
       return undefined;
     }
-    if (!this.tryDebit(player, cost)) return undefined;
+    if (cost > 0 && !this.tryDebit(player, cost)) return undefined;
     const level = this.world.get(e, BuildingLevel);
     if (!level) return undefined;
-    level.level += 1;
+    // 董事长一次盖两层；封顶那一位上多出来的那层少掉（4 代也没有「盖穿顶」）
+    level.level = Math.min(level.level + (chairman ? 2 : 1), this.rules.maxBuildingLevel);
     return level.level;
+  }
+
+  /** 建设公司的董事长：同一条判据，不花钱、一次升两层。 */
+  upgradeChairman(player: Entity, land: number): number | undefined {
+    return this.upgrade(player, land, true);
   }
 
   /** 走管线的一笔收付；付不起当场破产并返回 `undefined`。 */
