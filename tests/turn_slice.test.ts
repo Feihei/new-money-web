@@ -16,6 +16,7 @@ import { phase, setPhase, TurnPhase } from '../src/core/game/phase';
 import { Detention, Mount, StaySentence, TokenPosition, WalkQueue, Wallet } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
+import { Ledger } from '../src/core/game/settle';
 import { planWalk, stepsDue } from '../src/core/game/walk';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
@@ -417,7 +418,7 @@ describe('停留与拘留', () => {
 });
 
 describe('自动跑局', () => {
-  it('连跑 20 回合：现金流水可审计、物价指数中性、位置始终合法', () => {
+  it('连跑 20 回合：现金流水可审计、物价指数只从货币供应推、位置始终合法', () => {
     const g = makeGame(17n);
     autoplay(g, 20);
 
@@ -433,7 +434,11 @@ describe('自动跑局', () => {
       expect(w.get(p, Wallet)!.cash).toBe(20_000 + (deltas.get(p) ?? 0));
     }
 
-    expect(g.session.priceIndex).toBe(1);
+    // 「中性」不是「必须等于 1」：事件费付给公司（外部对手方）会从全场资产里带走一截，
+    // 指数跟着往下走；公司账与分红（P10d②）接上之后这条回路才会闭。这里钉的是口径本身。
+    const ledger = w.res(Ledger);
+    expect(g.session.priceIndex).toBe(priceIndex(ledger.totalAssets(), ledger.initialAssets()));
+    expect(g.session.priceIndex).toBeGreaterThan(0);
     expect(w.res(GameSession).turnCount).toBe(g.session.turnCount);
 
     for (const p of g.players) {

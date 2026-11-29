@@ -8,6 +8,7 @@ import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
 import { CardSet } from './cards';
+import { settleCompanyLanding } from './company';
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
@@ -188,6 +189,7 @@ export function installCore(app: App): void {
     chain(
       sys('classify_landing', classifyLandingSystem),
       sys('settle_property', settlePropertyLanding),
+      sys('settle_company', settleCompanyLanding),
       sys('settle_bank', settleBankLanding),
       sys('settle_market', settleMarketLanding),
       sys('settle_deck', settleCardLanding),

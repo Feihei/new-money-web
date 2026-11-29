@@ -10,9 +10,12 @@ import type { LandView } from './economy';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
-import { Detention, type DetentionPlace, TokenPosition, Walker } from './player';
+import { Detention, Mount, type DetentionPlace, TokenPosition, Walker } from './player';
 import { GameRules, type MinigameKind } from './rules';
+import { assess, protoOf, sidesOf, type FeePrototype } from './service';
 import { Ledger } from './settle';
+import { LastRoll } from './turn';
+import { Rng } from '../rng';
 import { BeatClock } from './walk';
 
 export type LandingDomain =
@@ -145,7 +148,16 @@ export const settlePropertyLanding: SysFn = (w) => {
     return;
   }
   const defLand = w.res(ActiveBoard).def.land(landing.land);
-  if (!defLand || defLand.landType === 'commercial') return;
+  if (!defLand) return;
+  if (defLand.landType === 'commercial') {
+    // 商业设施收的是「这一次」的事件费，不是按月租金（P10）
+    const board = w.res(ActiveBoard).def;
+    const fee = defLand.fee ?? (defLand.buildingKind ? board.facilityFees.get(defLand.buildingKind) : undefined);
+    const proto = protoOf(fee);
+    const ownerEntity = ledger.holder(view.owner);
+    if (proto && ownerEntity !== undefined) billService(w, landing.player, proto, defLand.name, ownerEntity);
+    return;
+  }
   const ownerEntity = ledger.holder(view.owner);
   if (ownerEntity === undefined) return;
   const rent = ledger.rentOf(landing.land);
@@ -215,7 +227,41 @@ export function detain(w: World, player: Entity, place: DetentionPlace, turns: n
   });
 }
 
-/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */export const closeLandingSystem: SysFn = (w) => {
+/**
+ * 收一笔事件费：摇数（走服务子流）→ `assess` → 过结算管线 → 发凭据。
+ * B 型（住店/转盘）付完还把人送进 `Away` —— 离场天数由账本身给。
+ * 返回是否真的产生了这笔账（董事长免费、步行没油费都不产生）。
+ */
+export function billService(
+  w: World,
+  player: Entity,
+  proto: FeePrototype,
+  label: string,
+  payee: Entity | null,
+): boolean {
+  const sides = sidesOf(proto);
+  const roll = sides > 0 ? w.res(Rng).pickService(1, sides) : 0;
+  const last = w.res(LastRoll).value;
+  const steps = last && last.player === player ? last.steps : 0;
+  const mount = w.get(player, Mount)?.value ?? 'Foot';
+  const bill = assess(proto, roll, steps, mount);
+  if (!bill) return false;
+  const done = w.res(Ledger).settle(new Charge({ kind: 'Service' }, player, payee, bill.base));
+  if (!done) return true;
+  w.send(Msg.ServiceCharged, {
+    player,
+    payee,
+    label,
+    amount: done.amount,
+    roll,
+    stayDays: bill.stayDays,
+  });
+  if (bill.stayDays > 0) detain(w, player, 'Away', bill.stayDays);
+  return true;
+}
+
+/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */
+export const closeLandingSystem: SysFn = (w) => {
   setPhase(w, w.res(PendingDecision).active() ? 'WaitDecision' : 'TurnEnd');
 };
 

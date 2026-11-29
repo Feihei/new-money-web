@@ -774,6 +774,18 @@ export class GameController {
     add(Msg.RentDue, (m: { payer: Entity; owner: Entity; land: number; amount: number }) =>
       this.pushLog(`${this.nameOf(m.payer)} 付给 ${this.nameOf(m.owner)} 租金 ${money(m.amount)}`),
     );
+    add(
+      Msg.ServiceCharged,
+      (m: { player: Entity; payee: Entity | null; label: string; amount: number; stayDays: number }) => {
+        if (m.payee === null && m.amount === 0 && m.stayDays === 0) {
+          this.pushLog(`${this.nameOf(m.player)} 是「${m.label}」的董事长，免单`);
+        } else if (m.stayDays > 0) {
+          this.pushLog(`${this.nameOf(m.player)} 在「${m.label}」付了 ${money(m.amount)}（住 ${m.stayDays} 天）`);
+        } else {
+          this.pushLog(`${this.nameOf(m.player)} 在「${m.label}」付了 ${money(m.amount)}`);
+        }
+      },
+    );
     add(Msg.PlayerBankrupt, (m: { player: Entity }) => this.pushLog(`${this.nameOf(m.player)} 破产出局`));
     add(Msg.GameOver, (m: { winner: Entity | null }) => {
       this.winner = m.winner;

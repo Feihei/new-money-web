@@ -280,6 +280,18 @@ export interface BankOpDone {
   amount: number;
 }
 
+// ===== 事件型收费（P10：商业设施与公司企业）=====
+
+/** 一笔服务费/事件费：`payee` 为 `null` 时进公司账（外部对手方）；`stayDays > 0` 表示 B 型还带离场。 */
+export interface ServiceCharged {
+  player: Entity;
+  payee: Entity | null;
+  label: string;
+  amount: number;
+  roll: number;
+  stayDays: number;
+}
+
 // ===== 证券 =====
 
 export type TradeSide = 'Buy' | 'Sell';
@@ -352,6 +364,7 @@ export const Msg = {
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),
+  ServiceCharged: defineMessage<ServiceCharged>('ServiceCharged'),
   StockPriceChanged: defineMessage<StockPriceChanged>('StockPriceChanged'),
   StockTraded: defineMessage<StockTraded>('StockTraded'),
   StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),
