@@ -1,6 +1,7 @@
 /** 地块组件（land.rs）：归属、等级、抵押与设施。 */
 import type { Entity, World } from '../ecs/world';
 import type { BoardDef, BuildingKind } from './board';
+import type { LandArea } from './cards';
 
 export class LandTag {
   constructor(readonly id: number) {}
@@ -33,8 +34,30 @@ export class RentLedger {
   times = 0;
 }
 
-export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {
-  const lands = new Map<number, Entity>();
+/**
+ * 一片地块的范围（卡面 `area`）：中心那一块、同一条街、或全图。
+ * 中心那块没挂街时「整街」只剩它自己 —— 缺配置不该扩大作用面。
+ */
+export function areaOfLands(def: BoardDef, center: number, area: LandArea): number[] {
+  const hub = def.land(center);
+  if (!hub) return [];
+  switch (area) {
+    case 'one':
+      return [center];
+    case 'street': {
+      if (hub.group === undefined) return [center];
+      return def.lands.filter((l) => l.group === hub.group).map((l) => l.id);
+    }
+    case 'whole':
+      return def.lands.map((l) => l.id);
+    default: {
+      const never: never = area;
+      throw new Error(`unknown land area ${String(never)}`);
+    }
+  }
+}
+
+export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {  const lands = new Map<number, Entity>();
   for (const l of board.lands) {
     const comps: object[] = [
       new LandTag(l.id),

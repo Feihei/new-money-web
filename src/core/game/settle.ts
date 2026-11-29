@@ -17,6 +17,7 @@ import {
 } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
+import { LandStatusCell } from './status';
 import { StockId, StockPrice } from './stock';
 
 export class InsufficientFunds extends Error {
@@ -59,13 +60,14 @@ export class Ledger {
     const def = this.active.def.land(tag.id);
     const holder = owner.id === null ? undefined : this.holder(owner.id);
     const detained = holder !== undefined && this.world.has(holder, Detention);
+    const cell = this.world.get(e, LandStatusCell);
     return {
       id: tag.id,
       group: def?.group,
       owner: owner.id,
       level: level.level,
       mortgaged: mortgage.held(),
-      status: null,
+      status: cell?.status ?? null,
       ownerDetained: detained,
     };
   }

@@ -34,6 +34,7 @@ import {
 } from '../core/game/player';
 import { GameRules } from '../core/game/rules';
 import { Ledger } from '../core/game/settle';
+import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
 import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { BoardScene } from '../render/board-scene';
@@ -549,6 +550,12 @@ export class GameController {
         const owner = view.owner === null ? '无主' : nameOfEntity(ownerEntity, this.world);
         this.tooltip.appendChild(el('div', 'tt-line', `归属：${owner} · ${levelLabel(view.level)}`));
         this.tooltip.appendChild(el('div', 'tt-line', `当前租金：${money(ledger.rentOf(info.landId))}`));
+        const cell = this.world ? landStatusCell(this.world, info.landId) : undefined;
+        if (cell) {
+          this.tooltip.appendChild(
+            el('div', 'tt-line', `${LAND_STATUS_LABEL[cell.status]} · 剩 ${cell.daysLeft} 天`),
+          );
+        }
       }
     }
     this.tooltip.classList.remove('hidden');
@@ -1057,7 +1064,9 @@ export class GameController {
     );
     add(Msg.CardPlayed, (m: { player: Entity; victim: Entity; card: { title: string } }) =>
       this.pushLog(
-        `${this.nameOf(m.player)} 使用了「${m.card.title}」→ ${m.player === m.victim ? '自己' : this.nameOf(m.victim)}`,
+        m.player === m.victim
+          ? `${this.nameOf(m.player)} 使用了「${m.card.title}」`
+          : `${this.nameOf(m.player)} 对 ${this.nameOf(m.victim)} 使用了「${m.card.title}」`,
       ),
     );
     add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>

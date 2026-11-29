@@ -31,11 +31,14 @@ export interface CardMoveCap {
   turns: number;
 }
 
+/** 地块类效果的范围：中心那一块、整条街、全图。 */
+export type LandArea = 'one' | 'street' | 'whole';
+
 export interface CardLandStatus {
   action: 'land_status';
   status: 'price_hike' | 'sealed';
   days: number;
-  area: string;
+  area: LandArea;
 }
 
 export interface CardBuyLand {
@@ -171,7 +174,11 @@ function effectOf(raw: RawEffect): CardEffect {
       if (raw.status !== 'price_hike' && raw.status !== 'sealed') {
         throw new Error(`卡面 land_status 的 status 不认识：${String(raw.status)}`);
       }
-      return { action: 'land_status', status: raw.status, days: raw.days ?? 0, area: raw.area ?? 'street' };
+      const area = raw.area ?? 'street';
+      if (area !== 'one' && area !== 'street' && area !== 'whole') {
+        throw new Error(`卡面 land_status 的 area 不认识：${String(area)}`);
+      }
+      return { action: 'land_status', status: raw.status, days: raw.days ?? 0, area };
     }
     case 'buy_land':
       return { action: 'buy_land' };

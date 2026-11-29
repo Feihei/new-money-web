@@ -8,8 +8,11 @@
  */
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
 import { briefOf, type CardDef, ItemCards } from './cards';
 import { Charge } from './charge';
+import type { LandStatus } from './economy';
+import { areaOfLands } from './land';
 import { detain, PendingDecision } from './landing';
 import { Msg, type CardAim } from './msgs';
 import { TurnOrder } from './order';
@@ -17,6 +20,7 @@ import { phase } from './phase';
 import { Heading, MoveCap, StaySentence } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
+import { setLandStatus } from './status';
 
 /** 手里拿着的卡，按获得顺序排（最前面那张最先被挤掉）。 */
 export class Hand {
@@ -99,7 +103,14 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'stay',
   'move_cap',
   'buy_land',
+  'land_status',
 ]);
+
+/** 卡面的两种状态与规则层那张表的唯一翻译点。 */
+const LAND_STATUS_OF: Record<'price_hike' | 'sealed', LandStatus> = {
+  price_hike: 'PriceHike',
+  sealed: 'Sealed',
+};
 
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */
 export function effectsSupported(def: CardDef): boolean {
@@ -231,7 +242,13 @@ function applyEffects(
         landed = true;
         break;
       }
-      case 'land_status':
+      case 'land_status': {
+        if (aim?.kind !== 'Land') break;
+        const lands = areaOfLands(w.res(ActiveBoard).def, aim.land, e.area);
+        for (const land of lands) setLandStatus(w, land, LAND_STATUS_OF[e.status], e.days);
+        landed = lands.length > 0;
+        break;
+      }
       case 'auction':
       case 'summon_god':
       case 'banish_god':

@@ -302,17 +302,17 @@ describe('两张「打不出去」的卡', () => {
     expect(g.ev.of(Msg.CardPlayed)).toEqual([]);
   });
 
-  it('效果还没接上的卡（涨价）整张不出手', () => {
+  it('效果还没接上的卡（拍卖）整张不出手', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
     expect(w.res(Ledger).buy(p1, 0)).toBe(1_500);
-    gainCard(w, p0, 'item_hike');
+    gainCard(w, p0, 'item_auction');
 
-    play(g, p0, 'item_hike', { kind: 'Land', land: 0 });
+    play(g, p0, 'item_auction', { kind: 'Land', land: 0 });
 
-    expect(playDeny(w, p0, 'item_hike', { kind: 'Land', land: 0 })).toBe('Unsupported');
-    expect(handOf(g, p0).holds('item_hike')).toBe(true);
+    expect(playDeny(w, p0, 'item_auction', { kind: 'Land', land: 0 })).toBe('Unsupported');
+    expect(handOf(g, p0).holds('item_auction')).toBe(true);
     expect(g.ev.of(Msg.CardPlayed)).toEqual([]);
   });
 });

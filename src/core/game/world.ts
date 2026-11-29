@@ -30,6 +30,7 @@ import { defaultSetup, spawnPlayers, type GameSetup } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { Ledger } from './settle';
+import { expireLandStatusSystem } from './status';
 import { MarketClock, PriceHistory, StockId, StockPrice, StockSet } from './stock';
 import {
   advanceBeatClockSystem,
@@ -222,6 +223,7 @@ export function installCore(app: App): void {
     OnEnter(TurnPhase, 'TurnEnd'),
     chain(
       sys('market_tick', marketTickOnTurnEndSystem),
+      sys('expire_land_status', expireLandStatusSystem),
       sys('lottery_draw', drawLotterySystem),
       sys('month_end_interest', applyMonthEndInterestSystem),
       sys('jackpot_interest', accrueJackpotInterestSystem),
