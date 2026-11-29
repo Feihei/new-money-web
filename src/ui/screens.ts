@@ -86,7 +86,15 @@ export type HudModal =
   | { kind: 'Rent'; payer: string; owner: string; land: string; amount: number }
   | { kind: 'Bank'; bank: BankView }
   | { kind: 'Bail'; place: string; cost: number; points: number; targets: { player: number; name: string }[] }
+  | { kind: 'Lottery'; pot: number; lastDraw: number | null; price: number; cash: number; rows: LotteryCell[] }
   | { kind: 'Card'; text: string };
+
+/** 号码阵里的一格：`why` 非 null 即灰着（自己买过的也灰，但带 ✓）。 */
+export interface LotteryCell {
+  number: number;
+  mine: boolean;
+  why: string | null;
+}
 
 export interface HudState {
   turn: number;
@@ -111,6 +119,7 @@ export interface HudCallbacks {
   onBankOp(op: BankOp, amount: number): void;
   onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
+  onBuyTicket(number: number): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -463,6 +472,31 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         targets.appendChild(btn);
       }
       cardEl.appendChild(targets);
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '离开');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Lottery') {
+      cardEl.appendChild(el('div', 'modal-title', '彩票中心'));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('奖池', money(modal.pot)));
+      rows.appendChild(row('上期号码', modal.lastDraw === null ? '还没开过' : `${modal.lastDraw} 号`));
+      rows.appendChild(row('一注', money(modal.price)));
+      rows.appendChild(row('你的现金', money(modal.cash)));
+      const mine = modal.rows.filter((c) => c.mine).map((c) => c.number);
+      rows.appendChild(row('你的号', mine.length === 0 ? '还没买' : mine.join('、')));
+      cardEl.appendChild(rows);
+      const grid = el('div', 'lottery-grid');
+      for (const cell of modal.rows) {
+        const btn = el('button', 'btn tiny lottery-cell', cell.mine ? `✓${cell.number}` : String(cell.number));
+        btn.disabled = cell.mine || cell.why !== null;
+        if (cell.why) btn.title = cell.why;
+        btn.addEventListener('click', () => cb.onBuyTicket(cell.number));
+        grid.appendChild(btn);
+      }
+      cardEl.appendChild(grid);
+      cardEl.appendChild(el('div', 'modal-sub', '独占号码：一个号被一人买走，别人就买不了；开出即一期结算'));
       const actions = el('div', 'modal-actions');
       const done = el('button', 'btn primary', '离开');
       done.addEventListener('click', () => cb.onAnswer('Acknowledge'));

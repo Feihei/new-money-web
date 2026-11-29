@@ -121,6 +121,27 @@ export class MoveCap {
 
 export class Bankrupt {}
 
+/** 这一期的彩票号（一人可持多号、同号一人一张，按号排好序）。 */
+export class LotteryTickets {
+  numbers: number[] = [];
+
+  holds(n: number): boolean {
+    return this.numbers.includes(n);
+  }
+
+  /** 收下一张新号；已有同号时返回 `false` 且什么都不改。 */
+  add(n: number): boolean {
+    if (this.holds(n)) return false;
+    this.numbers.push(n);
+    this.numbers.sort((a, b) => a - b);
+    return true;
+  }
+
+  clear(): void {
+    this.numbers.length = 0;
+  }
+}
+
 export type DetentionPlace = 'Jail' | 'Hospital' | 'Away';
 
 export type Term = { kind: 'Turns'; n: number } | { kind: 'UntilBailed' };
@@ -181,6 +202,7 @@ export function spawnPlayers(
       new Heading(rng.pickHeading()),
       new Mount('Foot'),
       new WalkQueue(),
+      new LotteryTickets(),
     );
     out.push(e);
   });

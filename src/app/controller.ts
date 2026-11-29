@@ -7,12 +7,19 @@ import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet } from '../core/game/cards';
 import { calcMaxLoan, estateValue, mortgageCashout } from '../core/game/economy';
 import { heldAt, PendingDecision } from '../core/game/landing';
+import {
+  buyAllowed,
+  Jackpot,
+  lotteryDenyLabel,
+  takenByOther,
+} from '../core/game/lottery';
 import { haltWhy, marketHaltNow } from '../core/game/market';
 import { Msg, type BankOp, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import {
   Bankrupt,
+  LotteryTickets,
   PlayerColor,
   PlayerName,
   PlayerTag,
@@ -38,6 +45,7 @@ import {
   type CharacterOption,
   type HudModal,
   type HudState,
+  type LotteryCell,
   type MarketView,
 } from '../ui/screens';
 
@@ -273,6 +281,7 @@ export class GameController {
         onBankOp: (op, amount) => this.bankOp(op, amount),
         onMortgage: (land, op) => this.mortgage(land, op),
         onBail: (target) => this.bail(target),
+        onBuyTicket: (number) => this.buyTicket(number),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -404,6 +413,12 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.MortgageRequested, { player: this.human, land, op });
+  }
+
+  private buyTicket(number: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.BuyTicketRequested, { player: this.human, number });
   }
 
   private trade(stock: string, side: TradeSide, shares: number): void {
@@ -651,6 +666,33 @@ export class GameController {
     if (about.kind === 'BankTeller') {
       return { kind: 'Bank', bank: this.bankView(asked, true) };
     }
+    if (about.kind === 'Lottery') {
+      const rules = world.res(GameRules);
+      const tickets = world.get(asked, LotteryTickets);
+      const jackpot = world.res(Jackpot);
+      const rows: LotteryCell[] = [];
+      for (let n = 1; n <= rules.lotteryNumbers; n++) {
+        const mine = tickets?.holds(n) ?? false;
+        const deny = buyAllowed(
+          true,
+          n,
+          rules.lotteryNumbers,
+          mine,
+          !mine && takenByOther(world, ledger, asked, n),
+          cash,
+          rules.ticketPrice,
+        );
+        rows.push({ number: n, mine, why: deny === undefined ? null : lotteryDenyLabel(deny) });
+      }
+      return {
+        kind: 'Lottery',
+        pot: jackpot.pot,
+        lastDraw: jackpot.lastDraw,
+        price: rules.ticketPrice,
+        cash,
+        rows,
+      };
+    }
     if (about.kind === 'Bail') {
       const points = ledger.points(asked);
       return {
@@ -717,6 +759,16 @@ export class GameController {
         m.op === 'Take'
           ? `${this.nameOf(m.player)} 抵押「${this.landName(m.land)}」换到 ${money(m.amount)}`
           : `${this.nameOf(m.player)} 赎回「${this.landName(m.land)}」付 ${money(m.amount)}`,
+      ),
+    );
+    add(Msg.LotteryBought, (m: { player: Entity; number: number; price: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 买下 ${m.number} 号彩票 ${money(m.price)}`),
+    );
+    add(Msg.LotteryDrawn, (m: { number: number; winner: Entity | null; pot: number }) =>
+      this.pushLog(
+        m.winner === null
+          ? `乐透开出 ${m.number} 号：没人猜中，${money(m.pot)} 留到下月`
+          : `乐透开出 ${m.number} 号：${this.nameOf(m.winner)} 独得 ${money(m.pot)}`,
       ),
     );
     add(Msg.StockTraded, (m: { player: Entity; stock: string; shares: number; price: number; side: TradeSide }) =>

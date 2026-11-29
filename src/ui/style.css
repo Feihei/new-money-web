@@ -700,3 +700,20 @@ body {
 .atm-figures .modal-row {
   font-size: 13px;
 }
+
+.lottery-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  max-width: 300px;
+  margin-bottom: 12px;
+}
+
+.lottery-cell {
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.lottery-cell:disabled {
+  opacity: 0.55;
+}

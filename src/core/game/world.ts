@@ -14,6 +14,13 @@ import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, Pen
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
 import { mortgageOpSystem } from './mortgage';
+import {
+  accrueJackpotInterestSystem,
+  drawLotterySystem,
+  Jackpot,
+  lotteryOpSystem,
+  settleLotteryLanding,
+} from './lottery';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase } from './phase';
 import { defaultSetup, spawnPlayers, type GameSetup } from './player';
@@ -102,6 +109,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new MarketClock());
   world.setRes(new AtmAccess());
   world.setRes(new CouponBoxes());
+  world.setRes(new Jackpot());
   const fateCards = config.fateCards ?? new CardSet([]);
   world.setRes(fateCards);
   world.setRes(Decks.dealt(fateCards.cards.length, rng));
@@ -160,6 +168,7 @@ export function installCore(app: App): void {
     sys('bank_op', bankOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
+    sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('end_turn', endTurnSystem)
       .runIf(inState(TurnPhase, 'TurnEnd'))
@@ -181,6 +190,7 @@ export function installCore(app: App): void {
       sys('settle_deck', settleCardLanding),
       sys('settle_coupon', settleCouponLanding),
       sys('settle_bail', settleBailLanding),
+      sys('settle_lottery', settleLotteryLanding),
       sys('close_landing', closeLandingSystem),
     ),
   );
@@ -189,7 +199,9 @@ export function installCore(app: App): void {
     OnEnter(TurnPhase, 'TurnEnd'),
     chain(
       sys('market_tick', marketTickOnTurnEndSystem),
+      sys('lottery_draw', drawLotterySystem),
       sys('month_end_interest', applyMonthEndInterestSystem),
+      sys('jackpot_interest', accrueJackpotInterestSystem),
       sys('update_price_index', updatePriceIndexSystem),
     ),
   );

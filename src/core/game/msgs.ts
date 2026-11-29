@@ -200,6 +200,41 @@ export interface MortgageDone {
   amount: number;
 }
 
+// ===== 乐透（P8）=====
+
+export type JackpotWhy = 'Ticket' | 'Interest' | 'PaidOut';
+
+/** 站在彩票中心买一注。 */
+export interface BuyTicketRequested {
+  player: Entity;
+  number: number;
+}
+
+export interface LotteryBought {
+  player: Entity;
+  number: number;
+  price: number;
+}
+
+/** 奖池动了：不属于任何人的钱，所以不发 `CashChanged`。 */
+export interface JackpotChanged {
+  delta: number;
+  balance: number;
+  why: JackpotWhy;
+}
+
+export interface LotteryDrawn {
+  number: number;
+  winner: Entity | null;
+  pot: number;
+}
+
+export interface LotteryWon {
+  player: Entity;
+  number: number;
+  amount: number;
+}
+
 // ===== 银行 =====
 
 export type BankOp = 'Deposit' | 'Withdraw' | 'Borrow' | 'Repay';
@@ -286,6 +321,11 @@ export const Msg = {
   PlayerBailed: defineMessage<PlayerBailed>('PlayerBailed'),
   MortgageRequested: defineMessage<MortgageRequested>('MortgageRequested'),
   MortgageDone: defineMessage<MortgageDone>('MortgageDone'),
+  BuyTicketRequested: defineMessage<BuyTicketRequested>('BuyTicketRequested'),
+  LotteryBought: defineMessage<LotteryBought>('LotteryBought'),
+  JackpotChanged: defineMessage<JackpotChanged>('JackpotChanged'),
+  LotteryDrawn: defineMessage<LotteryDrawn>('LotteryDrawn'),
+  LotteryWon: defineMessage<LotteryWon>('LotteryWon'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),

@@ -73,6 +73,7 @@ export type Pending =
   | { kind: 'RentNotice'; land: number }
   | { kind: 'Card'; card: CardBrief | null }
   | { kind: 'BankTeller' }
+  | { kind: 'Lottery' }
   | { kind: 'Bail'; place: DetentionPlace };
 
 export class PendingDecision {
@@ -274,7 +275,8 @@ export const decisionSystem: SysFn = (w, rt) => {
     case 'Card':
       break;
     case 'BankTeller':
-      // 柜台是「办完」才关的窗口：另两个答复不关窗（与 Rust 的窗口类待决同一口径）。
+    case 'Lottery':
+      // 柜台/彩票中心是「办完」才关的窗口：另两个答复不关窗（与 Rust 的窗口类待决同一口径）。
       if (answer !== 'Acknowledge') return;
       break;
     case 'Bail':
