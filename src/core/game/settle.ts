@@ -355,6 +355,16 @@ export class Ledger {
     return points.points;
   }
 
+  /** 点券扣账：不够时一分不扣并返回 false（与现金同一条纪律）。 */
+  spendPoints(player: Entity, amount: number): boolean {
+    if (amount <= 0) return true;
+    const points = this.world.get(player, Points);
+    if (!points || points.points < amount) return false;
+    points.points -= amount;
+    this.world.send(Msg.PointsChanged, { player, delta: -amount, balance: points.points });
+    return true;
+  }
+
   /** 测试与将来重算之间的桥：直接按给定指数返回一个比值。 */
   indexFor(total: number): number {
     return priceIndex(total, this.initialAssets());

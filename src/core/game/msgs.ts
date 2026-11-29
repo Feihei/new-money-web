@@ -164,6 +164,23 @@ export interface CardDrawn {
   card: CardBrief;
 }
 
+// ===== 保释（P4③）=====
+
+/** 站在拘留场所的接入点，花点券把**别人**放出来。 */
+export interface BailRequested {
+  player: Entity;
+  target: Entity;
+}
+
+/** 一笔保释办成了：谁出的钱、放的是谁、花了多少点券。 */
+export interface PlayerBailed {
+  player: Entity;
+  by: Entity;
+  place: DetentionPlace;
+  points: number;
+  junction: TileIndex;
+}
+
 // ===== 银行 =====
 
 export type BankOp = 'Deposit' | 'Withdraw' | 'Borrow' | 'Repay';
@@ -246,6 +263,8 @@ export const Msg = {
   MoveCapped: defineMessage<MoveCapped>('MoveCapped'),
   DecisionChosen: defineMessage<DecisionChosen>('DecisionChosen'),
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
+  BailRequested: defineMessage<BailRequested>('BailRequested'),
+  PlayerBailed: defineMessage<PlayerBailed>('PlayerBailed'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),

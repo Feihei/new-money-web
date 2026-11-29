@@ -3,7 +3,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Charge } from './charge';
-import type { TileKind } from './board';
+import type { BoardDef, TileKind } from './board';
 import type { CardBrief } from './cards';
 import { canUpgrade } from './economy';
 import type { LandView } from './economy';
@@ -72,7 +72,8 @@ export type Pending =
   | { kind: 'Upgrade'; land: number }
   | { kind: 'RentNotice'; land: number }
   | { kind: 'Card'; card: CardBrief | null }
-  | { kind: 'BankTeller' };
+  | { kind: 'BankTeller' }
+  | { kind: 'Bail'; place: DetentionPlace };
 
 export class PendingDecision {
   player: Entity | null = null;
@@ -216,6 +217,21 @@ export function detain(w: World, player: Entity, place: DetentionPlace, turns: n
   setPhase(w, w.res(PendingDecision).active() ? 'WaitDecision' : 'TurnEnd');
 };
 
+/** 这一格是不是某条拘留分支的接入点，是的话它管哪一处。 */
+export function branchPlace(def: BoardDef, tile: number): DetentionPlace | undefined {
+  const kind = def.tile(tile)?.branch?.kind;
+  return kind === 'jail' ? 'Jail' : kind === 'hospital' ? 'Hospital' : undefined;
+}
+
+/** 这一处此刻关着谁（全部 `Walker` 玩家；恶人不在本切片）。 */
+export function heldAt(w: World, place: DetentionPlace): Entity[] {
+  const out: Entity[] = [];
+  for (const [e, d] of w.q1(Detention)) {
+    if (d.place === place && w.has(e, Walker)) out.push(e);
+  }
+  return out;
+}
+
 /** 执行玩家的回答。只认被挂着的那位；语义由 `Pending` 决定。 */
 export const decisionSystem: SysFn = (w, rt) => {
   const pending = w.res(PendingDecision);
@@ -229,6 +245,7 @@ export const decisionSystem: SysFn = (w, rt) => {
   if (answer === undefined) return;
 
   const ledger = w.res(Ledger);
+  const fromLanding = pending.fromLanding;
   let placed = false;
   switch (about.kind) {
     case 'Buy': {
@@ -260,9 +277,24 @@ export const decisionSystem: SysFn = (w, rt) => {
       // 柜台是「办完」才关的窗口：另两个答复不关窗（与 Rust 的窗口类待决同一口径）。
       if (answer !== 'Acknowledge') return;
       break;
+    case 'Bail':
+      // 保释窗口可以连着放好几个人，离开才算办完。
+      if (answer !== 'Acknowledge') return;
+      break;
     default: {
       const never: never = about;
       throw new Error(`unknown pending ${String(never)}`);
+    }
+  }
+
+  // 落脚结算完、那一格又是拘留分支的接入点时，把保释窗口接着摆出来
+  // （演示盘的分支挂在地产格上，所以「走到监狱门口」表现为报价/收租之后再多一问）。
+  const landing = w.res(Landing).value;
+  if (fromLanding && about.kind !== 'Bail' && landing && landing.player === asked) {
+    const place = branchPlace(w.res(ActiveBoard).def, landing.tile);
+    if (place !== undefined && heldAt(w, place).length > 0) {
+      pending.offer(asked, { kind: 'Bail', place });
+      return;
     }
   }
 

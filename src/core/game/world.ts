@@ -4,6 +4,7 @@ import type { Entity, World } from '../ecs/world';
 import { Rng } from '../rng';
 import { ActiveBoard } from './active';
 import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
+import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
 import { CardSet } from './cards';
@@ -156,6 +157,7 @@ export function installCore(app: App): void {
     // 排在 walk_step 之后：instant 规则下整个行走一帧走完，ATM 要在落格那一帧就位。
     sys('grant_atm_access', grantAtmAccessSystem),
     sys('bank_op', bankOpSystem).runIf(notPaused),
+    sys('bail_op', bailOpSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('end_turn', endTurnSystem)
       .runIf(inState(TurnPhase, 'TurnEnd'))
@@ -176,6 +178,7 @@ export function installCore(app: App): void {
       sys('settle_market', settleMarketLanding),
       sys('settle_deck', settleCardLanding),
       sys('settle_coupon', settleCouponLanding),
+      sys('settle_bail', settleBailLanding),
       sys('close_landing', closeLandingSystem),
     ),
   );

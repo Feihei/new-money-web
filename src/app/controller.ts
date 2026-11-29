@@ -6,7 +6,7 @@ import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet } from '../core/game/cards';
 import { calcMaxLoan, estateValue } from '../core/game/economy';
-import { PendingDecision } from '../core/game/landing';
+import { heldAt, PendingDecision } from '../core/game/landing';
 import { haltWhy, marketHaltNow } from '../core/game/market';
 import { Msg, type BankOp, type Decision, type TradeSide } from '../core/game/msgs';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
@@ -270,6 +270,7 @@ export class GameController {
         onRoll: () => this.requestRoll(),
         onAnswer: (action) => this.answer(action),
         onBankOp: (op, amount) => this.bankOp(op, amount),
+        onBail: (target) => this.bail(target),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -389,6 +390,12 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.BankOpRequested, { player: this.human, op, amount });
+  }
+
+  private bail(target: Entity): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.BailRequested, { player: this.human, target });
   }
 
   private trade(stock: string, side: TradeSide, shares: number): void {
@@ -622,6 +629,19 @@ export class GameController {
     if (about.kind === 'BankTeller') {
       return { kind: 'Bank', bank: this.bankView(asked) };
     }
+    if (about.kind === 'Bail') {
+      const points = ledger.points(asked);
+      return {
+        kind: 'Bail',
+        place: PLACE_LABEL[about.place],
+        cost: world.res(GameRules).bailPoints,
+        points,
+        targets: heldAt(world, about.place).map((target) => ({
+          player: target,
+          name: this.nameOf(target),
+        })),
+      };
+    }
     if (about.kind === 'Card' && about.card) {
       return { kind: 'Card', text: `${about.card.title}：${about.card.desc}` };
     }
@@ -688,6 +708,11 @@ export class GameController {
     );
     add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>
       this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`),
+    );
+    add(Msg.PlayerBailed, (m: { player: Entity; by: Entity; place: DetentionPlace; points: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.by)} 花 ${m.points} 点券从${PLACE_LABEL[m.place]}保释了 ${this.nameOf(m.player)}`,
+      ),
     );
   }
 

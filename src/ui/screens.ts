@@ -74,6 +74,7 @@ export type HudModal =
   | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
   | { kind: 'Rent'; payer: string; owner: string; land: string; amount: number }
   | { kind: 'Bank'; bank: BankView }
+  | { kind: 'Bail'; place: string; cost: number; points: number; targets: { player: number; name: string }[] }
   | { kind: 'Card'; text: string };
 
 export interface HudState {
@@ -97,6 +98,7 @@ export interface HudCallbacks {
   onRoll(): void;
   onAnswer(action: Decision): void;
   onBankOp(op: BankOp, amount: number): void;
+  onBail(target: number): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -433,6 +435,26 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       const ok = el('button', 'btn primary', '知道了');
       ok.addEventListener('click', () => cb.onAnswer('Acknowledge'));
       actions.appendChild(ok);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Bail') {
+      cardEl.appendChild(el('div', 'modal-title', `保释 · ${modal.place}`));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('保释费', `${modal.cost} 点券`));
+      rows.appendChild(row('你的点券', String(modal.points)));
+      cardEl.appendChild(rows);
+      const targets = el('div', 'modal-ops');
+      for (const t of modal.targets) {
+        const btn = el('button', 'btn small', `保释 ${t.name}`);
+        btn.disabled = modal.points < modal.cost;
+        if (btn.disabled) btn.title = '点券不够';
+        btn.addEventListener('click', () => cb.onBail(t.player));
+        targets.appendChild(btn);
+      }
+      cardEl.appendChild(targets);
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '离开');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
       cardEl.appendChild(actions);
     } else if (modal.kind === 'Bank') {
       const bank = modal.bank;
