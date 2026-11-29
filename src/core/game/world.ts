@@ -6,6 +6,7 @@ import { ActiveBoard } from './active';
 import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
+import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
@@ -92,6 +93,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(config.holidays ?? new HolidaySet());
   world.setRes(new MarketClock());
   world.setRes(new AtmAccess());
+  world.setRes(new CouponBoxes());
   const order = new TurnOrder(players.slice());
   world.setRes(order);
   const session = new GameSession(config.seed, epoch);
@@ -163,6 +165,7 @@ export function installCore(app: App): void {
       sys('settle_property', settlePropertyLanding),
       sys('settle_bank', settleBankLanding),
       sys('settle_market', settleMarketLanding),
+      sys('settle_coupon', settleCouponLanding),
       sys('close_landing', closeLandingSystem),
     ),
   );

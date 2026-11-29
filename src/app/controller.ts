@@ -658,6 +658,11 @@ export class GameController {
     add(Msg.StockVisited, (m: { player: Entity }) =>
       this.pushLog(`${this.nameOf(m.player)} 路过证券交易所`),
     );
+    add(Msg.PointsChanged, (m: { player: Entity; delta: number; balance: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 点券 ${m.delta >= 0 ? '+' : ''}${m.delta}（共 ${m.balance}）`,
+      ),
+    );
   }
 
   private collectMessages(): void {

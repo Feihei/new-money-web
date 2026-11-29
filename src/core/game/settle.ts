@@ -345,6 +345,16 @@ export class Ledger {
     return this.world.get(player, Points)?.points ?? 0;
   }
 
+  /** 点券加账的唯一入口；`amount <= 0` 什么都不做，不走现金。 */
+  awardPoints(player: Entity, amount: number): number | undefined {
+    if (amount <= 0) return undefined;
+    const points = this.world.get(player, Points);
+    if (!points) return undefined;
+    points.points += amount;
+    this.world.send(Msg.PointsChanged, { player, delta: amount, balance: points.points });
+    return points.points;
+  }
+
   /** 测试与将来重算之间的桥：直接按给定指数返回一个比值。 */
   indexFor(total: number): number {
     return priceIndex(total, this.initialAssets());
