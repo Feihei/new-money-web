@@ -4,9 +4,10 @@ import type { Entity, World } from '../core/ecs/world';
 import { AtmAccess } from '../core/game/bank';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
-import { CardSet } from '../core/game/cards';
+import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
 import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
+import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
   buyAllowed,
@@ -16,7 +17,7 @@ import {
 } from '../core/game/lottery';
 import { haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
-import { Msg, type BankOp, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
+import { Msg, type BankOp, type CardAim, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import {
@@ -46,6 +47,9 @@ import {
   type BankView,
   type BoardOption,
   type CharacterOption,
+  type HandButton,
+  type HandRow,
+  type HandView,
   type HudModal,
   type HudState,
   type LotteryCell,
@@ -123,6 +127,29 @@ const UPGRADE_DENY_LABEL: Record<UpgradeDeny, string> = {
   ShortOfCash: '现金不够',
 };
 
+/** 卡面目标种类的人话；被动卡没有「用」这半步，所以它那一格另写。 */
+const AIM_TEXT: Record<CardDef['target'], string> = {
+  self: '对自己',
+  player: '对一名对手',
+  anybody: '对一个人',
+  land: '对一块地',
+  unowned_land: '对一块无主地',
+};
+
+const SAMPLE_CARDS = [
+  'item_frame',
+  'item_insulate',
+  'item_hike',
+  'item_seal',
+  'item_free',
+  'item_grab',
+  'item_turn',
+  'item_stay',
+  'item_turtle',
+  'item_auction',
+  'item_shift',
+];
+
 export class GameController {
   private app: App | undefined;
   private world: World | undefined;
@@ -142,6 +169,7 @@ export class GameController {
   private stockSet: StockSet | undefined;
   private holidaySet: HolidaySet | undefined;
   private fateCards: CardSet | undefined;
+  private itemCards: CardSet | undefined;
 
   private aiKey = '';
   private aiTimer = 0;
@@ -166,6 +194,10 @@ export class GameController {
         __nm: {
           controller: this,
           forceLand: (tile: number) => this.devForceLand(tile),
+          giveCard: (id: string) => this.devGiveCard(id),
+          giveSample: () => {
+            for (const id of SAMPLE_CARDS) this.devGiveCard(id);
+          },
         },
       });
     }
@@ -180,6 +212,13 @@ export class GameController {
     pos.tile = tile;
     world.send(Msg.TileStepped, { player: current, tile });
     setPhase(world, 'Landed');
+  }
+
+  private devGiveCard(id: string): void {
+    const world = this.world;
+    const human = this.human;
+    if (!world || human === undefined) return;
+    gainCard(world, human, id);
   }
 
   showMenu(): void {
@@ -247,6 +286,13 @@ export class GameController {
       if (errs.length > 0) throw new Error(`命运卡校验失败：${errs.slice(0, 3).join('；')}`);
       this.fateCards = set;
     }
+    if (this.itemCards === undefined) {
+      const raw = await fetchJson<unknown>('/assets/data/cards/item_cards.json');
+      const set = CardSet.fromJson(raw);
+      const errs = set.validate();
+      if (errs.length > 0) throw new Error(`道具卡校验失败：${errs.slice(0, 3).join('；')}`);
+      this.itemCards = set;
+    }
   }
 
   private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
@@ -273,6 +319,7 @@ export class GameController {
         stocks: this.stockSet,
         holidays: this.holidaySet,
         fateCards: this.fateCards,
+        itemCards: this.itemCards,
       });
 
       this.app = app;
@@ -298,6 +345,7 @@ export class GameController {
         onBuyTicket: (number) => this.buyTicket(number),
         onRemoteUpgrade: (land) => this.remoteUpgrade(land),
         onMinigameResult: (score) => this.finishMinigame(score),
+        onPlayCard: (card, aim) => this.playCard(card, aim),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -463,6 +511,12 @@ export class GameController {
     world.send(Msg.StockTradeRequested, { player: this.human, stock, side, shares });
   }
 
+  private playCard(card: string, aim: CardAim): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.PlayCardRequested, { player: this.human, card, aim });
+  }
+
   private onCanvasClick(): void {
     const world = this.world;
     const handles = this.handles;
@@ -591,6 +645,7 @@ export class GameController {
       modal,
       atm: modal?.kind === 'Bank' ? null : this.atmView(),
       market: this.marketView(),
+      hand: this.handView(),
       arcade: this.arcadeView(),
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
     };
@@ -649,8 +704,89 @@ export class GameController {
     return { cash: ledger.balance(player), deposit: bank.deposit, loan: bank.loan, maxLoan, plots };
   }
 
-  private marketView(): MarketView | null {
+  /** 真人的手牌浮层：每张卡一行，按钮上的目标烤进去（与规则层读同一句判据）。 */
+  private handView(): HandView | null {
     const world = this.world;
+    const board = this.board;
+    const human = this.human;
+    if (!world || !board || human === undefined) return null;
+    const ph = phase(world);
+    if (ph === 'Boot' || ph === 'Over') return null;
+    const hand = world.get(human, Hand);
+    if (!hand) return null;
+    const ledger = world.res(Ledger);
+    const set = world.res(ItemCards).set;
+    const players = this.handles?.players ?? [];
+    const alive = players.filter((p) => !world.has(p, Bankrupt));
+    const others = alive.filter((p) => p !== human);
+
+    const owned: { land: number; label: string }[] = [];
+    const parcels: { land: number; label: string }[] = [];
+    for (const l of board.lands) {
+      const owner = ledger.ownerOf(l.id);
+      if (owner !== undefined) owned.push({ land: l.id, label: `${this.nameOf(owner)}的${l.name}` });
+      const price = ledger.buyPrice(human, l.id);
+      if (price !== undefined) parcels.push({ land: l.id, label: `${l.name} ${money(price)}` });
+    }
+
+    const whyOf = (card: string, aim: CardAim): string | null => {
+      const deny = playDeny(world, human, card, aim);
+      return deny === undefined ? null : PLAY_DENY_LABEL[deny];
+    };
+
+    const rows: HandRow[] = [];
+    for (const id of hand.cards) {
+      const def = set.find(id);
+      if (!def) continue;
+      const buttons: HandButton[] = [];
+      const push = (label: string, aim: CardAim): void => {
+        buttons.push({ label, aim, why: whyOf(id, aim) });
+      };
+      const gray = (label: string, why: string): void => {
+        buttons.push({ label, aim: null, why });
+      };
+      if (!def.passive) {
+        if (!effectsSupported(def)) {
+          gray('用', PLAY_DENY_LABEL.Unsupported);
+        } else if (def.target === 'self') {
+          push('用', null);
+        } else if (def.target === 'player') {
+          for (const p of others) push(`→ ${this.nameOf(p)}`, { kind: 'Player', player: p });
+          if (buttons.length === 0) gray('用', '场上没有别的人了');
+        } else if (def.target === 'anybody') {
+          for (const p of alive) push(`→ ${this.nameOf(p)}`, { kind: 'Player', player: p });
+          if (buttons.length === 0) gray('用', '现在没有可行动的人');
+        } else if (def.target === 'land') {
+          for (const pick of owned) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
+          if (buttons.length === 0) gray('用', '还没有人有地');
+        } else if (def.target === 'unowned_land') {
+          for (const pick of parcels) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
+          if (buttons.length === 0) gray('用', '没有买得起的无主地');
+        } else {
+          const never: never = def.target;
+          throw new Error(`unknown card target ${String(never)}`);
+        }
+      }
+      rows.push({
+        id,
+        title: def.title,
+        desc: def.desc,
+        aim: def.passive ? '被动' : AIM_TEXT[def.target],
+        passive: def.passive !== null,
+        buttons,
+      });
+    }
+
+    const note =
+      rows.length === 0
+        ? '手里还没有卡（百货公司还没接上）'
+        : playOpener(world) === human
+          ? ''
+          : PLAY_DENY_LABEL.WindowClosed;
+    return { rows, note };
+  }
+
+  private marketView(): MarketView | null {    const world = this.world;
     const handles = this.handles;
     if (!world || !handles || this.human === undefined) return null;
     const set = world.res(StockSet);
@@ -913,6 +1049,16 @@ export class GameController {
     );
     add(Msg.CardDrawn, (m: { player: Entity; card: { id: string; title: string; desc: string } }) =>
       this.pushLog(`${this.nameOf(m.player)} 抽到「${m.card.title}」— ${m.card.desc}`),
+    );
+    add(Msg.CardGained, (m: { player: Entity; card: { title: string }; pushedOut: { title: string } | null }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 拿到「${m.card.title}」${m.pushedOut ? `（挤掉「${m.pushedOut.title}」）` : ''}`,
+      ),
+    );
+    add(Msg.CardPlayed, (m: { player: Entity; victim: Entity; card: { title: string } }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 使用了「${m.card.title}」→ ${m.player === m.victim ? '自己' : this.nameOf(m.victim)}`,
+      ),
     );
     add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>
       this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`),

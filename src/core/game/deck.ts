@@ -130,10 +130,9 @@ export const settleCardLanding: SysFn = (w) => {
       case 'detain':
         detain(w, landing.player, effect.place, effect.turns);
         break;
-      default: {
-        const never: never = effect;
-        throw new Error(`unknown card effect ${String(never)}`);
-      }
+      default:
+        // 命运池的数据只许带这三条；别的动词是道具卡的，走到这里的只能是坏数据
+        throw new Error(`命运卡不支持的动作：${String(effect)}`);
     }
     if (!alive) break;
   }

@@ -7,10 +7,11 @@ import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSys
 import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
-import { CardSet } from './cards';
+import { CardSet, ItemCards } from './cards';
 import { CompanyLedgers, insuranceClaimSystem, remoteBuildSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
+import { Hand, playCardSystem } from './hand';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
@@ -62,6 +63,8 @@ export interface GameConfig {
   holidays?: HolidaySet;
   /** 命运卡池；不设 = 命运格抽不出牌。 */
   fateCards?: CardSet;
+  /** 道具卡池；不设 = 手牌里的卡查不到卡面。 */
+  itemCards?: CardSet;
   /** 钉死开局日期；不设 = 2048 年随机一个月的 1 日。 */
   epoch?: GameDate;
 }
@@ -85,6 +88,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   if (holidayErrs.length > 0) throw new Error(`节假日表校验失败：${holidayErrs.join('；')}`);
   const cardErrs = config.fateCards?.validate() ?? [];
   if (cardErrs.length > 0) throw new Error(`命运卡校验失败：${cardErrs.join('；')}`);
+  const itemErrs = config.itemCards?.validate() ?? [];
+  if (itemErrs.length > 0) throw new Error(`道具卡校验失败：${itemErrs.join('；')}`);
 
   const board = config.board;
   const rules = config.rules ?? new GameRules();
@@ -97,6 +102,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   const epoch = config.epoch ?? new GameDate(EPOCH_YEAR, rng.pickEpochMonth(), 1);
   const setup = config.setup ?? defaultSetup();
   const players = spawnPlayers(world, rng, setup, rules.startCash, board.loopLen());
+  for (const p of players) world.set(p, new Hand());
 
   const stocks = config.stocks ?? new StockSet([]);
   for (const def of stocks.stocks) {
@@ -116,6 +122,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new CompanyLedgers());
   const fateCards = config.fateCards ?? new CardSet([]);
   world.setRes(fateCards);
+  world.setRes(new ItemCards(config.itemCards ?? new CardSet([])));
   world.setRes(Decks.dealt(fateCards.cards.length, rng));
   const order = new TurnOrder(players.slice());
   world.setRes(order);
@@ -163,6 +170,10 @@ export function installCore(app: App): void {
       .runIf(notPaused)
       .runIf(notHeld),
     sys('trade_request', tradeRequestSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('play_card', playCardSystem)
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
       .runIf(notHeld),

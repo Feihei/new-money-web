@@ -1,5 +1,5 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
-import type { BankOp, Decision, TradeSide } from '../core/game/msgs';
+import type { BankOp, CardAim, Decision, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
 import { clear, cssColor, el, money } from './dom';
 import { createMinigameLayer, type MinigameView } from './minigame';
@@ -83,6 +83,28 @@ export interface MarketView {
   rows: MarketRow[];
 }
 
+/** 一张卡上的一颗按钮：目标是烤进去的，`why` 非 null 即灰着（理由在 title 里）。 */
+export interface HandButton {
+  label: string;
+  aim: CardAim;
+  why: string | null;
+}
+
+export interface HandRow {
+  id: string;
+  title: string;
+  desc: string;
+  /** 「对一名对手」「对一块地」这类人话；被动卡是「被动」。 */
+  aim: string;
+  passive: boolean;
+  buttons: HandButton[];
+}
+
+export interface HandView {
+  rows: HandRow[];
+  note: string;
+}
+
 export type HudModal =
   | { kind: 'Buy'; land: string; price: number; cash: number }
   | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
@@ -128,6 +150,8 @@ export interface HudState {
   /** 真人手里有 ATM 卡时的浮层读数；柜台开着时为 `null`（同一批操作在模态里）。 */
   atm: BankView | null;
   market: MarketView | null;
+  /** 真人的手牌浮层；不在对局里时为 `null`。 */
+  hand: HandView | null;
   /** 真人踩到游乐场、轮到他玩时的整屏小游戏；其余时候 `null`。 */
   arcade: MinigameView | null;
   over: { winner: string | null } | null;
@@ -142,6 +166,7 @@ export interface HudCallbacks {
   onBuyTicket(number: number): void;
   onRemoteUpgrade(land: number): void;
   onMinigameResult(score: number): void;
+  onPlayCard(card: string, aim: CardAim): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -265,7 +290,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   const phaseChip = el('div', 'chip dim-chip', '启动');
   const indexChip = el('div', 'chip dim-chip', '物价 1.000');
   const marketChip = el('button', 'chip chip-action', '股市');
-  topbar.append(turnChip, phaseChip, indexChip, marketChip);
+  const handChip = el('button', 'chip chip-action', '手牌');
+  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip);
   const playerRow = el('div', 'player-row');
   topbar.appendChild(playerRow);
   root.appendChild(topbar);
@@ -347,6 +373,63 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       marketRows.appendChild(line);
     }
     marketNote.textContent = view.why ?? (view.canTrade ? '' : '只能在自己掷骰前交易');
+  }
+
+  // ---- 手牌（常驻浮层，与 ATM/证券同一类）----
+  let handOpen = false;
+  let handSig = '';
+  let handView: HandView | null = null;
+  const handPanel = el('div', 'side-panel hand-panel hidden');
+  const handHead = el('div', 'panel-head');
+  handHead.appendChild(el('span', 'panel-name', '手牌'));
+  const handSub = el('span', 'panel-sub', '');
+  const handClose = el('button', 'panel-x', '×');
+  handClose.title = '收起';
+  handHead.append(handSub, handClose);
+  handPanel.appendChild(handHead);
+  const handRows = el('div', 'hand-rows');
+  handPanel.appendChild(handRows);
+  const handNote = el('div', 'panel-note', '');
+  handPanel.appendChild(handNote);
+  root.appendChild(handPanel);
+
+  handChip.addEventListener('click', () => {
+    handOpen = !handOpen;
+    handPanel.classList.toggle('hidden', !(handView && handOpen));
+  });
+  handClose.addEventListener('click', () => {
+    handOpen = false;
+    handPanel.classList.add('hidden');
+  });
+
+  function renderHand(view: HandView | null): void {
+    handView = view;
+    handPanel.classList.toggle('hidden', !(view && handOpen));
+    if (!view) return;
+    const sig = JSON.stringify(view);
+    if (sig === handSig) return;
+    handSig = sig;
+    handSub.textContent = view.rows.length === 0 ? '' : `${view.rows.length} 张`;
+    clear(handRows);
+    for (const row of view.rows) {
+      const box = el('div', 'hand-row');
+      const head = el('div', 'hand-title-row');
+      head.appendChild(el('span', 'hand-title', row.title));
+      head.appendChild(el('span', 'hand-aim', row.aim));
+      box.appendChild(head);
+      box.appendChild(el('div', 'hand-desc', row.desc));
+      const ops = el('div', 'hand-ops');
+      for (const b of row.buttons) {
+        const btn = el('button', 'btn tiny', b.label);
+        btn.disabled = b.why !== null;
+        if (b.why) btn.title = b.why;
+        btn.addEventListener('click', () => cb.onPlayCard(row.id, b.aim));
+        ops.appendChild(btn);
+      }
+      box.appendChild(ops);
+      handRows.appendChild(box);
+    }
+    handNote.textContent = view.note;
   }
 
   // ---- ATM（路过银行格后出现）----
@@ -695,6 +778,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     }
 
     renderMarket(state.market);
+    renderHand(state.hand);
     renderAtm(state.atm);
     arcade.render(state.arcade);
   }

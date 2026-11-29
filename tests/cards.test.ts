@@ -118,6 +118,9 @@ const card = (id: string, effects: CardDef['effects']): CardDef => ({
   type: 'fate',
   title: '命运',
   desc: id,
+  target: 'self',
+  passive: null,
+  costPoints: 0,
   effects,
 });
 

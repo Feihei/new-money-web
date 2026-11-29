@@ -165,6 +165,32 @@ export interface CardDrawn {
   card: CardBrief;
 }
 
+// ===== 手牌（P3a）=====
+
+/** 请求里带来的目标：`null` = 这张卡不带目标（打给自己或不需要选）。 */
+export type CardAim = { kind: 'Player'; player: Entity } | { kind: 'Land'; land: number } | null;
+
+/** 打出一张道具卡：主语只认当前回合玩家，窗口与证券下单同一条。 */
+export interface PlayCardRequested {
+  player: Entity;
+  card: string;
+  aim: CardAim;
+}
+
+/** 一张卡进了手牌；`pushedOut` 是被上限挤掉的那张（满了替换最前面）。 */
+export interface CardGained {
+  player: Entity;
+  card: CardBrief;
+  pushedOut: CardBrief | null;
+}
+
+/** 打出去的卡：`player` 是出牌的人，`victim` 是效果落在谁头上。 */
+export interface CardPlayed {
+  player: Entity;
+  victim: Entity;
+  card: CardBrief;
+}
+
 // ===== 保释（P4③）=====
 
 /** 站在拘留场所的接入点，花点券把**别人**放出来。 */
@@ -387,6 +413,9 @@ export const Msg = {
   MoveCapped: defineMessage<MoveCapped>('MoveCapped'),
   DecisionChosen: defineMessage<DecisionChosen>('DecisionChosen'),
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
+  PlayCardRequested: defineMessage<PlayCardRequested>('PlayCardRequested'),
+  CardGained: defineMessage<CardGained>('CardGained'),
+  CardPlayed: defineMessage<CardPlayed>('CardPlayed'),
   BailRequested: defineMessage<BailRequested>('BailRequested'),
   PlayerBailed: defineMessage<PlayerBailed>('PlayerBailed'),
   MortgageRequested: defineMessage<MortgageRequested>('MortgageRequested'),
