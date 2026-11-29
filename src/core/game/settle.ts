@@ -2,7 +2,7 @@
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Charge, stage, type ChargeKind } from './charge';
-import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, netWorth, priceIndex, repayPlan, withdrawPlan } from './economy';
+import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
 import { Msg } from './msgs';
@@ -333,6 +333,54 @@ export class Ledger {
       bank.deposit += depositInterest(bank.deposit, this.rules);
       bank.loan += loanInterest(bank.loan, this.rules);
     }
+  }
+
+  // ===== 抵押与赎回（P3d③）=====
+
+  /** 这块地押着多少本金；没押 → `undefined`。 */
+  mortgagePrincipal(land: number): number | undefined {
+    const e = this.landEntity(land);
+    if (e === undefined) return undefined;
+    const m = this.world.get(e, Mortgaged);
+    if (!m || !m.held()) return undefined;
+    return m.proceeds;
+  }
+
+  /** 赎回这块地要付多少；没押 → `undefined`。 */
+  redeemCostOf(land: number): number | undefined {
+    const principal = this.mortgagePrincipal(land);
+    return principal === undefined ? undefined : redeemCost(principal, this.rules);
+  }
+
+  /** 押给银行：到手＝账面 × `mortgagePercent`，本金就地写进地块（同一帧两条请求只成一次）。 */
+  mortgage(player: Entity, land: number): number | undefined {
+    const view = this.view(land);
+    const pid = this.idOf(player);
+    const e = this.landEntity(land);
+    if (!view || pid === undefined || e === undefined) return undefined;
+    if (view.owner !== pid || view.mortgaged) return undefined;
+    const got = mortgageCashout(this.active.def, view, this.rules);
+    if (got <= 0) return undefined;
+    const m = this.world.get(e, Mortgaged);
+    if (!m) return undefined;
+    m.proceeds = got;
+    this.credit(player, got);
+    return got;
+  }
+
+  /** 赎回：付「本金 × 110%」；钱不够一分不扣、地还押着。 */
+  redeem(player: Entity, land: number): number | undefined {
+    const view = this.view(land);
+    const pid = this.idOf(player);
+    const e = this.landEntity(land);
+    if (!view || pid === undefined || e === undefined) return undefined;
+    if (view.owner !== pid || !view.mortgaged) return undefined;
+    const m = this.world.get(e, Mortgaged);
+    if (!m) return undefined;
+    const cost = redeemCost(m.proceeds, this.rules);
+    if (!this.tryDebit(player, cost)) return undefined;
+    m.proceeds = 0;
+    return cost;
   }
 
   /** 初始资产总和：开局人数 × 起始现金。 */

@@ -685,6 +685,12 @@ body {
   margin-bottom: 16px;
 }
 
+.modal-sub {
+  margin: 4px 0 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
 .atm-figures {
   display: flex;
   flex-direction: column;

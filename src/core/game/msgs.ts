@@ -181,6 +181,25 @@ export interface PlayerBailed {
   junction: TileIndex;
 }
 
+// ===== 抵押（P3d③）=====
+
+export type MortgageOp = 'Take' | 'Redeem';
+
+/** 柜台上的抵押/赎回请求。 */
+export interface MortgageRequested {
+  player: Entity;
+  land: LandId;
+  op: MortgageOp;
+}
+
+/** 一笔办成了：押到手多少，或赎回来付了多少。 */
+export interface MortgageDone {
+  player: Entity;
+  op: MortgageOp;
+  land: LandId;
+  amount: number;
+}
+
 // ===== 银行 =====
 
 export type BankOp = 'Deposit' | 'Withdraw' | 'Borrow' | 'Repay';
@@ -265,6 +284,8 @@ export const Msg = {
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
   BailRequested: defineMessage<BailRequested>('BailRequested'),
   PlayerBailed: defineMessage<PlayerBailed>('PlayerBailed'),
+  MortgageRequested: defineMessage<MortgageRequested>('MortgageRequested'),
+  MortgageDone: defineMessage<MortgageDone>('MortgageDone'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),

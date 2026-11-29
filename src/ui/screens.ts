@@ -46,12 +46,23 @@ export interface HudPlayer {
   ai: boolean;
 }
 
+/** 柜台上的一行地产：已押着的长成「赎回」，没押的「抵押」。 */
+export interface BankPlotRow {
+  land: number;
+  name: string;
+  op: 'Take' | 'Redeem';
+  amount: number;
+  /** 办不了的原因（灰按钮上那句话）；`null` = 可点。 */
+  why: string | null;
+}
+
 /** 银行四项读数：柜台模态与 ATM 浮层共用。 */
 export interface BankView {
   cash: number;
   deposit: number;
   loan: number;
   maxLoan: number;
+  plots: BankPlotRow[];
 }
 
 export interface MarketRow {
@@ -98,6 +109,7 @@ export interface HudCallbacks {
   onRoll(): void;
   onAnswer(action: Decision): void;
   onBankOp(op: BankOp, amount: number): void;
+  onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
@@ -498,6 +510,24 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         refresh();
       });
       refresh();
+      if (bank.plots.length === 0) {
+        cardEl.appendChild(el('div', 'modal-sub', '你的地产：名下没有地块'));
+      } else {
+        cardEl.appendChild(el('div', 'modal-sub', '你的地产'));
+        const plotRow = el('div', 'modal-ops');
+        for (const p of bank.plots) {
+          const btn = el(
+            'button',
+            'btn small',
+            `${p.op === 'Take' ? '抵押' : '赎回'} ${p.name} ${money(p.amount)}`,
+          );
+          btn.disabled = p.why !== null;
+          if (p.why) btn.title = p.why;
+          btn.addEventListener('click', () => cb.onMortgage(p.land, p.op));
+          plotRow.appendChild(btn);
+        }
+        cardEl.appendChild(plotRow);
+      }
       const actions = el('div', 'modal-actions');
       const done = el('button', 'btn primary', '办完');
       done.addEventListener('click', () => cb.onAnswer('Acknowledge'));

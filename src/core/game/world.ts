@@ -13,6 +13,7 @@ import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { mortgageOpSystem } from './mortgage';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase } from './phase';
 import { defaultSetup, spawnPlayers, type GameSetup } from './player';
@@ -158,6 +159,7 @@ export function installCore(app: App): void {
     sys('grant_atm_access', grantAtmAccessSystem),
     sys('bank_op', bankOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
+    sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('end_turn', endTurnSystem)
       .runIf(inState(TurnPhase, 'TurnEnd'))

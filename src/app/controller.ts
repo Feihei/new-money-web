@@ -5,10 +5,11 @@ import { AtmAccess } from '../core/game/bank';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet } from '../core/game/cards';
-import { calcMaxLoan, estateValue } from '../core/game/economy';
+import { calcMaxLoan, estateValue, mortgageCashout } from '../core/game/economy';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import { haltWhy, marketHaltNow } from '../core/game/market';
-import { Msg, type BankOp, type Decision, type TradeSide } from '../core/game/msgs';
+import { Msg, type BankOp, type Decision, type MortgageOp, type TradeSide } from '../core/game/msgs';
+import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import {
   Bankrupt,
@@ -270,6 +271,7 @@ export class GameController {
         onRoll: () => this.requestRoll(),
         onAnswer: (action) => this.answer(action),
         onBankOp: (op, amount) => this.bankOp(op, amount),
+        onMortgage: (land, op) => this.mortgage(land, op),
         onBail: (target) => this.bail(target),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
@@ -396,6 +398,12 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.BailRequested, { player: this.human, target });
+  }
+
+  private mortgage(land: number, op: MortgageOp): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.MortgageRequested, { player: this.human, land, op });
   }
 
   private trade(stock: string, side: TradeSide, shares: number): void {
@@ -546,14 +554,28 @@ export class GameController {
     return this.bankView(this.human);
   }
 
-  private bankView(player: Entity): BankView {
+  private bankView(player: Entity, atCounter = false): BankView {
     const world = this.world!;
     const board = this.board!;
     const ledger = world.res(Ledger);
     const bank = ledger.bankOf(player);
     const pid = ledger.idOf(player) ?? -1;
-    const maxLoan = calcMaxLoan(board, ledger.views(), pid, world.res(GameRules));
-    return { cash: ledger.balance(player), deposit: bank.deposit, loan: bank.loan, maxLoan };
+    const rules = world.res(GameRules);
+    const maxLoan = calcMaxLoan(board, ledger.views(), pid, rules);
+    const plots = counterPlots(ledger, player).map(({ land, view }) => {
+      const op: MortgageOp = view.mortgaged ? 'Redeem' : 'Take';
+      const facts = readMortgageFacts(ledger, player, land, atCounter);
+      const deny = mortgageOpAllowed(op, facts);
+      return {
+        land,
+        name: board.land(land)?.name ?? `#${land}`,
+        op,
+        amount:
+          op === 'Take' ? mortgageCashout(board, view, rules) : (ledger.redeemCostOf(land) ?? 0),
+        why: deny === undefined ? null : mortgageDenyLabel(deny),
+      };
+    });
+    return { cash: ledger.balance(player), deposit: bank.deposit, loan: bank.loan, maxLoan, plots };
   }
 
   private marketView(): MarketView | null {
@@ -627,7 +649,7 @@ export class GameController {
       };
     }
     if (about.kind === 'BankTeller') {
-      return { kind: 'Bank', bank: this.bankView(asked) };
+      return { kind: 'Bank', bank: this.bankView(asked, true) };
     }
     if (about.kind === 'Bail') {
       const points = ledger.points(asked);
@@ -689,6 +711,13 @@ export class GameController {
     );
     add(Msg.BankOpDone, (m: { player: Entity; op: BankOp; amount: number }) =>
       this.pushLog(`${this.nameOf(m.player)} ${BANK_OP_LABEL[m.op]} ${money(m.amount)}`),
+    );
+    add(Msg.MortgageDone, (m: { player: Entity; op: MortgageOp; land: number; amount: number }) =>
+      this.pushLog(
+        m.op === 'Take'
+          ? `${this.nameOf(m.player)} 抵押「${this.landName(m.land)}」换到 ${money(m.amount)}`
+          : `${this.nameOf(m.player)} 赎回「${this.landName(m.land)}」付 ${money(m.amount)}`,
+      ),
     );
     add(Msg.StockTraded, (m: { player: Entity; stock: string; shares: number; price: number; side: TradeSide }) =>
       this.pushLog(

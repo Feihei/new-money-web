@@ -221,6 +221,16 @@ export function loanInterest(loan: number, rules: GameRules): number {
   return Math.floor(Math.fround(Math.fround(loan) * Math.fround(rules.loanRate)));
 }
 
+/** 抵押到手：账面价 × `mortgagePercent` / 100，向下取整。 */
+export function mortgageCashout(def: BoardDef, land: LandView, rules: GameRules): number {
+  return Math.floor((estateValue(def, land) * rules.mortgagePercent) / 100);
+}
+
+/** 赎回价：本金 × `redeemPercent` / 100，向下取整（本金 750、一成 → 825）。 */
+export function redeemCost(principal: number, rules: GameRules): number {
+  return Math.floor((principal * rules.redeemPercent) / 100);
+}
+
 // ===== 股票（stock_market.gd）=====
 
 /** 推进一只股一个 tick：`new = old × (1 + baseDrift + noise)`，clamp 后四舍五入到分。 */
