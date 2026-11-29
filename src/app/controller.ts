@@ -4,6 +4,7 @@ import type { Entity, World } from '../core/ecs/world';
 import { AtmAccess } from '../core/game/bank';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
+import { CardSet } from '../core/game/cards';
 import { calcMaxLoan, estateValue } from '../core/game/economy';
 import { PendingDecision } from '../core/game/landing';
 import { haltWhy, marketHaltNow } from '../core/game/market';
@@ -17,6 +18,7 @@ import {
   Points,
   TokenPosition,
   Wallet,
+  type DetentionPlace,
   type GameSetup,
 } from '../core/game/player';
 import { GameRules } from '../core/game/rules';
@@ -92,6 +94,12 @@ const BANK_OP_LABEL: Record<BankOp, string> = {
   Repay: '还款',
 };
 
+const PLACE_LABEL: Record<DetentionPlace, string> = {
+  Jail: '监狱',
+  Hospital: '医院',
+  Away: '国外',
+};
+
 export class GameController {
   private app: App | undefined;
   private world: World | undefined;
@@ -110,6 +118,7 @@ export class GameController {
   private charactersLoaded = false;
   private stockSet: StockSet | undefined;
   private holidaySet: HolidaySet | undefined;
+  private fateCards: CardSet | undefined;
 
   private aiKey = '';
   private aiTimer = 0;
@@ -208,6 +217,13 @@ export class GameController {
       if (errs.length > 0) throw new Error(`节假日表校验失败：${errs.slice(0, 3).join('；')}`);
       this.holidaySet = set;
     }
+    if (this.fateCards === undefined) {
+      const raw = await fetchJson<unknown>('/assets/data/cards/fate_cards.json');
+      const set = CardSet.fromJson(raw);
+      const errs = set.validate();
+      if (errs.length > 0) throw new Error(`命运卡校验失败：${errs.slice(0, 3).join('；')}`);
+      this.fateCards = set;
+    }
   }
 
   private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
@@ -233,6 +249,7 @@ export class GameController {
         rules: new GameRules(),
         stocks: this.stockSet,
         holidays: this.holidaySet,
+        fateCards: this.fateCards,
       });
 
       this.app = app;
@@ -605,6 +622,9 @@ export class GameController {
     if (about.kind === 'BankTeller') {
       return { kind: 'Bank', bank: this.bankView(asked) };
     }
+    if (about.kind === 'Card' && about.card) {
+      return { kind: 'Card', text: `${about.card.title}：${about.card.desc}` };
+    }
     return { kind: 'Card', text: '落格结算完成' };
   }
 
@@ -662,6 +682,12 @@ export class GameController {
       this.pushLog(
         `${this.nameOf(m.player)} 点券 ${m.delta >= 0 ? '+' : ''}${m.delta}（共 ${m.balance}）`,
       ),
+    );
+    add(Msg.CardDrawn, (m: { player: Entity; card: { id: string; title: string; desc: string } }) =>
+      this.pushLog(`${this.nameOf(m.player)} 抽到「${m.card.title}」— ${m.card.desc}`),
+    );
+    add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>
+      this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`),
     );
   }
 

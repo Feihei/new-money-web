@@ -2,6 +2,7 @@
 import { defineMessage } from '../ecs/messages';
 import type { Entity } from '../ecs/world';
 import type { LandId, TileIndex } from '../ids';
+import type { CardBrief } from './cards';
 import type { DetentionPlace } from './player';
 
 export interface TurnStarted {
@@ -133,6 +134,14 @@ export interface DetentionLifted {
   junction: TileIndex;
 }
 
+/** 被送进拘留类状态；`end` 是死胡同格的网格坐标，`null` = 不在地图上（出国）。 */
+export interface PlayerDetained {
+  player: Entity;
+  place: DetentionPlace;
+  junction: TileIndex;
+  end: { col: number; row: number } | null;
+}
+
 export interface MoveCapped {
   player: Entity;
   rolled: number;
@@ -146,6 +155,14 @@ export interface DecisionChosen {
 }
 
 export type Decision = 'Accept' | 'Decline' | 'Acknowledge';
+
+// ===== 卡牌 =====
+
+/** 抽到一张卡：卡面给顶栏流水与 modal，效果已经结算完。 */
+export interface CardDrawn {
+  player: Entity;
+  card: CardBrief;
+}
 
 // ===== 银行 =====
 
@@ -225,8 +242,10 @@ export const Msg = {
   StayLifted: defineMessage<StayLifted>('StayLifted'),
   DetentionSkipped: defineMessage<DetentionSkipped>('DetentionSkipped'),
   DetentionLifted: defineMessage<DetentionLifted>('DetentionLifted'),
+  PlayerDetained: defineMessage<PlayerDetained>('PlayerDetained'),
   MoveCapped: defineMessage<MoveCapped>('MoveCapped'),
   DecisionChosen: defineMessage<DecisionChosen>('DecisionChosen'),
+  CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),

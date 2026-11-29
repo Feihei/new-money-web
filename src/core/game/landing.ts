@@ -4,12 +4,13 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Charge } from './charge';
 import type { TileKind } from './board';
+import type { CardBrief } from './cards';
 import { canUpgrade } from './economy';
 import type { LandView } from './economy';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
-import { TokenPosition, Walker } from './player';
+import { Detention, type DetentionPlace, TokenPosition, Walker } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 import { BeatClock } from './walk';
@@ -70,7 +71,7 @@ export type Pending =
   | { kind: 'Buy'; land: number }
   | { kind: 'Upgrade'; land: number }
   | { kind: 'RentNotice'; land: number }
-  | { kind: 'Card' }
+  | { kind: 'Card'; card: CardBrief | null }
   | { kind: 'BankTeller' };
 
 export class PendingDecision {
@@ -183,8 +184,35 @@ export function offerOwnLand(
   return true;
 }
 
-/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */
-export const closeLandingSystem: SysFn = (w) => {
+/**
+ * 送进拘留：写入计时并把棋子挪到死胡同接入点（`Away` 不在棋盘上，原地不动）。
+ * 「更久的那一张赢」——两张拘留不比谁后到，比谁长。
+ */
+export function detain(w: World, player: Entity, place: DetentionPlace, turns: number): void {
+  const incoming = new Detention(place, { kind: 'Turns', n: turns });
+  const existing = w.get(player, Detention);
+  const pos = w.get(player, TokenPosition);
+  if (existing && existing.keptAgainst(incoming) === existing) {
+    if (pos) {
+      w.send(Msg.PlayerDetained, { player, place: existing.place, junction: pos.tile, end: null });
+    }
+    return;
+  }
+  const def = w.res(ActiveBoard).def;
+  const branch = place === 'Jail' ? 'jail' : place === 'Hospital' ? 'hospital' : undefined;
+  const junction = branch ? def.branchJunction(branch) : undefined;
+  const end = branch ? def.branchEnd(branch) : undefined;
+  if (pos && junction) pos.tile = junction.id;
+  w.set(player, incoming);
+  w.send(Msg.PlayerDetained, {
+    player,
+    place,
+    junction: pos?.tile ?? junction?.id ?? 0,
+    end: end ? { col: end.col, row: end.row } : null,
+  });
+}
+
+/** 流水线最后一段：有人等回答就停在 `WaitDecision`，否则收摊。 */export const closeLandingSystem: SysFn = (w) => {
   setPhase(w, w.res(PendingDecision).active() ? 'WaitDecision' : 'TurnEnd');
 };
 

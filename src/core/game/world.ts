@@ -6,7 +6,9 @@ import { ActiveBoard } from './active';
 import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
+import { CardSet } from './cards';
 import { CouponBoxes, settleCouponLanding } from './coupon';
+import { Decks, settleCardLanding } from './deck';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
@@ -47,6 +49,8 @@ export interface GameConfig {
   stocks?: StockSet;
   /** 节假日表；不设 = 只有固定公历四条。 */
   holidays?: HolidaySet;
+  /** 命运卡池；不设 = 命运格抽不出牌。 */
+  fateCards?: CardSet;
   /** 钉死开局日期；不设 = 2048 年随机一个月的 1 日。 */
   epoch?: GameDate;
 }
@@ -68,6 +72,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   }
   const holidayErrs = config.holidays?.validate() ?? [];
   if (holidayErrs.length > 0) throw new Error(`节假日表校验失败：${holidayErrs.join('；')}`);
+  const cardErrs = config.fateCards?.validate() ?? [];
+  if (cardErrs.length > 0) throw new Error(`命运卡校验失败：${cardErrs.join('；')}`);
 
   const board = config.board;
   const rules = config.rules ?? new GameRules();
@@ -94,6 +100,9 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new MarketClock());
   world.setRes(new AtmAccess());
   world.setRes(new CouponBoxes());
+  const fateCards = config.fateCards ?? new CardSet([]);
+  world.setRes(fateCards);
+  world.setRes(Decks.dealt(fateCards.cards.length, rng));
   const order = new TurnOrder(players.slice());
   world.setRes(order);
   const session = new GameSession(config.seed, epoch);
@@ -165,6 +174,7 @@ export function installCore(app: App): void {
       sys('settle_property', settlePropertyLanding),
       sys('settle_bank', settleBankLanding),
       sys('settle_market', settleMarketLanding),
+      sys('settle_deck', settleCardLanding),
       sys('settle_coupon', settleCouponLanding),
       sys('close_landing', closeLandingSystem),
     ),
