@@ -26,6 +26,7 @@ import { Ledger } from './settle';
 import { setLandStatus } from './status';
 import type { LandStatus } from './economy';
 import { detain } from './afflict';
+import { doomDays, heldGod, resistingGod } from './gods';
 
 // ===== 事件表 =====
 
@@ -420,22 +421,29 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
     case 'detain':
       // 这三条在 `affairOf` 里已经截成账/事，走不到这里
       return;
+    // 掉头／停留／乌龟与拘留同属「落到头上的事」，所以同样先问神：
+    // 大福神与天使在场时整件不生效，也不消耗任何东西
     case 'reverse': {
+      if (resistingGod(w, job.victim) !== undefined) return;
       const heading = w.get(job.victim, Heading);
       if (heading) heading.value = heading.value === 'Forward' ? 'Backward' : 'Forward';
       return;
     }
     case 'stay': {
+      if (resistingGod(w, job.victim) !== undefined) return;
       // 取较大而不是覆盖：给已经停留的人再落一个短的，覆盖等于替他减刑
+      const days = doomDays(heldGod(w, job.victim), effect.turns);
       const held = w.get(job.victim, StaySentence);
-      if (held) held.turnsLeft = Math.max(held.turnsLeft, effect.turns);
-      else w.set(job.victim, new StaySentence(effect.turns));
+      if (held) held.turnsLeft = Math.max(held.turnsLeft, days);
+      else w.set(job.victim, new StaySentence(days));
       return;
     }
     case 'move_cap': {
+      if (resistingGod(w, job.victim) !== undefined) return;
+      const days = doomDays(heldGod(w, job.victim), effect.turns);
       const held = w.get(job.victim, MoveCap);
-      if (held) held.turnsLeft = Math.max(held.turnsLeft, effect.turns);
-      else w.set(job.victim, new MoveCap(effect.turns));
+      if (held) held.turnsLeft = Math.max(held.turnsLeft, days);
+      else w.set(job.victim, new MoveCap(days));
       return;
     }
     case 'buy_land': {
@@ -509,7 +517,8 @@ function landNow(w: World, job: Job): void {
   job.front = null;
   job.ask = 'Offset';
   if (aff.kind === 'Event') {
-    detain(w, aff.victim, aff.place, aff.turns);
+    // 厄运天数过那位神那一格：拘留／停留／乌龟三处共用同一句乘法
+    detain(w, aff.victim, aff.place, doomDays(heldGod(w, aff.victim), aff.turns));
     job.landedOn = aff.victim;
     return;
   }
@@ -535,6 +544,9 @@ function one(w: World, job: Job): Out {
   if (!step) return 'Finished';
   const aff = affairOf(w, step, job.victim);
   if (aff) {
+    // **先问神再问卡**：被神豁免的厄运不消耗任何东西，也不看这一行可不可免。
+    // 反过来写，大福神在场时每一件事都会白白花掉玩家一张免罪卡。
+    if (aff.kind === 'Event' && resistingGod(w, aff.victim) !== undefined) return 'Running';
     job.front = aff;
     job.ask = 'Offset';
     return nextQuestion(w, job) ? 'Waiting' : 'Running';

@@ -10,27 +10,37 @@ import { CardSet } from '../src/core/game/cards';
 import {
   agePossession,
   attach,
+  cardsLostPerTurn,
+  deniesAcquire,
+  doomDays,
+  doomMultiplier,
+  drainCards,
+  extraLevels,
   GOD_DAYS,
   GOD_LABEL,
   GOD_RIVAL,
   GODS,
   godOnTile,
+  heldGod,
   MAX_ON_BOARD,
   moneyCorrections,
   Possession,
   Presence,
   presenceOf,
+  resistingGod,
+  resists,
   STARTING_GODS,
   type God,
 } from '../src/core/game/gods';
 import { Charge, Corrections } from '../src/core/game/charge';
 import { Msg } from '../src/core/game/msgs';
 import { Inventory } from '../src/core/game/items';
-import { Hand } from '../src/core/game/hand';
+import { gainCard, Hand } from '../src/core/game/hand';
+import { BuildingLevel, Owner } from '../src/core/game/land';
 import { Occupancy, occupancyOnTile } from '../src/core/game/occupancy';
 import { PendingDecision } from '../src/core/game/pending';
 import { phase } from '../src/core/game/phase';
-import { Detention, Heading, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
+import { Detention, Heading, MoveCap, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
 import { Ledger } from '../src/core/game/settle';
@@ -92,6 +102,8 @@ function makeGame(seed = 7n): Game {
     Msg.GodLeft,
     Msg.GodAppeared,
     Msg.GodDeed,
+    Msg.CardGained,
+    Msg.CardLost,
     Msg.BuyOffered,
     Msg.RemoteDiceUsed,
   ]) {
@@ -218,6 +230,109 @@ function playUntilTurnOf(g: Game, target: Entity): void {
     }
   }
   throw new Error('等不到目标玩家的回合');
+}
+
+// ===== P6b② 的夹具 =====
+
+/** 起局并推到当前玩家的 `WaitRoll`（路上清空，免得随机刷出的神混进来）。 */
+function pair(g: Game): { w: World; p0: Entity; p1: Entity } {
+  clearOccupancies(g);
+  waitRoll(g);
+  const p0 = g.order.current()!;
+  const p1 = g.players.find((p) => p !== p0)!;
+  return { w: g.app.world, p0, p1 };
+}
+
+/** 由当前玩家把一张卡打在 `victim` 头上（走真入口：请求 → `playCardSystem` → 门）。 */
+function playAt(g: Game, card: string, victim: Entity): void {
+  const w = g.app.world;
+  const p0 = g.order.current()!;
+  gainCard(w, p0, card);
+  w.send(Msg.PlayCardRequested, { player: p0, card, aim: { kind: 'Player', player: victim } });
+  step(g, 3);
+}
+
+function playGrab(g: Game, land: number): void {
+  const w = g.app.world;
+  const p0 = g.order.current()!;
+  gainCard(w, p0, 'item_grab');
+  w.send(Msg.PlayCardRequested, { player: p0, card: 'item_grab', aim: { kind: 'Land', land } });
+  step(g, 3);
+}
+
+type DoomPlace = 'Jail' | 'Stay' | 'Cap';
+
+function jailDays(w: World, p: Entity): number | undefined {
+  const held = w.get(p, Detention);
+  return held !== undefined && held.term.kind === 'Turns' ? held.term.n : undefined;
+}
+
+/** 由 p0 把 `card` 打在挂着 `god` 的 p1 头上，读回那格计时（三处各读各的尺）。 */
+function daysPlayed(card: string, god: God | null, which: DoomPlace): number {
+  const g = makeGame();
+  const { w, p1 } = pair(g);
+  if (god !== null) w.set(p1, new Possession(god));
+  playAt(g, card, p1);
+  const left =
+    which === 'Jail'
+      ? jailDays(w, p1)
+      : which === 'Stay'
+        ? w.get(p1, StaySentence)?.turnsLeft
+        : w.get(p1, MoveCap)?.turnsLeft;
+  expect(left, `${card} / ${god ?? '没有神'} 该在 p1 身上留下一格计时`).toBeTypeOf('number');
+  return left as number;
+}
+
+/** 把 0/1 两块（同一条 brown 街）都记到 p0 名下。 */
+function ownBoth(g: Game, p0: Entity, level = 0): void {
+  const w = g.app.world;
+  const pid = w.res(Ledger).idOf(p0)!;
+  for (const land of [0, 1]) {
+    const e = w.res(ActiveBoard).lands.get(land)!;
+    w.get(e, Owner)!.id = pid;
+    w.get(e, BuildingLevel)!.level = level;
+  }
+}
+
+function levelOf(g: Game, land: number): number {
+  return g.app.world.get(g.app.world.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level;
+}
+
+const insulateCount = (w: World, p: Entity): number =>
+  w.get(p, Hand)!.cards.filter((id) => id === 'item_insulate').length;
+
+/** 手握整组、付一次加盖费，回来 `[地块 0 的等级, 现金]`。 */
+function builtWith(god: God | null): [number, number] {
+  const g = makeGame();
+  const { w, p0 } = pair(g);
+  ownBoth(g, p0);
+  if (god !== null) attach(w, p0, god, 0);
+  g.session.priceIndex = 1;
+  expect(ledgerOf(g).upgrade(p0, 0), `${god ?? '没有神'} 这一次加盖该办成`).not.toBeUndefined();
+  return [levelOf(g, 0), cashOf(g, p0)];
+}
+
+/** 让 `god` 附在 p0 身上 `days` 天，两人按住、发 8 张卡，跑 `turns` 个全局回合后的丢卡数。 */
+function cardsEaten(god: God, days: number, turns: number): number {
+  const g = makeGame();
+  const { w, p0, p1 } = pair(g);
+  for (const p of [p0, p1]) w.set(p, new StaySentence(120));
+  for (let i = 0; i < 8; i++) gainCard(w, p0, 'item_frame');
+  attach(w, p0, god, 0);
+  w.get(p0, Possession)!.daysLeft = days;
+  g.ev.collect();
+  const start = w.get(p0, Hand)!.len();
+  const lost0 = g.ev.of(Msg.CardLost).length;
+  const gained0 = g.ev.of(Msg.CardGained).length;
+
+  for (let i = 0; i < turns; i++) playOneStayTurn(g);
+
+  const lost = g.ev.of(Msg.CardLost).length - lost0;
+  const gained = g.ev.of(Msg.CardGained).length - gained0;
+  // 流水与手牌必须对上：每一条丢卡真的少一张，而少的每一张都留了流水
+  expect(w.get(p0, Hand)!.len(), '丢卡流水与手牌对不上').toBe(start + gained - lost);
+  for (const m of g.ev.of(Msg.CardLost)) expect(m.player).toBe(p0);
+  return lost;
 }
 
 describe('神明身份表', () => {
@@ -652,5 +767,219 @@ describe('钱链与上身一次性效果（P6b①）', () => {
     expect(correctionsLen(g)).toBe(2);
     expect(rentQuote(g, p0!)).toBe(0);
     expect(rentQuote(g, p1!)).toBe(10_000);
+  });
+});
+
+describe('不是钱的那几处（P6b②）', () => {
+  it('五张表逐位表态：谁免疫、谁翻倍、谁拦置产、谁多盖、谁吃卡', () => {
+    const resist: Record<God, boolean> = {
+      BigRich: false,
+      SmallRich: false,
+      BigFortune: true,
+      SmallFortune: false,
+      BigPoor: false,
+      SmallPoor: false,
+      BigDoom: false,
+      SmallDoom: false,
+      Angel: true,
+      Devil: false,
+      LandDeity: false,
+      Death: false,
+    };
+    const mult: Record<God, number> = {
+      BigRich: 1,
+      SmallRich: 1,
+      BigFortune: 1,
+      SmallFortune: 1,
+      BigPoor: 1,
+      SmallPoor: 1,
+      BigDoom: 2,
+      SmallDoom: 1,
+      Angel: 1,
+      Devil: 2,
+      LandDeity: 1,
+      Death: 1,
+    };
+    const deny: Record<God, boolean> = {
+      BigRich: false,
+      SmallRich: false,
+      BigFortune: false,
+      SmallFortune: false,
+      BigPoor: false,
+      SmallPoor: false,
+      BigDoom: true,
+      SmallDoom: true,
+      Angel: false,
+      Devil: false,
+      LandDeity: false,
+      Death: true,
+    };
+    const extra: Record<God, number> = {
+      BigRich: 0,
+      SmallRich: 0,
+      BigFortune: 1,
+      SmallFortune: 0,
+      BigPoor: 0,
+      SmallPoor: 0,
+      BigDoom: 0,
+      SmallDoom: 0,
+      Angel: 0,
+      Devil: 0,
+      LandDeity: 0,
+      Death: 0,
+    };
+    const eat: Record<God, number> = {
+      BigRich: 0,
+      SmallRich: 0,
+      BigFortune: 0,
+      SmallFortune: 0,
+      BigPoor: 0,
+      SmallPoor: 0,
+      BigDoom: 2,
+      SmallDoom: 1,
+      Angel: 0,
+      Devil: 0,
+      LandDeity: 0,
+      Death: 0,
+    };
+    for (const god of GODS) {
+      expect(resists(god), `${GOD_LABEL[god]} 免疫`).toBe(resist[god]);
+      expect(doomMultiplier(god), `${GOD_LABEL[god]} 天数倍率`).toBe(mult[god]);
+      expect(deniesAcquire(god), `${GOD_LABEL[god]} 拦置产`).toBe(deny[god]);
+      expect(extraLevels(god), `${GOD_LABEL[god]} 多盖层数`).toBe(extra[god]);
+      expect(cardsLostPerTurn(god), `${GOD_LABEL[god]} 吃卡张数`).toBe(eat[god]);
+    }
+    expect(doomDays(undefined, 5)).toBe(5);
+    expect(doomDays('BigDoom', 5)).toBe(10);
+    expect(doomDays('SmallDoom', 5)).toBe(5);
+  });
+
+  it('厄运天数：拘留／停留／乌龟三处共用那位神的那把尺', () => {
+    const cases: [string, DoomPlace, number][] = [
+      ['item_frame', 'Jail', 5],
+      ['item_stay', 'Stay', 1],
+      ['item_turtle', 'Cap', 3],
+    ];
+    for (const [card, which, plain] of cases) {
+      expect(daysPlayed(card, null, which), `${card} 没有神`).toBe(plain);
+      expect(daysPlayed(card, 'BigDoom', which), `${card} 大衰神`).toBe(plain * 2);
+      expect(daysPlayed(card, 'Devil', which), `${card} 恶魔`).toBe(plain * 2);
+      expect(daysPlayed(card, 'SmallDoom', which), `${card} 小衰神只动钱`).toBe(plain);
+    }
+  });
+
+  it('大福神与天使把事整件挡掉，且不碰免罪卡；小福神照常', () => {
+    for (const god of ['BigFortune', 'Angel'] as const) {
+      const g = makeGame();
+      const { w, p1 } = pair(g);
+      const tileBefore = w.get(p1, TokenPosition)!.tile;
+      w.set(p1, new Possession(god));
+      w.get(p1, Hand)!.cards.push('item_insulate', 'item_insulate');
+      playAt(g, 'item_frame', p1);
+
+      expect(w.get(p1, Detention), GOD_LABEL[god]).toBeUndefined();
+      expect(w.get(p1, TokenPosition)!.tile, '被挡下的那一件不该搬人').toBe(tileBefore);
+      expect(w.res(PendingDecision).active(), '神挡下的事不该再问人').toBeUndefined();
+      expect(insulateCount(w, p1), '免疫期间不许吃卡').toBe(2);
+    }
+
+    // 反例的反例：小福神不免厄运
+    const g = makeGame();
+    const { w, p1 } = pair(g);
+    w.set(p1, new Possession('SmallFortune'));
+    playAt(g, 'item_frame', p1);
+    expect(jailDays(w, p1), '小福神该照常被关进去').toBe(5);
+  });
+
+  it('免疫也管停留、乌龟与掉头（事不是钱，但也不生效）', () => {
+    const g = makeGame();
+    const { w, p1 } = pair(g);
+    w.set(p1, new Possession('BigFortune'));
+    const heading = w.get(p1, Heading)!.value;
+
+    playAt(g, 'item_turn', p1);
+    expect(w.get(p1, Heading)!.value).toBe(heading);
+    playAt(g, 'item_stay', p1);
+    expect(w.get(p1, StaySentence)).toBeUndefined();
+    playAt(g, 'item_turtle', p1);
+    expect(w.get(p1, MoveCap)).toBeUndefined();
+  });
+
+  it('免疫是现读的：神一走，那一问就回来', () => {
+    const g = makeGame();
+    const { w, p1 } = pair(g);
+    w.set(p1, new Possession('BigFortune'));
+    w.get(p1, Hand)!.cards.push('item_insulate');
+
+    playAt(g, 'item_frame', p1);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+
+    w.remove(p1, Possession);
+    playAt(g, 'item_frame', p1);
+    expect(w.res(PendingDecision).active(), '神一走，那一问就得回来').toEqual([p1, { kind: 'Passive' }]);
+
+    w.send(Msg.PassiveAnswered, { player: p1, move: { kind: 'Use' } });
+    step(g, 2);
+    expect(w.get(p1, Detention)).toBeUndefined();
+    expect(insulateCount(w, p1)).toBe(0);
+  });
+
+  it('衰神与死神让买地、加盖都办不成（不是 0 元成交）', () => {
+    // 对照物：没有神时购地卡买得下来
+    {
+      const g = makeGame();
+      const { w, p0 } = pair(g);
+      playGrab(g, 0);
+      expect(w.get(p0, Hand)!.holds('item_grab')).toBe(false);
+      expect(w.res(Ledger).view(0)?.owner).toBe(w.res(Ledger).idOf(p0));
+      expect(cashOf(g, p0)).toBe(18_500);
+    }
+
+    for (const god of ['BigDoom', 'SmallDoom', 'Death'] as const) {
+      const g = makeGame();
+      const { w, p0 } = pair(g);
+      w.set(p0, new Possession(god));
+
+      expect(ledgerOf(g).buyPrice(p0, 0), `${GOD_LABEL[god]} 不该报得出购地价`).toBeUndefined();
+      playGrab(g, 0);
+      expect(w.get(p0, Hand)!.holds('item_grab'), `${GOD_LABEL[god]}：卡该留在手里`).toBe(true);
+      expect(w.res(Ledger).view(0)?.owner, GOD_LABEL[god]).toBeNull();
+      expect(cashOf(g, p0), GOD_LABEL[god]).toBe(20_000);
+
+      ownBoth(g, p0);
+      expect(ledgerOf(g).upgrade(p0, 0), `${GOD_LABEL[god]} 不该盖得起来`).toBeUndefined();
+      expect(levelOf(g, 0)).toBe(0);
+      expect(cashOf(g, p0)).toBe(20_000);
+    }
+  });
+
+  it('大福神一次加盖跳两层、只付一次（Acquire 整族抵消）；小福神半价仍一级', () => {
+    expect(builtWith(null)).toEqual([1, 19_200]);
+    expect(builtWith('BigFortune')).toEqual([2, 20_000]);
+    expect(builtWith('SmallFortune')).toEqual([1, 19_600]);
+  });
+
+  it('多出来的那一层在楼顶停住', () => {
+    const g = makeGame();
+    const { w, p0 } = pair(g);
+    const max = GameRules.instant().maxBuildingLevel;
+    ownBoth(g, p0, max - 1);
+    attach(w, p0, 'BigFortune', 0);
+    g.session.priceIndex = 1;
+
+    expect(ledgerOf(g).upgrade(p0, 0)).toBe(max);
+    expect(ledgerOf(g).upgrade(p0, 0), '到顶之后神在场也不能再走一步').toBeUndefined();
+    expect(levelOf(g, 0)).toBe(max);
+  });
+
+  it('衰神每回合吃卡：大 2 张小 1 张，财神不吃', () => {
+    expect(cardsEaten('BigDoom', 3, 10)).toBe(4);
+    expect(cardsEaten('SmallDoom', 3, 10)).toBe(2);
+    expect(cardsEaten('BigRich', 3, 10)).toBe(0);
+  });
+
+  it('期满那一回合不再吃卡', () => {
+    expect(cardsEaten('BigDoom', 1, 10)).toBe(0);
+    expect(cardsEaten('BigDoom', 2, 10)).toBe(2);
   });
 });

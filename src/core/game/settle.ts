@@ -5,6 +5,7 @@ import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { strike, type LandDamage } from './damage';
 import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
+import { deniesAcquire, extraLevels, heldGod } from './gods';
 import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
 import { Msg } from './msgs';
 import {
@@ -129,8 +130,11 @@ export class Ledger {
     return calculateRent(this.active.def, view, this.views(), this.rules);
   }
 
-  /** 买下来实付多少；`undefined` = 买不了（无主才卖、钱要够）。 */
+  /** 买下来实付多少；`undefined` = 买不了（无主才卖、钱要够、身上的神不拦）。 */
   buyPrice(player: Entity, land: number): number | undefined {
+    // 衰神／死神附身者「置产这一族的事办不成」—— 不是 0 元成交，是办不成
+    const god = heldGod(this.world, player);
+    if (god !== undefined && deniesAcquire(god)) return undefined;
     const view = this.view(land);
     if (!view) return undefined;
     const price = this.quoted({ kind: 'BuyLand', land }, player, estateValue(this.active.def, view));
@@ -151,6 +155,8 @@ export class Ledger {
 
   /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（切片只走住宅）。 */
   upgrade(player: Entity, land: number, chairman = false): number | undefined {
+    const god = heldGod(this.world, player);
+    if (god !== undefined && deniesAcquire(god)) return undefined;
     const view = this.view(land);
     if (!view) return undefined;
     const def = this.active.def.land(land);
@@ -165,8 +171,10 @@ export class Ledger {
     if (cost > 0 && !this.tryDebit(player, cost)) return undefined;
     const level = this.world.get(e, BuildingLevel);
     if (!level) return undefined;
-    // 董事长一次盖两层；封顶那一位上多出来的那层少掉（4 代也没有「盖穿顶」）
-    level.level = Math.min(level.level + (chairman ? 2 : 1), this.rules.maxBuildingLevel);
+    // 董事长一次盖两层；大福神一次多盖一层（与董事长不叠加）。
+    // 封顶那一位上多出来的那层少掉（4 代也没有「盖穿顶」）
+    const bump = chairman ? 2 : 1 + (god !== undefined ? extraLevels(god) : 0);
+    level.level = Math.min(level.level + bump, this.rules.maxBuildingLevel);
     return level.level;
   }
 

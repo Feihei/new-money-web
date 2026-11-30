@@ -1232,6 +1232,9 @@ export class GameController {
         `${this.nameOf(m.player)} 拿到「${m.card.title}」${m.pushedOut ? `（挤掉「${m.pushedOut.title}」）` : ''}`,
       ),
     );
+    add(Msg.CardLost, (m: { player: Entity; card: { title: string }; by: keyof typeof GOD_LABEL }) =>
+      this.pushLog(`${GOD_LABEL[m.by]}弄走了 ${this.nameOf(m.player)} 的「${m.card.title}」`),
+    );
     add(Msg.CardPlayed, (m: { player: Entity; victim: Entity; card: { title: string } }) =>
       this.pushLog(
         m.player === m.victim

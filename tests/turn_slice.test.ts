@@ -129,7 +129,19 @@ function autoplay(g: Game, targetTurns: number): void {
         }
       }
     }
+    // 物价指数是一条递推：新值 = 用**上一回合**的指数给地产折价后的总资产 ÷ 初始。
+    // 更新完再拿新指数重算是 `f(new)`，只有全场没有地产时才碰巧等于存下来的那个数 ——
+    // 所以要在更新发生的那一帧用旧指数验一次，而不是事后再比一次。
+    const before = g.session.priceIndex;
     step(g);
+    if (g.session.priceIndex !== before) {
+      const now = g.session.priceIndex;
+      const ledger = w.res(Ledger);
+      g.session.priceIndex = before;
+      const expected = priceIndex(ledger.totalAssets(), ledger.initialAssets());
+      g.session.priceIndex = now;
+      expect(now, '物价指数的更新没有按上一回合的指数折价地产').toBe(expected);
+    }
   }
   expect(g.session.turnCount, 'autoplay 没有跑够回合').toBeGreaterThanOrEqual(targetTurns);
 }
@@ -436,8 +448,7 @@ describe('自动跑局', () => {
 
     // 「中性」不是「必须等于 1」：事件费付给公司（外部对手方）会从全场资产里带走一截，
     // 指数跟着往下走；公司账与分红（P10d②）接上之后这条回路才会闭。这里钉的是口径本身。
-    const ledger = w.res(Ledger);
-    expect(g.session.priceIndex).toBe(priceIndex(ledger.totalAssets(), ledger.initialAssets()));
+    // 递推本身已由 `autoplay` 在每一帧更新时验过；这里只剩下「它真的在算」。
     expect(g.session.priceIndex).toBeGreaterThan(0);
     expect(w.res(GameSession).turnCount).toBe(g.session.turnCount);
 

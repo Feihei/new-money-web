@@ -283,6 +283,13 @@ export interface CardGained {
   pushedOut: CardBrief | null;
 }
 
+/** 衰神每回合从手里弄走一张：`by` 是那位神。 */
+export interface CardLost {
+  player: Entity;
+  card: CardBrief;
+  by: God;
+}
+
 /** 打出去的卡：`player` 是出牌的人，`victim` 是效果落在谁头上。 */
 export interface CardPlayed {
   player: Entity;
@@ -552,6 +559,7 @@ export const Msg = {
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
   PlayCardRequested: defineMessage<PlayCardRequested>('PlayCardRequested'),
   CardGained: defineMessage<CardGained>('CardGained'),
+  CardLost: defineMessage<CardLost>('CardLost'),
   CardPlayed: defineMessage<CardPlayed>('CardPlayed'),
   PassiveAnswered: defineMessage<PassiveAnswered>('PassiveAnswered'),
   PassiveUsed: defineMessage<PassiveUsed>('PassiveUsed'),

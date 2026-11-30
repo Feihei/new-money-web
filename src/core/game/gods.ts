@@ -18,7 +18,7 @@ import { ActiveBoard } from './active';
 import type { BoardDef } from './board';
 import { briefOf, type CardBrief, ItemCards } from './cards';
 import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correction, type Scope } from './charge';
-import { gainCard } from './hand';
+import { gainCard, Hand } from './hand';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile } from './occupancy';
 import { TokenPosition } from './player';
@@ -350,6 +350,184 @@ export function bestow(w: World, player: Entity, god: God): void {
   if (cash !== 0 || cards.length > 0) {
     w.send(Msg.GodDeed, { player, god, cash, cards });
   }
+}
+
+// ===== 不是钱的那几处（P6b②） =====
+
+/**
+ * 这位神在场时，落到 bearer 头上的**事**（拘留／停留／转向／乌龟）整件不生效。
+ * **穷尽表，不许 default**：今天只有大福神与天使说「免」，其余十位写下来的都是「不免」。
+ *
+ * 这是**现读的判据**而不是玩家身上的一层护身：卡给的免罪有次数、会被吃掉，
+ * 神给的免疫没有次数、随神一起消失。两者塞进同一个容器就会出现「上身覆盖掉卡、
+ * 离场把卡一起摘走」的丢账。
+ */
+export function resists(god: God): boolean {
+  switch (god) {
+    case 'BigFortune':
+    case 'Angel':
+      return true;
+    case 'SmallFortune':
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    // 恶魔与死神是「延长厄运天数」而不是「免除」，土地公不管事
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      return false;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 这位神在场时，落到 bearer 头上的厄运天数乘几（穷尽表）。 */
+export function doomMultiplier(god: God): number {
+  switch (god) {
+    case 'BigDoom':
+    case 'Devil':
+      return 2;
+    case 'SmallDoom':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'Angel':
+    case 'LandDeity':
+    case 'Death':
+      return 1;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 厄运天数过一遍「那位神说延长几倍」：拘留／停留／乌龟三处共用这一句。 */
+export function doomDays(god: God | undefined, days: number): number {
+  return god === undefined ? days : days * doomMultiplier(god);
+}
+
+/**
+ * 这位神在场时，**置产这一族的事办不成**：买地必败、加盖必败。
+ *
+ * 它不是 `Adjustment::Cancel`：Cancel 把金额改成 0，而 0 元成交仍然是成交 ——
+ * 那是大福神的「买地免费」，正好相反。「事办不成」没有金额可改，所以走这句判据。
+ */
+export function deniesAcquire(god: God): boolean {
+  switch (god) {
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Death':
+      return true;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+      return false;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 这位神在场时，一次加盖**多盖几层**（层不是倍；封顶照旧由上限夹住）。 */
+export function extraLevels(god: God): number {
+  switch (god) {
+    case 'BigFortune':
+      return 1;
+    case 'SmallFortune':
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      return 0;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 这位神在场时，**每回合从他手里弄走几张卡**（穷尽表）。 */
+export function cardsLostPerTurn(god: God): number {
+  switch (god) {
+    case 'BigDoom':
+      return 2;
+    case 'SmallDoom':
+      return 1;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      return 0;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 此刻上身的是谁（`undefined` = 没神）。 */
+export function heldGod(w: World, player: Entity): God | undefined {
+  return w.get(player, Possession)?.god;
+}
+
+/** 此刻豁免厄运的是谁（凭据要说得出是哪一位挡的）。 */
+export function resistingGod(w: World, player: Entity): God | undefined {
+  const god = heldGod(w, player);
+  return god !== undefined && resists(god) ? god : undefined;
+}
+
+/**
+ * 衰神那一回合的抽卡：随机弄走 `cardsLostPerTurn` 张，手里空了就少弄几张。
+ * 它是容器上的 drain，不是账也不是一时的事：上限与挤档全在 `hand.ts`。
+ * 抽哪一张走神明子流 —— 弄丢几张卡不该改变下一个骰点。
+ */
+export function drainCards(w: World, player: Entity, god: God): number {
+  const hand = w.get(player, Hand);
+  if (!hand) return 0;
+  const set = w.res(ItemCards).set;
+  const rng = w.res(Rng);
+  let gone = 0;
+  for (let i = 0; i < cardsLostPerTurn(god); i++) {
+    if (hand.len() === 0) break;
+    const id = hand.cards[rng.pickGod(0, hand.len() - 1)];
+    if (id === undefined || !hand.spend(id)) break;
+    const def = set.find(id);
+    w.send(Msg.CardLost, {
+      player,
+      card: def ? briefOf(def) : { id, title: id, desc: '' },
+      by: god,
+    });
+    gone += 1;
+  }
+  return gone;
 }
 
 /**

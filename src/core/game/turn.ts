@@ -5,7 +5,7 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { AtmAccess } from './bank';
 import { priceIndex } from './economy';
-import { agePossession } from './gods';
+import { agePossession, drainCards } from './gods';
 import { Inventory } from './items';
 import { offerOwnLand, PendingDecision } from './landing';
 import { Msg } from './msgs';
@@ -73,7 +73,9 @@ export const beginTurnSystem: SysFn = (w) => {
   if (atm && atm.player === player) atm.player = null;
   // 身上那位神老一天 —— 排在拘留分支之前，被关着的人神也照老。
   // 期满离场由 `GodLeft` 说，恶犬接位由 `landDeitySuccessionSystem` 读那条消息去做。
-  agePossession(w, player);
+  // 衰神每回合丢卡读的是**老完之后还在不在**：期满那一回合不再丢。
+  const kept = agePossession(w, player);
+  if (kept !== undefined) drainCards(w, player, kept);
   const pos = w.get(player, TokenPosition);
   const held = w.get(player, Detention);
   if (held) {
