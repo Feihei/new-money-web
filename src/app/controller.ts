@@ -1171,6 +1171,13 @@ export class GameController {
     add(Msg.GodLeft, (m: { player: Entity; god: keyof typeof GOD_LABEL; reason: keyof typeof GOD_EXIT_LABEL }) =>
       this.pushLog(`${GOD_LABEL[m.god]}离开 ${this.nameOf(m.player)}（${GOD_EXIT_LABEL[m.reason]}）`),
     );
+    add(Msg.GodDeed, (m: { player: Entity; god: keyof typeof GOD_LABEL; cash: number; cards: { title: string }[] }) => {
+      const parts: string[] = [];
+      if (m.cash > 0) parts.push(`得 ${money(m.cash)}`);
+      else if (m.cash < 0) parts.push(`被拿走 ${money(-m.cash)}`);
+      if (m.cards.length > 0) parts.push(`收到「${m.cards.map((c) => c.title).join('」「')}」`);
+      this.pushLog(`${GOD_LABEL[m.god]}显灵：${this.nameOf(m.player)} ${parts.join('，')}`);
+    });
     add(Msg.DetentionSkipped, (m: { player: Entity; place: string }) =>
       this.pushLog(`${this.nameOf(m.player)} 被拘留（${m.place}）`),
     );

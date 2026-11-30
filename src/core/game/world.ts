@@ -8,6 +8,7 @@ import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
 import { CardSet, ItemCards } from './cards';
+import { Corrections } from './charge';
 import { CompanyLedgers, insuranceClaimSystem, remoteBuildSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
@@ -151,6 +152,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new Landing());
   world.setRes(new PendingDecision());
   world.setRes(new PassiveGate());
+  world.setRes(new Corrections());
   world.setRes(new BeatClock());
   world.setRes(new WalkClock());
   world.setRes(new WalkHalt());

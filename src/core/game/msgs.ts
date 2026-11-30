@@ -244,6 +244,18 @@ export interface GodAppeared {
   tile: TileIndex;
 }
 
+/**
+ * 上身那一刻当场做的事（给钱／挨个收钱／抢钱／送卡），与常驻的钱链分开：
+ * 那一张表管「这七天里他的每一笔账」，这一条只在他踩到神的那一帧发一次。
+ */
+export interface GodDeed {
+  player: Entity;
+  god: God;
+  /** 正数＝神给了钱，负数＝神拿走了钱，0＝没动现金。 */
+  cash: number;
+  cards: CardBrief[];
+}
+
 // ===== 卡牌 =====
 
 /** 抽到一张卡：卡面给顶栏流水与 modal，效果已经结算完。 */
@@ -536,6 +548,7 @@ export const Msg = {
   GodPossessed: defineMessage<GodPossessed>('GodPossessed'),
   GodLeft: defineMessage<GodLeft>('GodLeft'),
   GodAppeared: defineMessage<GodAppeared>('GodAppeared'),
+  GodDeed: defineMessage<GodDeed>('GodDeed'),
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
   PlayCardRequested: defineMessage<PlayCardRequested>('PlayCardRequested'),
   CardGained: defineMessage<CardGained>('CardGained'),

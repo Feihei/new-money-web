@@ -12,7 +12,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { briefOf, ItemCards, type CardBrief, type CardEffect, type CardPassive } from './cards';
-import { Charge, scale, stage, type ChargeKind } from './charge';
+import { Charge, Corrections, scale, stage, type ChargeKind } from './charge';
 import { recordCompanyEntry } from './company_ledger';
 import { Hand } from './hand';
 import { areaOfLands } from './land';
@@ -357,9 +357,9 @@ export function shiftCandidates(w: World, from: Entity): Entity[] {
     .filter((who) => who !== from);
 }
 
-/** 这笔账过完物价之后的实付额（面板与门读同一个表达式）。 */
+/** 这笔账过完物价与修正之后的实付额（面板与门读同一个表达式）。 */
 export function stagedAmount(w: World, charge: Charge): number {
-  return stage(charge, w.res(GameSession).priceIndex).amount;
+  return stage(charge, w.res(GameSession).priceIndex, w.tryRes(Corrections)).amount;
 }
 
 /** 「大额」那把尺按今天的物价折过之后是多少（钉死 2000 会被通胀稀释成永久免费券）。 */

@@ -16,20 +16,24 @@ import {
   GODS,
   godOnTile,
   MAX_ON_BOARD,
+  moneyCorrections,
   Possession,
   Presence,
   presenceOf,
   STARTING_GODS,
   type God,
 } from '../src/core/game/gods';
+import { Charge, Corrections } from '../src/core/game/charge';
 import { Msg } from '../src/core/game/msgs';
 import { Inventory } from '../src/core/game/items';
+import { Hand } from '../src/core/game/hand';
 import { Occupancy, occupancyOnTile } from '../src/core/game/occupancy';
 import { PendingDecision } from '../src/core/game/pending';
 import { phase } from '../src/core/game/phase';
-import { Detention, Heading, StaySentence, TokenPosition } from '../src/core/game/player';
+import { Detention, Heading, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
+import { Ledger } from '../src/core/game/settle';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
 const loadBoard = (name: string): BoardDef =>
@@ -87,6 +91,7 @@ function makeGame(seed = 7n): Game {
     Msg.GodPossessed,
     Msg.GodLeft,
     Msg.GodAppeared,
+    Msg.GodDeed,
     Msg.BuyOffered,
     Msg.RemoteDiceUsed,
   ]) {
@@ -121,6 +126,32 @@ function remote(g: Game, player: Entity, steps: number): void {
   g.app.world.send(Msg.RequestRemoteDice, { player, steps });
   step(g, 3);
 }
+
+/** 在 1 号格摆一位神，让当前玩家从 0 号格走一步踩上去；返回踩到的人和踩之前的手牌数。 */
+function landOn(g: Game, god: God): { player: Entity; handBefore: number } {
+  clearOccupancies(g);
+  waitRoll(g);
+  const player = g.order.current()!;
+  const handBefore = g.app.world.get(player, Hand)!.len();
+  pose(g, player, 0);
+  give(g, player, 'RemoteDice');
+  g.app.world.spawn(Occupancy.deity(god, 1));
+  remote(g, player, 1);
+  return { player, handBefore };
+}
+
+const cashOf = (g: Game, player: Entity): number => g.app.world.get(player, Wallet)!.cash;
+
+const setCashOf = (g: Game, player: Entity, value: number): void => {
+  g.app.world.get(player, Wallet)!.cash = value;
+};
+
+const ledgerOf = (g: Game): Ledger => new Ledger(g.app.world);
+
+const rentQuote = (g: Game, payer: Entity, base = 5000): number =>
+  ledgerOf(g).quoted({ kind: 'Rent', land: 0 }, payer, base);
+
+const correctionsLen = (g: Game): number => g.app.world.res(Corrections).len();
 
 function clearOccupancies(g: Game): void {
   for (const [e] of g.app.world.q1(Occupancy)) g.app.world.despawn(e);
@@ -459,5 +490,167 @@ describe('长跑', () => {
     expect(agePossession(w, g.players[0]!)).toBeUndefined();
     attach(w, g.players[0]!, 'Angel', 0);
     expect(w.get(g.players[0]!, Possession)!.daysLeft).toBe(7);
+  });
+});
+
+describe('钱链与上身一次性效果（P6b①）', () => {
+  it('钱链是一张穷尽表：八位动钱、四位不动；每条都挂着 bearer 与 God 来源', () => {
+    const want: Record<God, number> = {
+      BigRich: 1,
+      SmallRich: 1,
+      BigFortune: 1,
+      SmallFortune: 1,
+      BigPoor: 1,
+      SmallPoor: 1,
+      BigDoom: 2,
+      SmallDoom: 2,
+      Angel: 0,
+      Devil: 0,
+      LandDeity: 0,
+      Death: 0,
+    };
+    for (const god of GODS) {
+      const rows = moneyCorrections(god, 7);
+      expect(rows, GOD_LABEL[god]).toHaveLength(want[god]);
+      for (const row of rows) {
+        expect(row.bearer).toBe(7);
+        expect(row.source).toBe('God');
+      }
+    }
+    expect(moneyCorrections('BigDoom', 0).map((r) => r.adjustment)).toEqual([
+      { kind: 'Scale', by: 2 },
+      { kind: 'Cancel' },
+    ]);
+  });
+
+  it('同一笔 5000 过路费：大穷神先抢四分之一再翻倍，小穷神只抬五成', () => {
+    const cases: { god: God | null; payer: number; owner: number }[] = [
+      { god: null, payer: 15_000, owner: 25_000 },
+      { god: 'BigPoor', payer: 5_000, owner: 30_000 },
+      { god: 'SmallPoor', payer: 12_500, owner: 27_500 },
+    ];
+    for (const c of cases) {
+      const g = makeGame();
+      const [p0, p1] = g.players;
+      if (c.god) attach(g.app.world, p0!, c.god, 0);
+      const done = ledgerOf(g).settle(new Charge({ kind: 'Rent', land: 0 }, p0!, p1!, 5000));
+      expect(done?.amount, `${c.god ?? '没有神'}`).toBe(c.owner - 20_000);
+      expect(cashOf(g, p0!)).toBe(c.payer);
+      expect(cashOf(g, p1!)).toBe(c.owner);
+    }
+  });
+
+  it('大财神：租金整笔抵消，并当场给一笔四位数（凭据与钱对得上）', () => {
+    const g = makeGame();
+    const { player } = landOn(g, 'BigRich');
+    const owner = g.players.find((p) => p !== player)!;
+    expect(g.app.world.get(player, Possession)!.god).toBe('BigRich');
+    const gift = cashOf(g, player) - 20_000;
+    expect(gift).toBeGreaterThanOrEqual(1_000);
+    expect(gift).toBeLessThanOrEqual(9_999);
+    expect(rentQuote(g, player)).toBe(0);
+    const done = ledgerOf(g).settle(new Charge({ kind: 'Rent', land: 0 }, player, owner, 5000));
+    expect(done?.amount).toBe(0);
+    expect(cashOf(g, owner)).toBe(20_000);
+    expect(g.ev.of(Msg.GodDeed)).toEqual([{ player, god: 'BigRich', cash: gift, cards: [] }]);
+  });
+
+  it('小财神：向每位其他在场玩家收一笔三位数，两边读的是同一笔钱', () => {
+    const g = makeGame();
+    const { player } = landOn(g, 'SmallRich');
+    const victim = g.players.find((p) => p !== player)!;
+    const gained = cashOf(g, player) - 20_000;
+    expect(gained).toBeGreaterThanOrEqual(100);
+    expect(gained).toBeLessThanOrEqual(999);
+    expect(20_000 - cashOf(g, victim)).toBe(gained);
+    expect(g.app.world.get(player, Possession)!.god).toBe('SmallRich');
+  });
+
+  it('小财神收的钱不随物价指数放大（神明金额走 God 域）', () => {
+    const g = makeGame();
+    g.session.priceIndex = 2.5;
+    const { player } = landOn(g, 'SmallRich');
+    const gained = cashOf(g, player) - 20_000;
+    expect(gained).toBeGreaterThanOrEqual(100);
+    expect(gained).toBeLessThanOrEqual(999);
+  });
+
+  it('大穷神按比例抢钱、向下取整', () => {
+    for (const start of [20_000, 20_001, 999]) {
+      const g = makeGame();
+      const p0 = g.players[0]!;
+      setCashOf(g, p0, start);
+      attach(g.app.world, p0, 'BigPoor', 0);
+      expect(cashOf(g, p0), `现金 ${start}`).toBe(start - Math.trunc(start / 4));
+    }
+  });
+
+  it('福神送卡不送钱：大福神两张、小福神一张，各留一条凭据', () => {
+    const cases: [God, number][] = [
+      ['BigFortune', 2],
+      ['SmallFortune', 1],
+    ];
+    for (const [god, want] of cases) {
+      const g = makeGame();
+      const { player, handBefore } = landOn(g, god);
+      expect(g.app.world.get(player, Possession)!.god).toBe(god);
+      expect(g.app.world.get(player, Hand)!.len()).toBe(handBefore + want);
+      expect(cashOf(g, player)).toBe(20_000);
+      const deeds = g.ev.of(Msg.GodDeed);
+      expect(deeds).toHaveLength(1);
+      expect(deeds[0]!.god).toBe(god);
+      expect(deeds[0]!.cash).toBe(0);
+      expect(deeds[0]!.cards).toHaveLength(want);
+    }
+  });
+
+  it('不当场动钱的三位：小穷神与两位衰神上身时现金不动、也不留凭据', () => {
+    for (const god of ['SmallPoor', 'BigDoom', 'SmallDoom'] as const) {
+      const g = makeGame();
+      const { player } = landOn(g, god);
+      expect(g.app.world.get(player, Possession)!.god).toBe(god);
+      expect(cashOf(g, player), GOD_LABEL[god]).toBe(20_000);
+      expect(g.ev.of(Msg.GodDeed), GOD_LABEL[god]).toEqual([]);
+    }
+  });
+
+  it('神期满：他给的那几条跟着一起走', () => {
+    const g = makeGame();
+    const p0 = g.players[0]!;
+    attach(g.app.world, p0, 'BigPoor', 0);
+    expect(correctionsLen(g)).toBe(1);
+    expect(rentQuote(g, p0)).toBe(10_000);
+
+    for (let i = 0; i < GOD_DAYS.BigPoor; i++) agePossession(g.app.world, p0);
+    g.ev.collect();
+
+    expect(g.ev.of(Msg.GodLeft)).toEqual([{ player: p0, god: 'BigPoor', reason: 'Expired' }]);
+    expect(correctionsLen(g)).toBe(0);
+    expect(rentQuote(g, p0)).toBe(5_000);
+  });
+
+  it('顶走：旧神那几条不留行，新神那几条顶上来', () => {
+    const g = makeGame();
+    const p0 = g.players[0]!;
+    attach(g.app.world, p0, 'BigPoor', 0);
+    attach(g.app.world, p0, 'BigFortune', 0);
+    g.ev.collect();
+
+    expect(g.ev.of(Msg.GodLeft)).toEqual([{ player: p0, god: 'BigPoor', reason: 'Replaced' }]);
+    expect(correctionsLen(g)).toBe(1);
+    expect(rentQuote(g, p0)).toBe(5_000);
+    const buy = ledgerOf(g).quoted({ kind: 'BuyLand', land: 0 }, p0, 1_500);
+    expect(buy).toBe(0);
+  });
+
+  it('两个人各挂一位：修正只认自己那个主语', () => {
+    const g = makeGame();
+    const [p0, p1] = g.players;
+    attach(g.app.world, p0!, 'BigRich', 0);
+    attach(g.app.world, p1!, 'BigPoor', 0);
+
+    expect(correctionsLen(g)).toBe(2);
+    expect(rentQuote(g, p0!)).toBe(0);
+    expect(rentQuote(g, p1!)).toBe(10_000);
   });
 });

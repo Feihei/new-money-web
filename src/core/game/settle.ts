@@ -1,7 +1,7 @@
 /** 账本（settle.rs 的 `Books`）：钱的唯一出口、地产成交与破产清算。 */
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
-import { Charge, stage, type ChargeKind } from './charge';
+import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { strike, type LandDamage } from './damage';
 import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
@@ -114,9 +114,13 @@ export class Ledger {
     return out;
   }
 
-  /** 名义价对这位玩家实际是多少（物价指数；切片还没有修正登记处）。 */
+  private get corrections(): Corrections | undefined {
+    return this.world.tryRes(Corrections);
+  }
+
+  /** 名义价对这位玩家实际是多少（物价指数 + 修正登记处，报价与成交同一条链）。 */
   quoted(kind: ChargeKind, player: Entity, base: number): number {
-    return stage(new Charge(kind, player, null, base), this.index).amount;
+    return stage(new Charge(kind, player, null, base), this.index, this.corrections).amount;
   }
 
   rentOf(land: number): number {
@@ -173,7 +177,7 @@ export class Ledger {
 
   /** 走管线的一笔收付；付不起当场破产并返回 `undefined`。 */
   settle(charge: Charge): Charge | undefined {
-    const staged = stage(charge, this.index);
+    const staged = stage(charge, this.index, this.corrections);
     if (staged.payer === null) {
       if (staged.payee !== null) this.credit(staged.payee, staged.amount);
       return staged;

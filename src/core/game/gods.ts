@@ -13,12 +13,17 @@
  */
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
-import { Rng } from '../rng';
+import { fourDigits, Rng } from '../rng';
 import { ActiveBoard } from './active';
 import type { BoardDef } from './board';
+import { briefOf, type CardBrief, ItemCards } from './cards';
+import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correction, type Scope } from './charge';
+import { gainCard } from './hand';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile } from './occupancy';
 import { TokenPosition } from './player';
+import { GameRules } from './rules';
+import { Ledger } from './settle';
 
 /** 开局在路上放几位神（装配那一步，一次放满）。 */
 export const STARTING_GODS = 2;
@@ -182,23 +187,193 @@ export const GOD_EXIT_LABEL: Record<GodExit, string> = {
   Replaced: '被顶走',
 };
 
+// ===== 效果装配（P6b①：钱链与上身一次性效果） =====
+
 /**
- * 一位神上身。**只有这一个出口**：先让旧的那位留一条「怎么走的」凭据，再挂新的。
- * 「挂状态」与「装配效果」将来合成一句 —— 后者被忘记时不会崩也不会红，只会得到
- * 「踩到财神，身上多一位、账上什么都不动」。
+ * 这位神挂在修正登记处的那几条。**穷尽表，不许出现 default** —— 加一位神必须当场回答
+ * 「它改不改钱、改哪族钱」（与 `landing::domain_of`、`triggerOf` 同一条纪律）。
+ *
+ * 四条口径：
+ * - 「被动支出」＝过路费与罚款两族，不含买地与加盖；后者是主动换资产的钱（`Acquire`）。
+ * - 「买地免费」按域写，但管线最细的键是域而不是 kind。
+ * - 穷神与衰神各只碰自己那一族，交叉不生效。
+ * - 天使／恶魔／土地公／死神返回空表：它们改的是房子与归属，不是金额（P6c）。
+ */
+export function moneyCorrections(god: God, bearer: Entity): Correction[] {
+  const row = (scope: Scope, adjustment: Adjustment): Correction => ({
+    bearer,
+    scope,
+    adjustment,
+    source: 'God',
+  });
+  const domain = (d: ChargeDomain, adjustment: Adjustment): Correction =>
+    row({ kind: 'Domain', domain: d }, adjustment);
+  switch (god) {
+    case 'BigRich':
+      return [domain('Rent', { kind: 'Cancel' })];
+    case 'SmallRich':
+      return [
+        row({ kind: 'Domains', domains: ['Rent', 'Penalty'] }, { kind: 'Scale', by: 0.5 }),
+      ];
+    case 'BigFortune':
+      return [domain('Acquire', { kind: 'Cancel' })];
+    case 'SmallFortune':
+      return [domain('Acquire', { kind: 'Scale', by: 0.5 })];
+    case 'BigPoor':
+      return [domain('Rent', { kind: 'Scale', by: 2 })];
+    case 'SmallPoor':
+      return [domain('Rent', { kind: 'Scale', by: 1.5 })];
+    case 'BigDoom':
+      return [
+        domain('Penalty', { kind: 'Scale', by: 2 }),
+        domain('Bonus', { kind: 'Cancel' }),
+      ];
+    case 'SmallDoom':
+      return [
+        domain('Penalty', { kind: 'Scale', by: 1.5 }),
+        domain('Bonus', { kind: 'Scale', by: 0.5 }),
+      ];
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      return [];
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/**
+ * 上身即登记：先撤销再挂。同一帧里「顶走旧神、挂上新神」与「同一位按两次」都收敛到同一条链。
+ * 撤销键的是 `(bearer, 'God')`，不必知道旧的那位给了哪几条。
+ */
+export function grantEffects(corrections: Corrections, god: God, bearer: Entity): void {
+  corrections.release(bearer, 'God');
+  for (const correction of moneyCorrections(god, bearer)) corrections.register(correction);
+}
+
+/** 离场即撤销。返回撤掉几条（给「神到期了但租金还是双倍」这类缺陷留个可断言的数）。 */
+export function revokeEffects(corrections: Corrections, bearer: Entity): number {
+  return corrections.release(bearer, 'God');
+}
+
+/**
+ * 福神送卡。池是**整副道具卡**而不是百货货架：神不该被「这一趟店里没上这款」限制住。
+ * 上限与「满了挤掉最前面那张」全交给 `gainCard`，这里不复制第二条判据。
+ */
+function dealGodCards(w: World, bearer: Entity, want: number): CardBrief[] {
+  const set = w.res(ItemCards).set;
+  const pool = set.cards.length;
+  if (pool === 0) return [];
+  const rng = w.res(Rng);
+  const given: CardBrief[] = [];
+  for (let i = 0; i < want; i++) {
+    const def = set.card(rng.pickGod(0, pool - 1));
+    if (!def) break;
+    gainCard(w, bearer, def.id);
+    given.push(briefOf(def));
+  }
+  return given;
+}
+
+/**
+ * 上身那一刻**当场做完的那件事**（给钱／挨个收钱／抢钱／送卡），与常驻钱链分开：
+ * 那一张表管「这七天里他的每一笔账」，这一句只在他踩到神的那一帧做一次。
+ *
+ * 钱全部走账本：小财神那笔是**有名目的钱**，被收的人付不起就要当场破产；
+ * 大财神那笔纯收入走 `credit` —— 没有付款人，也就没有「付不起」。
+ */
+export function bestow(w: World, player: Entity, god: God): void {
+  const ledger = new Ledger(w);
+  const rng = w.res(Rng);
+  let cash = 0;
+  let cards: CardBrief[] = [];
+  switch (god) {
+    case 'BigRich': {
+      // 四位数：千位 1–9、后三位各 0–9。逐位取数与春节红包共用同一台老虎机
+      const leading = 1 + rng.pickGod(0, 8);
+      const rest: [number, number, number] = [
+        rng.pickGod(0, 9),
+        rng.pickGod(0, 9),
+        rng.pickGod(0, 9),
+      ];
+      const gift = fourDigits(leading, rest);
+      ledger.credit(player, gift);
+      cash = gift;
+      break;
+    }
+    case 'SmallRich': {
+      // 名单先算好再去收：`settle` 会把付不起的人判破产，不能在迭代中改动正在读的名单
+      const victims = ledger
+        .solvent()
+        .map(([entity]) => entity)
+        .filter((entity) => entity !== player);
+      for (const victim of victims) {
+        const base = 100 + rng.pickGod(0, 899);
+        const done = ledger.settle(new Charge({ kind: 'God' }, victim, player, base));
+        if (!done) continue;
+        cash += done.amount;
+      }
+      break;
+    }
+    case 'BigFortune':
+      cards = dealGodCards(w, player, 2);
+      break;
+    case 'SmallFortune':
+      cards = dealGodCards(w, player, 1);
+      break;
+    case 'BigPoor': {
+      const divisor = Math.max(1, w.res(GameRules).poorCashDivisor);
+      const loss = Math.trunc(ledger.balance(player) / divisor);
+      if (loss > 0) {
+        // 收款方是 null = 这笔钱离开游戏，于是下一回合的物价指数分子里少掉它
+        const done = ledger.settle(new Charge({ kind: 'God' }, player, null, loss));
+        if (done) cash = -done.amount;
+      }
+      break;
+    }
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      break;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+  if (cash !== 0 || cards.length > 0) {
+    w.send(Msg.GodDeed, { player, god, cash, cards });
+  }
+}
+
+/**
+ * 一位神上身。**只有这一个出口**，因为四件事必须同时成立：旧的那位留一条「怎么走的」
+ * 凭据、新的挂上、新神的那条修正链登记完、一次性效果当场做完。
+ *
+ * 「挂状态」与「装配效果」合成一句而不是留给调用方两行：后者被忘记时不会崩也不会红，
+ * 只会得到「踩到财神，身上多一位、账上什么都不动」。
  */
 export function attach(w: World, player: Entity, god: God, tile: number): void {
   const held = w.get(player, Possession);
   const replaced = held?.god ?? null;
   if (held) detach(w, player, 'Replaced');
+  grantEffects(w.res(Corrections), god, player);
   w.set(player, new Possession(god));
+  bestow(w, player, god);
   w.send(Msg.GodPossessed, { player, god, days: GOD_DAYS[god], tile, replaced });
 }
 
-/** 一位神离场（到期 / 被顶走）：摘组件、留凭据。效果撤销随 P6b 一起接。 */
+/** 一位神离场（到期 / 被顶走 / 被送神符送走）：撤销登记、摘组件、留凭据，三件事一起走。 */
 export function detach(w: World, player: Entity, reason: GodExit): void {
   const held = w.get(player, Possession);
   if (!held) return;
+  revokeEffects(w.res(Corrections), player);
   w.remove(player, Possession);
   w.send(Msg.GodLeft, { player, god: held.god, reason });
 }
