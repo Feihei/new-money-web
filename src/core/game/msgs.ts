@@ -117,6 +117,32 @@ export interface RentDue {
   amount: number;
 }
 
+/**
+ * 土地公落脚把地拿走了。与 `LandBought` 分两条：这一条**没有付款** ——
+ * 过路费是另一笔账（`RentDue` 照原样收，原主还是原主），合成一条会读成「神帮他免了那一笔」。
+ */
+export interface LandTaken {
+  player: Entity;
+  land: LandId;
+  /** 原主；`null` = 那块地本来就无主。 */
+  from: Entity | null;
+}
+
+/** 天使落脚加盖一层（不分敌我、无主地也盖）：没有付款人。 */
+export interface LandBlessed {
+  player: Entity;
+  land: LandId;
+  newLevel: number;
+}
+
+/** 恶魔落脚塌一层：`oldLevel > newLevel` 恒成立（空地塌无可塌时不发这条）。 */
+export interface LandBlighted {
+  player: Entity;
+  land: LandId;
+  oldLevel: number;
+  newLevel: number;
+}
+
 export interface StaySkipped {
   player: Entity;
   turnsLeft: number;
@@ -536,6 +562,9 @@ export const Msg = {
   LandBought: defineMessage<LandBought>('LandBought'),
   UpgradeOffered: defineMessage<UpgradeOffered>('UpgradeOffered'),
   LandUpgraded: defineMessage<LandUpgraded>('LandUpgraded'),
+  LandTaken: defineMessage<LandTaken>('LandTaken'),
+  LandBlessed: defineMessage<LandBlessed>('LandBlessed'),
+  LandBlighted: defineMessage<LandBlighted>('LandBlighted'),
   RentDue: defineMessage<RentDue>('RentDue'),
   StaySkipped: defineMessage<StaySkipped>('StaySkipped'),
   StayLifted: defineMessage<StayLifted>('StayLifted'),

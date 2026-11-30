@@ -6,6 +6,7 @@ import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
 import { canUpgrade } from './economy';
 import type { LandView } from './economy';
+import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
@@ -104,6 +105,9 @@ export const settlePropertyLanding: SysFn = (w) => {
   const pending = w.res(PendingDecision);
 
   if (view.owner === null) {
+    // 土地公踩到无主地**不问价**（过户由排在后面的 `settleLandDeityLandingSystem` 做）：
+    // 先弹一张「是否购买此地」、答完才发现地已经归他，那是一个答完就失效的窗口
+    if (ledger.takesLanding(landing.player)) return;
     pending.offer(landing.player, { kind: 'Buy', land: landing.land });
     w.send(Msg.BuyOffered, { player: landing.player, land: landing.land });
     return;
@@ -275,6 +279,16 @@ export const decisionSystem: SysFn = (w, rt) => {
       const never: never = about;
       throw new Error(`unknown pending ${String(never)}`);
     }
+  }
+
+  // 神明落脚动手：落格流水线把它记下，等购买/付租这一问答完、钱各归各位，房子现在才动
+  // （天使长一层；恶魔塌一层 —— 房东照塌**之前**的层数收的租，塌的这一级不抵租）。
+  // 排在保释后置问之前：先动房子、再问放人，两问各自都能接到下一问。
+  const mark = w.res(GodLanding);
+  const queued = mark.value;
+  if (fromLanding && queued && queued[0] === asked) {
+    mark.value = null;
+    applyGodLanding(w, queued[0], queued[1], queued[2]);
   }
 
   // 落脚结算完、那一格又是拘留分支的接入点时，把保释窗口接着摆出来

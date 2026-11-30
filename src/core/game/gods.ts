@@ -19,8 +19,10 @@ import type { BoardDef } from './board';
 import { briefOf, type CardBrief, ItemCards } from './cards';
 import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correction, type Scope } from './charge';
 import { gainCard, Hand } from './hand';
+import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile } from './occupancy';
+import { PassiveGate } from './passive';
 import { TokenPosition } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
@@ -529,6 +531,164 @@ export function drainCards(w: World, player: Entity, god: God): number {
   }
   return gone;
 }
+
+// ===== 所到：天使／恶魔／土地公（P6c） =====
+
+/**
+ * 这位神让附身的人**落脚**那一格长一层吗（天使）。读点是落格流水线的收尾与
+ * 回答窗口的那条链（两处都问这一句）。**穷尽表，不许 default**。
+ */
+export function blessesLanding(god: God): boolean {
+  switch (god) {
+    case 'Angel':
+      return true;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Devil':
+    case 'LandDeity':
+    case 'Death':
+      return false;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/**
+ * 这位神让附身的人**落脚**那一格塌一层吗（恶魔）。与天使共用同一条读点，
+ * 而且要等购买/付租金答完才落 —— 房东照塌**之前**的层数收租，塌的这一级不白塌。
+ */
+export function blightsLanding(god: God): boolean {
+  switch (god) {
+    case 'Devil':
+      return true;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Angel':
+    case 'LandDeity':
+    case 'Death':
+      return false;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/** 这位神让附身的人**踩到**的那块地直接归他吗（土地公）。读点同族。 */
+export function takesLanding(god: God): boolean {
+  switch (god) {
+    case 'LandDeity':
+      return true;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Angel':
+    case 'Devil':
+    case 'Death':
+      return false;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/**
+ * 天使／恶魔的落脚动手**记在这里等窗口答完**（`[player, land, god]`）。
+ *
+ * 为什么是资源而不是当场做：动手的时机押在「买地/交租那一问答完」上，而回答发生在
+ * `WaitDecision` —— 离落格流水线已经隔了一个相位。记错也只能错到本回合结束：
+ * 每一次落格都会把它整个重写。
+ */
+export class GodLanding {
+  value: [Entity, number, God] | null = null;
+}
+
+/**
+ * 把落脚动手真正落下去（天使加盖 / 恶魔降级）。窗口前与窗口后两个读点共用这一句，
+ * 免得「当场落」与「答完落」各写一套判断。
+ */
+export function applyGodLanding(w: World, player: Entity, land: number, god: God): void {
+  const ledger = new Ledger(w);
+  if (blessesLanding(god)) {
+    const level = ledger.bless(land);
+    if (level !== undefined) w.send(Msg.LandBlessed, { player, land, newLevel: level });
+    return;
+  }
+  if (blightsLanding(god)) {
+    const levels = ledger.blight(land);
+    // 空地塌无可塌：没真的塌掉一层就不发凭据（「恶魔来过但什么都没发生」不播报）
+    if (levels && levels[1] < levels[0]) {
+      w.send(Msg.LandBlighted, { player, land, oldLevel: levels[0], newLevel: levels[1] });
+    }
+  }
+}
+
+/**
+ * 落格流水线的收尾（排在全部域结算之后、关这一趟之前）：天使/恶魔落脚到一块地上时，
+ * 答完买地/交租那些窗口之前**不动房子** —— 那是「先长楼再收租」的怪顺序。
+ * 有窗口挂着就记进 `GodLanding`，由 `decisionSystem` 在那一问答完之后消费。
+ * 查封中的地不施工（省得窗口开着又落空）。
+ */
+export const markGodLandingSystem: SysFn = (w) => {
+  const queued = w.res(GodLanding);
+  // 上一次落格留下的待办不许活着跨过这一次
+  queued.value = null;
+  const landing = w.res(Landing).value;
+  if (!landing) return;
+  const god = heldGod(w, landing.player);
+  if (god === undefined) return;
+  if (!blessesLanding(god) && !blightsLanding(god)) return;
+  const land = landing.land;
+  if (land === undefined) return;
+  const view = w.res(Ledger).view(land);
+  if (!view || view.status === 'Sealed') return;
+  if (w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn()) {
+    queued.value = [landing.player, land, god];
+    return;
+  }
+  applyGodLanding(w, landing.player, land, god);
+};
+
+/**
+ * 土地公：踩到的那块地**直接归他**。排在 `settlePropertyLanding` **之后** ——
+ * 那个先后就是「过路费照付原主」的实现：先照原样把这一趟的租收掉（此刻原主还是原主），
+ * 再过户。反过来写就是「地成他的、租金付给自己」，那笔钱凭空消失。
+ *
+ * 无主那一支的报价由 `settlePropertyLanding` 负责不出（它问 `Ledger.takesLanding`），
+ * 否则玩家先被问「是否购买此地」，答完才发现地已经归他。
+ */
+export const settleLandDeityLandingSystem: SysFn = (w) => {
+  const landing = w.res(Landing).value;
+  if (!landing || landing.domain !== 'Property' || landing.land === undefined) return;
+  const ledger = w.res(Ledger);
+  if (!ledger.takesLanding(landing.player)) return;
+  const land = landing.land;
+  // 原主先抄下来：`takeLand` 之后地块已经是他的，凭据要说「从谁手里拿的」
+  const from = ledger.ownerOf(land) ?? null;
+  if (ledger.takeLand(landing.player, land)) {
+    w.send(Msg.LandTaken, { player: landing.player, land, from });
+  }
+};
 
 /**
  * 一位神上身。**只有这一个出口**，因为四件事必须同时成立：旧的那位留一条「怎么走的」

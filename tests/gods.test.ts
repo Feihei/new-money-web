@@ -10,6 +10,8 @@ import { CardSet } from '../src/core/game/cards';
 import {
   agePossession,
   attach,
+  blessesLanding,
+  blightsLanding,
   cardsLostPerTurn,
   deniesAcquire,
   doomDays,
@@ -30,20 +32,22 @@ import {
   resistingGod,
   resists,
   STARTING_GODS,
+  takesLanding,
   type God,
 } from '../src/core/game/gods';
 import { Charge, Corrections } from '../src/core/game/charge';
 import { Msg } from '../src/core/game/msgs';
 import { Inventory } from '../src/core/game/items';
 import { gainCard, Hand } from '../src/core/game/hand';
-import { BuildingLevel, Owner } from '../src/core/game/land';
+import { BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
 import { Occupancy, occupancyOnTile } from '../src/core/game/occupancy';
 import { PendingDecision } from '../src/core/game/pending';
-import { phase } from '../src/core/game/phase';
+import { phase, setPhase } from '../src/core/game/phase';
 import { Detention, Heading, MoveCap, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
 import { Ledger } from '../src/core/game/settle';
+import { setLandStatus } from '../src/core/game/status';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
 const loadBoard = (name: string): BoardDef =>
@@ -105,6 +109,11 @@ function makeGame(seed = 7n): Game {
     Msg.CardGained,
     Msg.CardLost,
     Msg.BuyOffered,
+    Msg.LandBought,
+    Msg.RentDue,
+    Msg.LandTaken,
+    Msg.LandBlessed,
+    Msg.LandBlighted,
     Msg.RemoteDiceUsed,
   ]) {
     ev.track(t);
@@ -981,5 +990,299 @@ describe('不是钱的那几处（P6b②）', () => {
   it('期满那一回合不再吃卡', () => {
     expect(cardsEaten('BigDoom', 1, 10)).toBe(0);
     expect(cardsEaten('BigDoom', 2, 10)).toBe(2);
+  });
+});
+
+// ===== P6c：所到（天使加盖／恶魔降级／土地公直接占有） =====
+
+/** 把当前玩家摆到某格并把状态机推进到 `Landed` 的 `OnEnter`（走步另有 e2e 用例）。 */
+function landHere(g: Game, player: Entity, tile: number): void {
+  pose(g, player, tile);
+  setPhase(g.app.world, 'Landed');
+  step(g);
+}
+
+/** 把地块记到某人名下（`null` = 无主）并设层数。 */
+function setLand(g: Game, land: number, owner: Entity | null, level = 0): void {
+  const w = g.app.world;
+  const e = w.res(ActiveBoard).lands.get(land)!;
+  w.get(e, Owner)!.id = owner === null ? null : w.res(Ledger).idOf(owner)!;
+  w.get(e, BuildingLevel)!.level = level;
+}
+
+const ownerOfLand = (g: Game, land: number): Entity | null => {
+  const id = ledgerOf(g).view(land)!.owner;
+  return id === null ? null : (ledgerOf(g).holder(id) ?? null);
+};
+
+describe('所到的三张表（P6c）', () => {
+  it('十二位逐位表态：加盖只有天使、降级只有恶魔、占有只有土地公', () => {
+    const bless: Record<God, boolean> = {
+      BigRich: false,
+      SmallRich: false,
+      BigFortune: false,
+      SmallFortune: false,
+      BigPoor: false,
+      SmallPoor: false,
+      BigDoom: false,
+      SmallDoom: false,
+      Angel: true,
+      Devil: false,
+      LandDeity: false,
+      Death: false,
+    };
+    const blight: Record<God, boolean> = {
+      BigRich: false,
+      SmallRich: false,
+      BigFortune: false,
+      SmallFortune: false,
+      BigPoor: false,
+      SmallPoor: false,
+      BigDoom: false,
+      SmallDoom: false,
+      Angel: false,
+      Devil: true,
+      LandDeity: false,
+      Death: false,
+    };
+    const take: Record<God, boolean> = {
+      BigRich: false,
+      SmallRich: false,
+      BigFortune: false,
+      SmallFortune: false,
+      BigPoor: false,
+      SmallPoor: false,
+      BigDoom: false,
+      SmallDoom: false,
+      Angel: false,
+      Devil: false,
+      LandDeity: true,
+      Death: false,
+    };
+    for (const god of GODS) {
+      expect(blessesLanding(god), `${GOD_LABEL[god]} blessesLanding`).toBe(bless[god]);
+      expect(blightsLanding(god), `${GOD_LABEL[god]} blightsLanding`).toBe(blight[god]);
+      expect(takesLanding(god), `${GOD_LABEL[god]} takesLanding`).toBe(take[god]);
+    }
+  });
+});
+
+describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
+  it('别人的地：先照原样付租，答完收据那一层才长上来', () => {
+    const g = makeGame();
+    const { w, p0, p1 } = pair(g);
+    setLand(g, 0, p1, 1);
+    attach(w, p0, 'Angel', 0);
+
+    landHere(g, p0, 1);
+    expect(ownerOfLand(g, 0)).toBe(p1);
+    expect(levelOf(g, 0), '付钱那一问还没答，楼先不动').toBe(1);
+    expect(w.res(PendingDecision).active()?.[1].kind).toBe('RentNotice');
+
+    const rent = g.ev.of(Msg.RentDue)[0]!;
+    expect(rent).toEqual({ payer: p0, owner: p1, land: 0, amount: 180 });
+    expect(cashOf(g, p0)).toBe(20_000 - 180);
+    expect(cashOf(g, p1)).toBe(20_000 + 180);
+
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+    step(g, 2);
+    expect(levelOf(g, 0), '收据答完才长这一层').toBe(2);
+    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2 }]);
+    expect(ownerOfLand(g, 0), '祝福不换归属').toBe(p1);
+    expect(cashOf(g, p0), '祝福没有付款人').toBe(20_000 - 180);
+  });
+
+  it('无主地：报价答完成交，那一层加在刚买下的地上', () => {
+    const g = makeGame();
+    const { w, p0 } = pair(g);
+    attach(w, p0, 'Angel', 0);
+
+    landHere(g, p0, 1);
+    expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'Buy', land: 0 });
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Accept' });
+    step(g, 2);
+
+    expect(ownerOfLand(g, 0)).toBe(p0);
+    expect(levelOf(g, 0)).toBe(1);
+    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
+    expect(cashOf(g, p0), '买地照价，祝福免费').toBe(18_500);
+  });
+
+  it('自己的地：没有窗口就当场长；封顶停住、查封不动', () => {
+    // 当场那一支：自家地、不够垄断 → 没有升级报价，落格链里直接加盖
+    {
+      const g = makeGame();
+      const { w, p0 } = pair(g);
+      setLand(g, 0, p0, 1);
+      attach(w, p0, 'Angel', 0);
+      landHere(g, p0, 1);
+      expect(w.res(PendingDecision).active()).toBeUndefined();
+      expect(levelOf(g, 0)).toBe(2);
+      expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2 }]);
+      expect(cashOf(g, p0), '自家地不付租，祝福也不花钱').toBe(20_000);
+    }
+    // 封顶
+    {
+      const g = makeGame();
+      const { w, p0, p1 } = pair(g);
+      const max = GameRules.instant().maxBuildingLevel;
+      setLand(g, 0, p1, max);
+      attach(w, p0, 'Angel', 0);
+      landHere(g, p0, 1);
+      w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+      step(g, 2);
+      expect(levelOf(g, 0), '楼顶之上没有那一层').toBe(max);
+    }
+    // 查封
+    {
+      const g = makeGame();
+      const { w, p0, p1 } = pair(g);
+      setLand(g, 0, p1, 2);
+      setLandStatus(w, 0, 'Sealed', 5);
+      attach(w, p0, 'Angel', 0);
+      landHere(g, p0, 1);
+      expect(w.res(PendingDecision).active(), '查封不收租，也不该有收据').toBeUndefined();
+      expect(levelOf(g, 0), '法院贴着条子的地不许施工').toBe(2);
+      expect(g.ev.of(Msg.LandBlessed)).toEqual([]);
+    }
+  });
+
+  it('封顶与查封在账本那一层就挡住（落格路径之外还有直接读点）', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const ledger = ledgerOf(g);
+    const max = GameRules.instant().maxBuildingLevel;
+
+    setLand(g, 0, null, max);
+    expect(ledger.bless(0), '楼顶之上没有那一层').toBe(max);
+
+    setLand(g, 1, null, 0);
+    expect(ledger.blight(1), '空地塌无可塌：前后相等，凭据由调用方按下不发').toEqual([0, 0]);
+
+    setLand(g, 1, null, 2);
+    setLandStatus(w, 1, 'Sealed', 5);
+    expect(ledger.bless(1), '查封中的地不许施工').toBeUndefined();
+    expect(ledger.blight(1), '查封中的地也不许拆').toBeUndefined();
+    expect(levelOf(g, 1)).toBe(2);
+  });
+});
+
+describe('恶魔：落脚降级（不分敌我、空地塌无可塌）', () => {
+  it('别人的地：先照塌之前的层数收租，答完才塌', () => {
+    const g = makeGame();
+    const { w, p0, p1 } = pair(g);
+    setLand(g, 0, p1, 3);
+    attach(w, p0, 'Devil', 0);
+
+    landHere(g, p0, 1);
+    expect(levelOf(g, 0), '收据没答，楼先不动').toBe(3);
+    expect(g.ev.of(Msg.RentDue)[0]!.amount, '租按塌前的层数收').toBe(900);
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+    step(g, 2);
+
+    expect(levelOf(g, 0)).toBe(2);
+    expect(g.ev.of(Msg.LandBlighted)).toEqual([{ player: p0, land: 0, oldLevel: 3, newLevel: 2 }]);
+    expect(ownerOfLand(g, 0), '降级不动归属').toBe(p1);
+    expect(cashOf(g, p1)).toBe(20_900);
+  });
+
+  it('自己的地：没有窗口就当场塌，且不赔钱', () => {
+    const g = makeGame();
+    const { w, p0 } = pair(g);
+    setLand(g, 0, p0, 2);
+    attach(w, p0, 'Devil', 0);
+
+    landHere(g, p0, 1);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+    expect(levelOf(g, 0)).toBe(1);
+    expect(g.ev.of(Msg.LandBlighted)).toEqual([{ player: p0, land: 0, oldLevel: 2, newLevel: 1 }]);
+    expect(cashOf(g, p0)).toBe(20_000);
+  });
+
+  it('空地上什么都不发生：层数不塌成负数，也不发凭据', () => {
+    const g = makeGame();
+    const { w, p0, p1 } = pair(g);
+    setLand(g, 0, p1, 0);
+    attach(w, p0, 'Devil', 0);
+
+    landHere(g, p0, 1);
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+    step(g, 2);
+    expect(levelOf(g, 0)).toBe(0);
+    expect(g.ev.of(Msg.LandBlighted)).toEqual([]);
+  });
+});
+
+describe('土地公：落脚直接占有（过路费照付原主）', () => {
+  it('别人的地：租照收给原主，过户留凭据；楼跟着地走', () => {
+    const g = makeGame();
+    const { w, p0, p1 } = pair(g);
+    setLand(g, 0, p1, 2);
+    attach(w, p0, 'LandDeity', 0);
+
+    landHere(g, p0, 1);
+    expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p0, owner: p1, land: 0, amount: 450 }]);
+    expect(cashOf(g, p0)).toBe(20_000 - 450);
+    expect(cashOf(g, p1)).toBe(20_000 + 450);
+    expect(ownerOfLand(g, 0), '地翻到土地公名下').toBe(p0);
+    expect(levelOf(g, 0), '过户的是这块地现在的样子').toBe(2);
+    expect(g.ev.of(Msg.LandTaken)).toEqual([{ player: p0, land: 0, from: p1 }]);
+  });
+
+  it('无主地：不问价、不收钱，直接归他', () => {
+    const g = makeGame();
+    const { w, p0 } = pair(g);
+    attach(w, p0, 'LandDeity', 0);
+
+    landHere(g, p0, 1);
+    expect(g.ev.of(Msg.BuyOffered), '报价不该弹出来').toEqual([]);
+    expect(g.ev.of(Msg.LandBought)).toEqual([]);
+    expect(ownerOfLand(g, 0)).toBe(p0);
+    expect(cashOf(g, p0)).toBe(20_000);
+    expect(g.ev.of(Msg.LandTaken)).toEqual([{ player: p0, land: 0, from: null }]);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+  });
+
+  it('押给银行的地不给占；查封中的地照样能占', () => {
+    {
+      const g = makeGame();
+      const { w, p0, p1 } = pair(g);
+      setLand(g, 0, p1, 2);
+      w.set(w.res(ActiveBoard).lands.get(0)!, new Mortgaged(750));
+      attach(w, p0, 'LandDeity', 0);
+      landHere(g, p0, 1);
+      expect(ownerOfLand(g, 0), '债不跟着地走：押着的地不拿').toBe(p1);
+      expect(g.ev.of(Msg.LandTaken)).toEqual([]);
+    }
+    {
+      const g = makeGame();
+      const { w, p0, p1 } = pair(g);
+      setLand(g, 0, p1, 2);
+      setLandStatus(w, 0, 'Sealed', 5);
+      attach(w, p0, 'LandDeity', 0);
+      landHere(g, p0, 1);
+      expect(ownerOfLand(g, 0), '查封挡的是施工与收租，不是归属').toBe(p0);
+      expect(g.ev.of(Msg.LandTaken)).toEqual([{ player: p0, land: 0, from: p1 }]);
+    }
+  });
+});
+
+describe('不是这三位就只付租、不动楼', () => {
+  it('小穷神走同一条街：租翻倍照付，地还是原主的', () => {
+    const g = makeGame();
+    const { w, p0, p1 } = pair(g);
+    setLand(g, 0, p1, 2);
+    attach(w, p0, 'BigPoor', 0);
+
+    landHere(g, p0, 1);
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
+    step(g, 2);
+
+    expect(g.ev.of(Msg.RentDue)[0]!.amount, '大穷神在场：租翻倍').toBe(900);
+    expect(levelOf(g, 0)).toBe(2);
+    expect(ownerOfLand(g, 0)).toBe(p1);
+    expect(g.ev.of(Msg.LandTaken)).toEqual([]);
+    expect(g.ev.of(Msg.LandBlessed)).toEqual([]);
+    expect(g.ev.of(Msg.LandBlighted)).toEqual([]);
   });
 });

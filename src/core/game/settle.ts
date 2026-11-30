@@ -5,7 +5,7 @@ import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { strike, type LandDamage } from './damage';
 import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
-import { deniesAcquire, extraLevels, heldGod } from './gods';
+import { deniesAcquire, extraLevels, heldGod, takesLanding } from './gods';
 import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
 import { Msg } from './msgs';
 import {
@@ -181,6 +181,71 @@ export class Ledger {
   /** 建设公司的董事长：同一条判据，不花钱、一次升两层。 */
   upgradeChairman(player: Entity, land: number): number | undefined {
     return this.upgrade(player, land, true);
+  }
+
+  /**
+   * 他身上那位神是不是「踩到的地直接归他」（土地公）。唯一读点：弹不弹购买报价
+   * （`landing.ts`）与过不过户（`takeLand`）读同一句，不可能一个说行一个说不行。
+   */
+  takesLanding(player: Entity): boolean {
+    const god = heldGod(this.world, player);
+    return god !== undefined && takesLanding(god);
+  }
+
+  /**
+   * 土地公那一格：**直接占有**这块地。与 `buy` 分开写 —— 买地那一整套（报价、物价、
+   * 修正、扣款、`LandBought`）说的都是「一笔交易成立」，而这里他踩上去，地就归他。
+   * 过路费不在这里收，由 `settlePropertyLanding` 照原样收（「照付原主」）。
+   *
+   * 三种办不成：没这块地／已经是他的（不发凭据）；押给银行的地不给占 ——
+   * 押到手那笔钱在原主钱包里，债不该跟着地走（与拍卖 `OpenDeny::Mortgaged` 同一条口径）。
+   * 查封中照样能占：那条子挡的是施工与收租，不是归属。
+   */
+  takeLand(player: Entity, land: number): boolean {
+    const view = this.view(land);
+    const pid = this.idOf(player);
+    const e = this.landEntity(land);
+    if (!view || pid === undefined || e === undefined) return false;
+    if (view.owner === pid || view.mortgaged) return false;
+    const owner = this.world.get(e, Owner);
+    if (!owner) return false;
+    owner.id = pid;
+    return true;
+  }
+
+  /**
+   * 天使那一格：白加一层楼（不分敌我、无主地也盖）。与 `upgrade` 分开写 ——
+   * 那边五道结构判定加一次扣款合起来是「一笔交易」，而祝福没有付款人也不该有。
+   * 只留两道：封顶（没有「盖穿顶」）与查封（法院贴着条子的地不许施工）。
+   * 抵押不挡：长高一层不替任何人解押，债还是原额。
+   */
+  bless(land: number): number | undefined {
+    const view = this.view(land);
+    if (!view || view.status === 'Sealed') return undefined;
+    const e = this.landEntity(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    if (!level) return undefined;
+    level.level = Math.min(level.level + 1, this.rules.maxBuildingLevel);
+    return level.level;
+  }
+
+  /**
+   * 恶魔的降级：`bless` 的镜像动词。返回 `[塌前, 塌后]` —— 调用方拿 `after < before`
+   * 判「这一下真的塌了没有」，空地塌无可塌就不发凭据。与定时炸弹同一条损害阶梯
+   * （`damage::strike` 的 `Degrade`：永不动所有权、0 级不出负数）。查封不拆，抵押不挡。
+   */
+  blight(land: number): [number, number] | undefined {
+    const view = this.view(land);
+    if (!view || view.status === 'Sealed') return undefined;
+    const e = this.landEntity(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    const owner = e === undefined ? undefined : this.world.get(e, Owner);
+    if (!level || !owner) return undefined;
+    const before = level.level;
+    const after = strike(level.level, owner.id, { kind: 'Degrade', levels: 1 });
+    level.level = after.level;
+    owner.id = after.owner;
+    return [before, level.level];
   }
 
   /** 走管线的一笔收付；付不起当场破产并返回 `undefined`。 */

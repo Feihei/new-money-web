@@ -1116,6 +1116,21 @@ export class GameController {
     add(Msg.RentDue, (m: { payer: Entity; owner: Entity; land: number; amount: number }) =>
       this.pushLog(`${this.nameOf(m.payer)} 付给 ${this.nameOf(m.owner)} 租金 ${money(m.amount)}`),
     );
+    add(Msg.LandTaken, (m: { player: Entity; land: number; from: Entity | null }) =>
+      this.pushLog(
+        m.from === null
+          ? `${this.nameOf(m.player)} 拿下无主的「${this.landName(m.land)}」`
+          : `${this.nameOf(m.player)} 从 ${this.nameOf(m.from)} 手里拿走「${this.landName(m.land)}」`,
+      ),
+    );
+    add(Msg.LandBlessed, (m: { player: Entity; land: number; newLevel: number }) =>
+      this.pushLog(`天使让「${this.landName(m.land)}」长了一层 → ${levelLabel(m.newLevel)}`),
+    );
+    add(Msg.LandBlighted, (m: { player: Entity; land: number; oldLevel: number; newLevel: number }) =>
+      this.pushLog(
+        `恶魔让「${this.landName(m.land)}」塌了一层 ${levelLabel(m.oldLevel)} → ${levelLabel(m.newLevel)}`,
+      ),
+    );
     add(
       Msg.ServiceCharged,
       (m: { player: Entity; payee: Entity | null; label: string; amount: number; stayDays: number }) => {

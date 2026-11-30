@@ -14,8 +14,11 @@ import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
 import { Hand, playCardSystem } from './hand';
 import {
+  GodLanding,
   landDeitySuccessionSystem,
+  markGodLandingSystem,
   settleGodLandingSystem,
+  settleLandDeityLandingSystem,
   spawnStartingGods,
   topUpGodsSystem,
   wanderGodsSystem,
@@ -153,6 +156,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new PendingDecision());
   world.setRes(new PassiveGate());
   world.setRes(new Corrections());
+  world.setRes(new GodLanding());
   world.setRes(new BeatClock());
   world.setRes(new WalkClock());
   world.setRes(new WalkHalt());
@@ -243,6 +247,8 @@ export function installCore(app: App): void {
       sys('settle_god_landing', settleGodLandingSystem),
       sys('classify_landing', classifyLandingSystem),
       sys('settle_property', settlePropertyLanding),
+      // 土地公：踩到的地直接归他 —— 排在地产结算之后，先照原样收这一趟的租再过户
+      sys('settle_land_deity', settleLandDeityLandingSystem),
       sys('settle_company', settleCompanyLanding),
       sys('settle_bank', settleBankLanding),
       sys('settle_market', settleMarketLanding),
@@ -251,6 +257,8 @@ export function installCore(app: App): void {
       sys('settle_bail', settleBailLanding),
       sys('settle_lottery', settleLotteryLanding),
       sys('settle_arcade', settleArcadeLanding),
+      // 天使/恶魔的落脚动手：要看见「这一趟有没有窗口挂着」，所以排在保释之后
+      sys('mark_god_landing', markGodLandingSystem),
       sys('close_landing', closeLandingSystem),
     ),
   );
