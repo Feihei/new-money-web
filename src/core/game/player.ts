@@ -2,6 +2,7 @@
 import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, Mount as MountName, TileIndex } from '../ids';
 import type { Rng } from '../rng';
+import { Inventory } from './items';
 
 /** `PlayerId` 组件的替身：玩家序号（地块归属里存的也是它）。 */
 export class PlayerTag {
@@ -212,6 +213,7 @@ export function spawnPlayers(
       new Mount('Foot'),
       new WalkQueue(),
       new LotteryTickets(),
+      Inventory.starting(),
     );
     out.push(e);
   });

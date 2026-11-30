@@ -1,10 +1,13 @@
 /** 规则层消息：形状与 `game_core/src/msg.rs` 一一对应（字段名改驼峰）。 */
 import { defineMessage } from '../ecs/messages';
 import type { Entity } from '../ecs/world';
-import type { LandId, TileIndex } from '../ids';
+import type { LandId, Mount as MountName, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
+import type { God, GodExit } from './gods';
+import type { HaltCause } from './occupancy';
 import type { DetentionPlace } from './player';
 import type { PassiveEvent } from './passive';
+import type { ItemKind } from './items';
 import type { MinigameKind } from './rules';
 
 export interface TurnStarted {
@@ -157,6 +160,89 @@ export interface DecisionChosen {
 }
 
 export type Decision = 'Accept' | 'Decline' | 'Acknowledge';
+
+// ===== 道路放置物与道具（P5）=====
+
+/** 把一件放置类道具放到主环的某一格（路障／地雷／定时炸弹）。 */
+export interface PlaceItemRequested {
+  player: Entity;
+  item: ItemKind;
+  tile: TileIndex;
+}
+
+/** 放置成功。`item` 已经从道具栏扣掉；被拒的那一笔不发这条。 */
+export interface ItemPlaced {
+  player: Entity;
+  item: ItemKind;
+  tile: TileIndex;
+}
+
+/**
+ * 走步被道路放置物中途打断（地雷／定时炸弹／恶犬）。
+ * **与 `PlayerArrived` 互斥**：中断不是到站，脚下那一格不结算。
+ */
+export interface WalkHalted {
+  player: Entity;
+  tile: TileIndex;
+  cause: HaltCause;
+}
+
+/** 定时炸弹在路径经过另一名玩家所在格时自动换主人（不问、不挂 `Pending`）。 */
+export interface BombTransferred {
+  from: Entity;
+  to: Entity;
+  tile: TileIndex;
+  stepsLeft: number;
+}
+
+/** 落脚拾取宝箱：得到一个随机道具（路过不给 —— 宝箱是落脚触发）。 */
+export interface ChestOpened {
+  player: Entity;
+  tile: TileIndex;
+  item: ItemKind;
+}
+
+/** 用一颗遥控骰子决定**精确步数**（1..=6）；道具在受理时扣掉。 */
+export interface RequestRemoteDice {
+  player: Entity;
+  steps: number;
+}
+
+/** 遥控骰子生效：这一回合按 `steps` 走（乌龟卡的夹步仍会把它压到 1）。 */
+export interface RemoteDiceUsed {
+  player: Entity;
+  steps: number;
+}
+
+/** 载具被毁（地雷/炸弹）：回到步行，留一条凭据。 */
+export interface MountChanged {
+  player: Entity;
+  mount: MountName;
+}
+
+// ===== 神明附身（P6）=====
+
+/** 踩到路上的神 → 上身。`replaced` 非空说明顶掉了旧的那位（先有一条 `GodLeft`）。 */
+export interface GodPossessed {
+  player: Entity;
+  god: God;
+  days: number;
+  tile: TileIndex;
+  replaced: God | null;
+}
+
+/** 一位神离场：`Expired` 天数用尽，`Replaced` 被另一位顶走。 */
+export interface GodLeft {
+  player: Entity;
+  god: God;
+  reason: GodExit;
+}
+
+/** 路上新刷出一位神（开局那两位不走这条，只有每回合补刷发）。 */
+export interface GodAppeared {
+  god: God;
+  tile: TileIndex;
+}
 
 // ===== 卡牌 =====
 
@@ -439,6 +525,17 @@ export const Msg = {
   PlayerDetained: defineMessage<PlayerDetained>('PlayerDetained'),
   MoveCapped: defineMessage<MoveCapped>('MoveCapped'),
   DecisionChosen: defineMessage<DecisionChosen>('DecisionChosen'),
+  PlaceItemRequested: defineMessage<PlaceItemRequested>('PlaceItemRequested'),
+  ItemPlaced: defineMessage<ItemPlaced>('ItemPlaced'),
+  WalkHalted: defineMessage<WalkHalted>('WalkHalted'),
+  BombTransferred: defineMessage<BombTransferred>('BombTransferred'),
+  ChestOpened: defineMessage<ChestOpened>('ChestOpened'),
+  RequestRemoteDice: defineMessage<RequestRemoteDice>('RequestRemoteDice'),
+  RemoteDiceUsed: defineMessage<RemoteDiceUsed>('RemoteDiceUsed'),
+  MountChanged: defineMessage<MountChanged>('MountChanged'),
+  GodPossessed: defineMessage<GodPossessed>('GodPossessed'),
+  GodLeft: defineMessage<GodLeft>('GodLeft'),
+  GodAppeared: defineMessage<GodAppeared>('GodAppeared'),
   CardDrawn: defineMessage<CardDrawn>('CardDrawn'),
   PlayCardRequested: defineMessage<PlayCardRequested>('PlayCardRequested'),
   CardGained: defineMessage<CardGained>('CardGained'),

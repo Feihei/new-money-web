@@ -1,4 +1,5 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
+import type { ItemKind } from '../core/game/items';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
 import { clear, cssColor, el, money } from './dom';
@@ -45,6 +46,8 @@ export interface HudPlayer {
   current: boolean;
   bankrupt: boolean;
   ai: boolean;
+  /** 身上的神：「大财神剩 3 天」；没有神时为 `null`。 */
+  god: string | null;
 }
 
 /** 柜台上的一行地产：已押着的长成「赎回」，没押的「抵押」。 */
@@ -105,6 +108,29 @@ export interface HandView {
   note: string;
 }
 
+/** 道具浮层的一颗按钮：`why` 非 null 即灰着；`tile`/`steps` 指明这一下要做什么。 */
+export interface ItemButton {
+  label: string;
+  why: string | null;
+  /** 放置类道具的目标格。 */
+  tile?: number;
+  /** 遥控骰子选定的点数。 */
+  steps?: number;
+}
+
+export interface ItemRow {
+  kind: ItemKind;
+  title: string;
+  desc: string;
+  count: number;
+  buttons: ItemButton[];
+}
+
+export interface ItemView {
+  rows: ItemRow[];
+  note: string;
+}
+
 export type HudModal =
   | { kind: 'Buy'; land: string; price: number; cash: number }
   | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
@@ -160,6 +186,8 @@ export interface HudState {
   market: MarketView | null;
   /** 真人的手牌浮层；不在对局里时为 `null`。 */
   hand: HandView | null;
+  /** 真人的道具浮层（路障/地雷/炸弹/遥控骰子）；不在对局里时为 `null`。 */
+  items: ItemView | null;
   /** 真人踩到游乐场、轮到他玩时的整屏小游戏；其余时候 `null`。 */
   arcade: MinigameView | null;
   over: { winner: string | null } | null;
@@ -175,6 +203,8 @@ export interface HudCallbacks {
   onRemoteUpgrade(land: number): void;
   onMinigameResult(score: number): void;
   onPlayCard(card: string, aim: CardAim): void;
+  onPlaceItem(kind: ItemKind, tile: number): void;
+  onRemoteDice(steps: number): void;
   onPassive(move: PassiveMove): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
@@ -300,7 +330,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   const indexChip = el('div', 'chip dim-chip', '物价 1.000');
   const marketChip = el('button', 'chip chip-action', '股市');
   const handChip = el('button', 'chip chip-action', '手牌');
-  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip);
+  const itemChip = el('button', 'chip chip-action', '道具');
+  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip, itemChip);
   const playerRow = el('div', 'player-row');
   topbar.appendChild(playerRow);
   root.appendChild(topbar);
@@ -441,6 +472,63 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     handNote.textContent = view.note;
   }
 
+  // ---- 道具（常驻浮层：放置物与遥控骰子）----
+  let itemOpen = false;
+  let itemSig = '';
+  let itemView: ItemView | null = null;
+  const itemPanel = el('div', 'side-panel hand-panel item-panel hidden');
+  const itemHead = el('div', 'panel-head');
+  itemHead.appendChild(el('span', 'panel-name', '道具'));
+  const itemSub = el('span', 'panel-sub', '');
+  const itemClose = el('button', 'panel-x', '×');
+  itemClose.title = '收起';
+  itemHead.append(itemSub, itemClose);
+  itemPanel.appendChild(itemHead);
+  const itemRows = el('div', 'hand-rows');
+  itemPanel.appendChild(itemRows);
+  const itemNote = el('div', 'panel-note', '');
+  itemPanel.appendChild(itemNote);
+  root.appendChild(itemPanel);
+
+  itemChip.addEventListener('click', () => {
+    itemOpen = !itemOpen;
+    itemPanel.classList.toggle('hidden', !(itemView && itemOpen));
+  });
+  itemClose.addEventListener('click', () => {
+    itemOpen = false;
+    itemPanel.classList.add('hidden');
+  });
+
+  function renderItems(view: ItemView | null): void {
+    itemView = view;
+    itemPanel.classList.toggle('hidden', !(view && itemOpen));
+    if (!view) return;
+    const sig = JSON.stringify(view);
+    if (sig === itemSig) return;
+    itemSig = sig;
+    itemSub.textContent = view.rows.length === 0 ? '' : `${view.rows.length} 种`;
+    clear(itemRows);
+    for (const row of view.rows) {
+      const box = el('div', 'hand-row');
+      const head = el('div', 'hand-title-row');
+      head.appendChild(el('span', 'hand-title', `${row.title} ×${row.count}`));
+      box.appendChild(head);
+      box.appendChild(el('div', 'hand-desc', row.desc));
+      const ops = el('div', 'hand-ops');
+      for (const b of row.buttons) {
+        const btn = el('button', 'btn tiny', b.label);
+        btn.disabled = b.why !== null;
+        if (b.why) btn.title = b.why;
+        if (b.steps !== undefined) btn.addEventListener('click', () => cb.onRemoteDice(b.steps!));
+        else if (b.tile !== undefined) btn.addEventListener('click', () => cb.onPlaceItem(row.kind, b.tile!));
+        ops.appendChild(btn);
+      }
+      box.appendChild(ops);
+      itemRows.appendChild(box);
+    }
+    itemNote.textContent = view.note;
+  }
+
   // ---- ATM（路过银行格后出现）----
   let atmSig = '';
   let atmView: BankView | null = null;
@@ -530,7 +618,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       chip.root.classList.toggle('current', p.current);
       chip.root.classList.toggle('bankrupt', p.bankrupt);
       chip.cash.textContent = money(p.cash);
-      chip.meta.textContent = `地产 ${p.lands} · 点券 ${p.points}`;
+      chip.meta.textContent = `地产 ${p.lands} · 点券 ${p.points}${p.god ? ` · ${p.god}` : ''}`;
     }
   }
 
@@ -813,6 +901,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
     renderMarket(state.market);
     renderHand(state.hand);
+    renderItems(state.items);
     renderAtm(state.atm);
     arcade.render(state.arcade);
   }

@@ -8,6 +8,8 @@ import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
 import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
+import { GOD_LABEL, GOD_EXIT_LABEL, Possession } from '../core/game/gods';
+import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
   buyAllowed,
@@ -19,6 +21,7 @@ import { haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
 import { Msg, type BankOp, type CardAim, type Decision, type MortgageOp, type PassiveMove, type TradeSide } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
+import { occupancyOnTile, OCCUPANCY_LABEL, Occupancy, PLACE_DENY_LABEL, placeDenied, somebodyOnTile } from '../core/game/occupancy';
 import {
   affairRow,
   askLabel,
@@ -33,6 +36,7 @@ import {
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import {
   Bankrupt,
+  Heading,
   LotteryTickets,
   PlayerColor,
   PlayerName,
@@ -64,6 +68,9 @@ import {
   type HandView,
   type HudModal,
   type HudState,
+  type ItemButton,
+  type ItemRow,
+  type ItemView,
   type LotteryCell,
   type MarketView,
 } from '../ui/screens';
@@ -86,6 +93,14 @@ const BOARD_OPTIONS: BoardOption[] = [
   { id: 'taiwan', label: '台湾', note: '100 格 · 16 条街' },
   { id: 'china', label: '中国大陆', note: '140 格 · 20 条街' },
 ];
+
+/** 道具浮层里那一句说明（与规则层同一份口径，只是换了人话）。 */
+const ITEM_DESC: Record<ItemKind, string> = {
+  Roadblock: '谁走到就停，不消耗——包括你自己。掷骰前放，放在前方 6 格内。',
+  Mine: '踩到的人住院 3 天、载具报废；自己踩也炸。',
+  TimeBomb: '拾取后累计走满 38 步爆炸：当格建筑降 1 级，当格所有人住院 5 天。',
+  RemoteDice: '掷骰前用一颗，指定本回合走 1..6 格（乌龟仍会夹到 1 格）。',
+};
 
 const PHASE_HINT: Record<TurnPhaseName, string> = {
   Boot: '',
@@ -358,6 +373,8 @@ export class GameController {
         onRemoteUpgrade: (land) => this.remoteUpgrade(land),
         onMinigameResult: (score) => this.finishMinigame(score),
         onPlayCard: (card, aim) => this.playCard(card, aim),
+        onPlaceItem: (kind, tile) => this.placeItem(kind, tile),
+        onRemoteDice: (steps) => this.remoteDice(steps),
         onPassive: (move) => this.passiveAnswer(move),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
@@ -400,6 +417,7 @@ export class GameController {
       app.update(dt);
       this.collectMessages();
       this.scene.sync(this.landStates(), this.playerStates(), Math.min(dt, 0.05));
+      this.scene.syncOccupancy(this.occupancyStates());
       const hud = this.hud;
       if (hud) hud.update(this.hudState());
     }
@@ -542,6 +560,20 @@ export class GameController {
     world.send(Msg.PlayCardRequested, { player: this.human, card, aim });
   }
 
+  private placeItem(item: ItemKind, tile: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    if (phase(world) !== 'WaitRoll') return;
+    world.send(Msg.PlaceItemRequested, { player: this.human, item, tile });
+  }
+
+  private remoteDice(steps: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    if (phase(world) !== 'WaitRoll') return;
+    world.send(Msg.RequestRemoteDice, { player: this.human, steps });
+  }
+
   private passiveAnswer(move: PassiveMove): void {
     const world = this.world;
     if (!world || this.human === undefined) return;
@@ -633,6 +665,20 @@ export class GameController {
     });
   }
 
+  /** 路面放置物（三维盘上的小图标）；宝箱拾取后自然消失。 */
+  private occupancyStates(): { tile: number; kind: string; label: string }[] {
+    const world = this.world;
+    if (!world) return [];
+    const out: { tile: number; kind: string; label: string }[] = [];
+    for (const [, occ] of world.q1(Occupancy)) {
+      const tile = occ.tile();
+      if (tile === undefined) continue;
+      const label = occ.kind === 'God' && occ.god !== undefined ? GOD_LABEL[occ.god] : OCCUPANCY_LABEL[occ.kind];
+      out.push({ tile, kind: occ.kind, label });
+    }
+    return out;
+  }
+
   private hudState(): HudState {
     const world = this.world;
     const board = this.board;
@@ -648,6 +694,7 @@ export class GameController {
       const tag = world.get(p, PlayerTag);
       const id = tag?.id ?? -1;
       const color = world.get(p, PlayerColor);
+      const held = world.get(p, Possession);
       return {
         id,
         name: world.get(p, PlayerName)?.name ?? `玩家 ${id}`,
@@ -658,6 +705,7 @@ export class GameController {
         current: p === current,
         bankrupt: world.has(p, Bankrupt),
         ai: p !== this.human,
+        god: held ? `${GOD_LABEL[held.god]}剩${held.daysLeft}天` : null,
       };
     });
 
@@ -685,6 +733,7 @@ export class GameController {
       atm: modal?.kind === 'Bank' ? null : this.atmView(),
       market: this.marketView(),
       hand: this.handView(),
+      items: this.itemView(),
       arcade: this.arcadeView(),
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
     };
@@ -822,6 +871,59 @@ export class GameController {
         : playOpener(world) === human
           ? ''
           : PLAY_DENY_LABEL.WindowClosed;
+    return { rows, note };
+  }
+
+  /** 真人的道具浮层：放置类道具给前方 6 格，遥控骰子给 1..6 点；灰态与规则层同一句话。 */
+  private itemView(): ItemView | null {
+    const world = this.world;
+    const board = this.board;
+    const human = this.human;
+    if (!world || !board || human === undefined) return null;
+    const ph = phase(world);
+    if (ph === 'Boot' || ph === 'Over') return null;
+    const inventory = world.get(human, Inventory);
+    if (!inventory) return null;
+    const active = world.res(PendingDecision).active();
+    const ready = ph === 'WaitRoll' && this.handles?.order.current() === human && active === undefined;
+    const start = world.get(human, TokenPosition)?.tile ?? 0;
+    const sign = (world.get(human, Heading)?.value ?? 'Forward') === 'Backward' ? -1 : 1;
+
+    const rows: ItemRow[] = [];
+    for (const [kind, count] of inventory.entries()) {
+      const buttons: ItemButton[] = [];
+      if (kind === 'RemoteDice') {
+        if (!ready) {
+          buttons.push({ label: '用', why: PLACE_DENY_LABEL.NotNow });
+        } else {
+          for (let steps = 1; steps <= 6; steps++) buttons.push({ label: `${steps} 点`, why: null, steps });
+        }
+      } else if (!ready) {
+        buttons.push({ label: '放', why: PLACE_DENY_LABEL.NotNow });
+      } else {
+        for (let ahead = 1; ahead <= 6; ahead++) {
+          const tile = board.wrapped(start + sign * ahead);
+          const deny = placeDenied(
+            kind,
+            count,
+            true,
+            occupancyOnTile(world, tile) !== undefined,
+            somebodyOnTile(world, tile),
+          );
+          buttons.push({
+            label: board.tile(tile)?.name ?? `格 ${tile}`,
+            tile,
+            why: deny === undefined ? null : PLACE_DENY_LABEL[deny],
+          });
+        }
+      }
+      rows.push({ kind, title: ITEM_LABEL[kind], desc: ITEM_DESC[kind], count, buttons });
+    }
+
+    const note =
+      rows.length === 0
+        ? '身上没有道具：开局送一个路障，宝箱里能开出更多'
+        : '放在你前方 6 格内；一格只能放一件';
     return { rows, note };
   }
 
@@ -1057,6 +1159,17 @@ export class GameController {
     });
     add(Msg.StaySkipped, (m: { player: Entity; turnsLeft: number }) =>
       this.pushLog(`${this.nameOf(m.player)} 停留（剩 ${m.turnsLeft} 回合）`),
+    );
+    add(Msg.GodAppeared, (m: { god: keyof typeof GOD_LABEL; tile: number }) =>
+      this.pushLog(
+        `${GOD_LABEL[m.god]}出现在 ${this.board?.tile(m.tile)?.name ?? `格 ${m.tile}`}`,
+      ),
+    );
+    add(Msg.GodPossessed, (m: { player: Entity; god: keyof typeof GOD_LABEL; days: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 被${GOD_LABEL[m.god]}附身（${m.days} 天）`),
+    );
+    add(Msg.GodLeft, (m: { player: Entity; god: keyof typeof GOD_LABEL; reason: keyof typeof GOD_EXIT_LABEL }) =>
+      this.pushLog(`${GOD_LABEL[m.god]}离开 ${this.nameOf(m.player)}（${GOD_EXIT_LABEL[m.reason]}）`),
     );
     add(Msg.DetentionSkipped, (m: { player: Entity; place: string }) =>
       this.pushLog(`${this.nameOf(m.player)} 被拘留（${m.place}）`),

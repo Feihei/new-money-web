@@ -12,6 +12,13 @@ import { CompanyLedgers, insuranceClaimSystem, remoteBuildSystem, settleCompanyL
 import { CouponBoxes, settleCouponLanding } from './coupon';
 import { Decks, settleCardLanding } from './deck';
 import { Hand, playCardSystem } from './hand';
+import {
+  landDeitySuccessionSystem,
+  settleGodLandingSystem,
+  spawnStartingGods,
+  topUpGodsSystem,
+  wanderGodsSystem,
+} from './gods';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
@@ -25,6 +32,14 @@ import {
   settleLotteryLanding,
 } from './lottery';
 import { TurnOrder } from './order';
+import {
+  finishHaltSystem,
+  placeItemSystem,
+  resolveHaltSystem,
+  settleLandingOccupancySystem,
+  spawnStartingChests,
+  WalkHalt,
+} from './occupancy';
 import { setPhase, TurnPhase } from './phase';
 import { defaultSetup, spawnPlayers, type GameSetup } from './player';
 import { GameRules } from './rules';
@@ -45,6 +60,7 @@ import {
   notPaused,
   Paused,
   PerformanceHold,
+  remoteDiceSystem,
   rollDiceSystem,
   skipBeatSystem,
   takeStaySystem,
@@ -105,6 +121,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   const setup = config.setup ?? defaultSetup();
   const players = spawnPlayers(world, rng, setup, rules.startCash, board.loopLen());
   for (const p of players) world.set(p, new Hand());
+  spawnStartingChests(world, board, rng);
+  spawnStartingGods(world, board, rng);
 
   const stocks = config.stocks ?? new StockSet([]);
   for (const def of stocks.stocks) {
@@ -135,6 +153,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new PassiveGate());
   world.setRes(new BeatClock());
   world.setRes(new WalkClock());
+  world.setRes(new WalkHalt());
   world.setRes(new LastRoll());
   world.setRes(new Paused(false));
   world.setRes(new PerformanceHold(false));
@@ -168,6 +187,14 @@ export function installCore(app: App): void {
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
       .runIf(notHeld),
+    sys('place_item', placeItemSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    sys('remote_dice', remoteDiceSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
     sys('take_stay', takeStaySystem)
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
@@ -180,6 +207,8 @@ export function installCore(app: App): void {
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
       .runIf(notHeld),
+    // 土地公期满 → 恶犬接位：读 `GodLeft`，每帧跑（与 Rust 同一位置）
+    sys('land_deity_succession', landDeitySuccessionSystem),
     sys('walk_step', walkStepSystem)
       .runIf(inState(TurnPhase, 'Walking'))
       .runIf(notPaused)
@@ -208,6 +237,8 @@ export function installCore(app: App): void {
   app.addSystems(
     OnEnter(TurnPhase, 'Landed'),
     chain(
+      sys('settle_landing_occupancy', settleLandingOccupancySystem),
+      sys('settle_god_landing', settleGodLandingSystem),
       sys('classify_landing', classifyLandingSystem),
       sys('settle_property', settlePropertyLanding),
       sys('settle_company', settleCompanyLanding),
@@ -227,6 +258,8 @@ export function installCore(app: App): void {
     chain(
       sys('market_tick', marketTickOnTurnEndSystem),
       sys('expire_land_status', expireLandStatusSystem),
+      sys('wander_gods', wanderGodsSystem),
+      sys('top_up_gods', topUpGodsSystem),
       sys('lottery_draw', drawLotterySystem),
       sys('month_end_interest', applyMonthEndInterestSystem),
       sys('jackpot_interest', accrueJackpotInterestSystem),
@@ -235,6 +268,11 @@ export function installCore(app: App): void {
   );
 
   app.addSystems(OnEnter(TurnPhase, 'Over'), chain(sys('game_over', gameOverSystem)));
+
+  app.addSystems(
+    OnEnter(TurnPhase, 'Halted'),
+    chain(sys('resolve_halt', resolveHaltSystem), sys('finish_halt', finishHaltSystem)),
+  );
 }
 
 export { TurnPhase } from './phase';

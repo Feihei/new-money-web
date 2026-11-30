@@ -568,6 +568,14 @@ body {
   max-height: 52vh;
 }
 
+/* 道具浮层叠在手牌上方，两边可同时开着 */
+.item-panel {
+  left: 320px;
+  bottom: 100px;
+  width: 300px;
+  max-height: 52vh;
+}
+
 .hand-rows {
   display: flex;
   flex-direction: column;

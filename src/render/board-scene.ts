@@ -67,6 +67,22 @@ export interface ScenePlayerState {
   current: boolean;
 }
 
+/** 路上的一件放置物；`kind` 是规则层的种类名，`label` 是给人看的那两个字。 */
+export interface SceneOccupancyState {
+  tile: number;
+  kind: string;
+  label: string;
+}
+
+const OCC_COLORS: Record<string, number> = {
+  Roadblock: 0xf0b429,
+  Mine: 0xd0483f,
+  TimeBomb: 0xb04ad0,
+  Dog: 0xc47a3a,
+  Chest: 0xe0c34a,
+  God: 0xffd34d,
+};
+
 export interface HoverInfo {
   title: string;
   lines: string[];
@@ -87,6 +103,11 @@ interface LandView {
   baseColor: number;
   baseHeight: number;
   towerWidth: number;
+}
+
+interface OccView {
+  root: THREE.Group;
+  key: string;
 }
 
 function labelSprite(text: string): THREE.Sprite {
@@ -126,6 +147,7 @@ export class BoardScene {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly tokenViews = new Map<number, TokenView>();
+  private readonly occViews = new Map<number, OccView>();
   private readonly landViews = new Map<number, LandView>();
   private readonly tileMeshes: THREE.Object3D[] = [];
   private readonly pickTargets: THREE.Object3D[] = [];
@@ -205,6 +227,7 @@ export class BoardScene {
     }
     this.landViews.clear();
     this.tokenViews.clear();
+    this.occViews.clear();
     this.tileMeshes.length = 0;
     this.pickTargets.length = 0;
     this.hovered = null;
@@ -414,6 +437,54 @@ export class BoardScene {
       this.tokenViews.delete(id);
     }
     if (!players.some((p) => p.current)) this.ring.visible = false;
+  }
+
+  /** 路面放置物：一格一件，按 `tile` 增量增删（种类变了就换标记）。 */
+  syncOccupancy(list: readonly SceneOccupancyState[]): void {
+    const seen = new Set<number>();
+    for (const occ of list) {
+      seen.add(occ.tile);
+      const existing = this.occViews.get(occ.tile);
+      if (existing && existing.key === occ.kind) continue;
+      if (existing) this.dropOcc(occ.tile);
+      const base = this.worldOfTile(occ.tile);
+      if (!base) continue;
+      const color = OCC_COLORS[occ.kind] ?? 0xffffff;
+      const root = new THREE.Group();
+      const marker = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.2, 14),
+        new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, roughness: 0.4 }),
+      );
+      marker.position.y = 0.14;
+      marker.castShadow = true;
+      root.add(marker);
+      const sprite = labelSprite(occ.label);
+      sprite.position.y = 0.7;
+      sprite.scale.multiplyScalar(0.6);
+      root.add(sprite);
+      root.position.copy(base);
+      this.group.add(root);
+      this.occViews.set(occ.tile, { root, key: occ.kind });
+    }
+    for (const tile of [...this.occViews.keys()]) {
+      if (!seen.has(tile)) this.dropOcc(tile);
+    }
+  }
+
+  private dropOcc(tile: number): void {
+    const view = this.occViews.get(tile);
+    if (!view) return;
+    this.group.remove(view.root);
+    view.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else mat?.dispose();
+      const sprite = obj as THREE.Sprite;
+      if (sprite.isSprite) sprite.material.map?.dispose();
+    });
+    this.occViews.delete(tile);
   }
 
   render(): void {

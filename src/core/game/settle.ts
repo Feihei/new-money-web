@@ -2,6 +2,7 @@
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Charge, stage, type ChargeKind } from './charge';
+import { strike, type LandDamage } from './damage';
 import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
@@ -264,6 +265,31 @@ export class Ledger {
       debt += this.world.get(e, Mortgaged)?.proceeds ?? 0;
     }
     return debt;
+  }
+
+  /** 给一片地块打一拳（P5 的定时炸弹；P11 的天灾也走这里）。返回扫到/夺走的块数。 */
+  damageLands(lands: readonly number[], damage: LandDamage): { hit: number; seized: number } {
+    let hit = 0;
+    let seized = 0;
+    for (const land of lands) {
+      const e = this.landEntity(land);
+      if (e === undefined) continue;
+      const level = this.world.get(e, BuildingLevel);
+      const owner = this.world.get(e, Owner);
+      const mortgage = this.world.get(e, Mortgaged);
+      if (!level || !owner || !mortgage) continue;
+      hit += 1;
+      const before = owner.id;
+      const after = strike(level.level, owner.id, damage);
+      level.level = after.level;
+      owner.id = after.owner;
+      // 夺地时抵押一并摘掉：地都收走了，那笔本金不该还挂在账上
+      if (before !== null && after.owner === null) {
+        seized += 1;
+        mortgage.proceeds = 0;
+      }
+    }
+    return { hit, seized };
   }
 
   // ===== 银行账本（bank_system.gd）=====

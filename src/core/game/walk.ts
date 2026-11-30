@@ -1,12 +1,13 @@
 /** 逐格行走（walk.rs）：步时换算、路径算术与走步循环。 */
 import { Time } from '../ecs/app';
 import type { SysFn } from '../ecs/app';
-import type { World } from '../ecs/world';
+import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, TileIndex } from '../ids';
 import type { BoardDef } from './board';
 import { Msg } from './msgs';
+import { BOMB_STEPS, Occupancy, triggerOf, WalkHalt, type HaltCause } from './occupancy';
 import { setPhase } from './phase';
-import { Heading, TokenPosition, Walker, WalkQueue } from './player';
+import { Detention, Heading, Mount, TokenPosition, Walker, WalkQueue } from './player';
 import { GameRules } from './rules';
 
 /** 行走时钟：本段行走累计的秒数（同一时刻至多一人在走）。 */
@@ -36,8 +37,10 @@ export class WalkPlan {
 }
 
 /**
- * 「这一回合到底走几格」的唯一一份算术：乌龟夹步 → 方向 → 拓扑路径。
- * （路障截断属于 occupancy，切片尚未接入。）
+ * 「这一回合到底走几格」的唯一一份算术：乌龟夹步 → 方向 → 拓扑路径 → 路障截断。
+ *
+ * `rolled` 永远是**骰面（或遥控骰子选定的点数）**，`moved` 才是实际走的格数 ——
+ * `DiceRolled.steps` 保持前者（P3d④b 与 ADR-002 §7.1）。两个掷骰入口共用这一份。
  */
 export function planWalk(
   def: BoardDef,
@@ -45,29 +48,132 @@ export function planWalk(
   heading: HeadingName,
   rolled: number,
   cap: number | undefined,
+  roadblocks?: ReadonlySet<number>,
 ): WalkPlan {
   const sign = heading === 'Forward' ? 1 : -1;
   const moved = cap !== undefined ? Math.min(rolled, 1) : rolled;
   const rolledPath = def.walkPath(from, rolled * sign);
   const rolledTo = rolledPath.length > 0 ? rolledPath[rolledPath.length - 1]! : from;
-  const path = moved === rolled ? rolledPath : def.walkPath(from, moved * sign);
+  let path = moved === rolled ? rolledPath : def.walkPath(from, moved * sign);
+  // 路障截断：保留路障格本身（走进去才停下）
+  if (roadblocks && roadblocks.size > 0) {
+    const at = path.findIndex((t) => roadblocks.has(t));
+    if (at >= 0) path = path.slice(0, at + 1);
+  }
   const to = path.length > 0 ? path[path.length - 1]! : from;
   return new WalkPlan(rolled, moved, rolledTo, path, to, cap === undefined ? undefined : Math.max(cap - 1, 0));
 }
 
-/** 逐格推进：补齐应到步数，每步一条 `TileStepped`；队列走空即到站并转入 `Landed`。 */
+/**
+ * 逐格推进：补齐应到步数，每步一条 `TileStepped`；队列走空即到站并转入 `Landed`。
+ *
+ * P5 起走步循环还负责**道路放置物**：地雷/恶犬/定时炸弹的触发在这里清空剩余路径并停住，
+ * 只做与「还能不能走」有关的状态改动；住院与拆房由 `resolveHaltSystem` 在 `Halted` 阶段应用。
+ */
 export const walkStepSystem: SysFn = (w) => {
   const clock = w.res(WalkClock);
   const rules = w.res(GameRules);
+  const occupancies = w.q1(Occupancy);
+  // 相遇快照：这一帧谁站在哪儿（被关着的人不在路上）。按实体排序让「转让给谁」稳定。
+  const snapshot: [Entity, number][] = w
+    .q1(TokenPosition, { with: [Walker], without: [Detention] })
+    .sort((a, b) => a[0] - b[0])
+    .map(([e, pos]) => [e, pos.tile] as [Entity, number]);
+
   for (const [e, queue, pos] of w.q3(WalkQueue, TokenPosition, Walker)) {
     if (queue.path.length === 0) continue;
+    const mount = w.get(e, Mount) ?? new Mount();
     const due = stepsDue(clock.elapsed, rules.walkStepInterval, queue.total());
+    let stopped = false;
     while (queue.done < due && queue.path.length > 0) {
       const tile = queue.path.shift()!;
       queue.done += 1;
       w.send(Msg.TileStepped, { player: e, tile });
+
+      // ===== 这一格有什么 =====
+      let mine: Entity | undefined;
+      let dog: Entity | undefined;
+      let bomb: Entity | undefined;
+      for (const [oe, occ] of occupancies) {
+        if (occ.at.kind !== 'OnTile' || occ.at.tile !== tile) continue;
+        if (triggerOf(occ.kind) !== 'Pass') continue;
+        switch (occ.kind) {
+          case 'Mine':
+            mine = oe;
+            break;
+          case 'Dog':
+            dog = oe;
+            break;
+          case 'TimeBomb':
+            bomb = oe;
+            break;
+          case 'Roadblock':
+            // 掷骰入队时已经截断；走到这里只可能是路径被别的东西改了，不中断也不消耗
+            break;
+          case 'Chest':
+            break;
+          case 'God':
+            // 神是落脚触发（Land）；经过不附身，这一格在这里不可达但表要求写下来
+            break;
+          default: {
+            const never: never = occ.kind;
+            throw new Error(`unknown occupancy ${String(never)}`);
+          }
+        }
+      }
+      // 先拾取：OnTile 的炸弹改成 Carried，然后同一步就开始计数（拾取即第 1 步）
+      if (bomb !== undefined) {
+        const occ = w.get(bomb, Occupancy);
+        if (occ) occ.at = { kind: 'Carried', by: e, stepsLeft: BOMB_STEPS };
+      }
+
+      let exploded = false;
+      for (const [oe, occ] of occupancies) {
+        if (occ.at.kind !== 'Carried' || occ.at.by !== e) continue;
+        if (occ.at.stepsLeft > 1) {
+          occ.at = { kind: 'Carried', by: e, stepsLeft: occ.at.stepsLeft - 1 };
+        } else {
+          w.cmd.despawn(oe);
+          exploded = true;
+        }
+      }
+
+      // 相遇：路径经过另一名行动者当前所在格即转让（先爆炸后转让）
+      if (!exploded) {
+        const target = snapshot.find(([other, at]) => other !== e && at === tile)?.[0];
+        if (target !== undefined) {
+          for (const [, occ] of occupancies) {
+            if (occ.at.kind !== 'Carried' || occ.at.by !== e) continue;
+            const stepsLeft = occ.at.stepsLeft;
+            occ.at = { kind: 'Carried', by: target, stepsLeft };
+            w.send(Msg.BombTransferred, { from: e, to: target, tile, stepsLeft });
+          }
+        }
+      }
+
+      // 地雷：走进去就炸、消耗。恶犬：有车撞飞它，步行被咬。
+      if (mine !== undefined) w.cmd.despawn(mine);
+      if (dog !== undefined && mount.value !== 'Foot') w.cmd.despawn(dog);
+
+      const cause: HaltCause | undefined = exploded
+        ? 'TimeBomb'
+        : mine !== undefined
+          ? 'Mine'
+          : dog !== undefined && mount.value === 'Foot'
+            ? 'Dog'
+            : undefined;
+      if (cause !== undefined) {
+        // 逻辑位置必须改回停下的这一格：中断不是到站
+        pos.tile = tile;
+        queue.path = [];
+        w.res(WalkHalt).last = { player: e, tile, cause };
+        w.send(Msg.WalkHalted, { player: e, tile, cause });
+        setPhase(w, 'Halted');
+        stopped = true;
+        break;
+      }
     }
-    if (queue.path.length === 0) {
+    if (!stopped && queue.path.length === 0) {
       w.send(Msg.PlayerArrived, { player: e, from: queue.from, to: pos.tile });
       setPhase(w, 'Landed');
     }

@@ -5,8 +5,11 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { AtmAccess } from './bank';
 import { priceIndex } from './economy';
+import { agePossession } from './gods';
+import { Inventory } from './items';
 import { offerOwnLand, PendingDecision } from './landing';
 import { Msg } from './msgs';
+import { roadblockTiles } from './occupancy';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase, phase } from './phase';
 import {
@@ -68,6 +71,9 @@ export const beginTurnSystem: SysFn = (w) => {
   // ATM 活到**持有人自己的**下一回合开始；别人回合开始不清。
   const atm = w.tryRes(AtmAccess);
   if (atm && atm.player === player) atm.player = null;
+  // 身上那位神老一天 —— 排在拘留分支之前，被关着的人神也照老。
+  // 期满离场由 `GodLeft` 说，恶犬接位由 `landDeitySuccessionSystem` 读那条消息去做。
+  agePossession(w, player);
   const pos = w.get(player, TokenPosition);
   const held = w.get(player, Detention);
   if (held) {
@@ -152,13 +158,65 @@ export const rollDiceSystem: SysFn = (w, rt) => {
   const rolled = faces.slice(0, dice).reduce((a, b) => a + b, 0);
 
   const cap = w.get(current, MoveCap);
-  const plan = planWalk(w.res(ActiveBoard).def, from, st.heading.value, rolled, cap?.turnsLeft);
+  const plan = planWalk(
+    w.res(ActiveBoard).def,
+    from,
+    st.heading.value,
+    rolled,
+    cap?.turnsLeft,
+    roadblockTiles(w),
+  );
   w.res(LastRoll).value = { player: current, steps: plan.rolled };
   applyPlan(
     w,
     { pos: st.pos, queue: st.queue, from },
     plan,
     { player: current, dice, faces, tumble: true },
+  );
+  if (cap) {
+    const left = plan.capLeft ?? 0;
+    if (left === 0) w.remove(current, MoveCap);
+    else cap.turnsLeft = left;
+    w.send(Msg.MoveCapped, { player: current, rolled: plan.rolled, moved: plan.moved, turnsLeft: left });
+  }
+};
+
+/**
+ * 用一颗遥控骰子定步数（1..=6）。与掷骰共享 `planWalk`/`applyPlan` ——
+ * 乌龟夹步与路障截断不会因为换了入口就漏掉。道具在受理时扣掉。
+ */
+export const remoteDiceSystem: SysFn = (w, rt) => {
+  const current = w.res(TurnOrder).current();
+  if (current === undefined) return;
+  let chosen: number | undefined;
+  for (const r of rt.read(Msg.RequestRemoteDice)) {
+    if (r.player === current) chosen = r.steps;
+  }
+  if (chosen === undefined) return;
+  if (!(chosen >= 1 && chosen <= 6)) return;
+  const st = rollStateOf(w, current);
+  if (!st) return;
+  if (w.has(current, StaySentence)) return;
+  const inventory = w.get(current, Inventory);
+  if (!inventory || !inventory.spend('RemoteDice', 1)) return;
+
+  const from = st.pos.tile;
+  const cap = w.get(current, MoveCap);
+  const plan = planWalk(
+    w.res(ActiveBoard).def,
+    from,
+    st.heading.value,
+    chosen,
+    cap?.turnsLeft,
+    roadblockTiles(w),
+  );
+  w.send(Msg.RemoteDiceUsed, { player: current, steps: chosen });
+  w.res(LastRoll).value = { player: current, steps: plan.rolled };
+  applyPlan(
+    w,
+    { pos: st.pos, queue: st.queue, from },
+    plan,
+    { player: current, dice: 1, faces: [chosen, 0, 0], tumble: false },
   );
   if (cap) {
     const left = plan.capLeft ?? 0;

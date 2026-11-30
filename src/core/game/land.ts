@@ -57,6 +57,23 @@ export function areaOfLands(def: BoardDef, center: number, area: LandArea): numb
   }
 }
 
+/**
+ * 以主环上某一格为中心、`span` 步以内绑到的所有地块（P5 炸弹的当格、P11 天灾的范围）。
+ *
+ * 用下标而不是 `def.tile()`：后者会回绕，于是越界格会悄悄变成环上某格，
+ * 「越界什么都没打到」就成了一条假中心。
+ */
+export function landsAroundTile(def: BoardDef, tile: number, span: number): number[] {
+  const n = def.tiles.length;
+  if (n === 0 || tile < 0 || tile >= n) return [];
+  const out: number[] = [];
+  for (const land of def.lands) {
+    const bound = def.tilesBoundToLand(land.id);
+    if (bound.some((i) => def.ringDistance(tile, i) <= span)) out.push(land.id);
+  }
+  return out;
+}
+
 export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {  const lands = new Map<number, Entity>();
   for (const l of board.lands) {
     const comps: object[] = [
