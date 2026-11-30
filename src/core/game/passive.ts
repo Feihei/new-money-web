@@ -26,7 +26,8 @@ import { Ledger } from './settle';
 import { setLandStatus } from './status';
 import type { LandStatus } from './economy';
 import { detain } from './afflict';
-import { doomDays, heldGod, resistingGod } from './gods';
+import { attach, banishable, detach, doomDays, heldGod, nearestGod, resistingGod } from './gods';
+import { carriedBomb } from './occupancy';
 
 // ===== 事件表 =====
 
@@ -459,9 +460,28 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       for (const land of lands) setLandStatus(w, land, LAND_STATUS_OF[effect.status], effect.days);
       return;
     }
+    case 'summon_god': {
+      // 请哪位不由玩家挑：判据与灰按钮那句读同一句 `nearestGod`，所以这里再算一次不会分叉
+      const found = nearestGod(w, job.victim);
+      if (!found) return;
+      // 走的是与「踩到」同一个出口：请来的人照做他上身那一刻的事（给钱／送卡）
+      attach(w, job.victim, found.god, found.tile);
+      // 他已经从路上「不在了」：留在原地会变成一个站着没人能再踩到的神，
+      // 那一格的槽位也得腾出来（ADR-002 一格一件）
+      w.cmd.despawn(found.entity);
+      return;
+    }
+    case 'banish_god': {
+      const held = heldGod(w, job.victim);
+      if (held === undefined || !banishable(held)) return;
+      // 炸弹的账先读：detach 之后这段迭代就不该再借着世界去认「他还带着什么」
+      const bomb = carriedBomb(w, job.victim);
+      detach(w, job.victim, 'Banished');
+      // PLAN §三 神明行那句「送神符连带送走身上定时炸弹」：同一张符办两件事
+      if (bomb !== undefined) w.cmd.despawn(bomb);
+      return;
+    }
     case 'auction':
-    case 'summon_god':
-    case 'banish_god':
       // `playDeny` 已经把「没接上」的卡挡在门外
       return;
     default: {

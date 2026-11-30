@@ -128,6 +128,14 @@ export function somebodyOnTile(w: World, tile: number): boolean {
   return w.q1(TokenPosition, { with: [Walker] }).some(([, pos]) => pos.tile === tile);
 }
 
+/** 谁身上带着一颗定时炸弹（送神符要把它一起送走）。 */
+export function carriedBomb(w: World, player: Entity): Entity | undefined {
+  for (const [e, occ] of w.q1(Occupancy)) {
+    if (occ.kind === 'TimeBomb' && occ.at.kind === 'Carried' && occ.at.by === player) return e;
+  }
+  return undefined;
+}
+
 /** 路径上所有路障所在格：`planWalk` 据此截断（纯拓扑不知道 occupancy）。 */
 export function roadblockTiles(w: World): Set<number> {
   const out = new Set<number>();

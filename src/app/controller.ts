@@ -173,6 +173,8 @@ const SAMPLE_CARDS = [
   'item_turn',
   'item_stay',
   'item_turtle',
+  'item_summon',
+  'item_banish',
   'item_auction',
   'item_shift',
 ];

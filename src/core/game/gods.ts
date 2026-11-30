@@ -23,7 +23,7 @@ import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile } from './occupancy';
 import { PassiveGate } from './passive';
-import { TokenPosition } from './player';
+import { TokenPosition, Heading } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 
@@ -182,11 +182,12 @@ export function godOnTile(w: World, tile: number): [Entity, Occupancy] | undefin
   return found;
 }
 
-export type GodExit = 'Expired' | 'Replaced';
+export type GodExit = 'Expired' | 'Replaced' | 'Banished';
 
 export const GOD_EXIT_LABEL: Record<GodExit, string> = {
   Expired: '期满',
   Replaced: '被顶走',
+  Banished: '送走',
 };
 
 // ===== 效果装配（P6b①：钱链与上身一次性效果） =====
@@ -689,6 +690,76 @@ export const settleLandDeityLandingSystem: SysFn = (w) => {
     w.send(Msg.LandTaken, { player: landing.player, land, from });
   }
 };
+
+// ===== 两张符（P6d） =====
+
+/**
+ * 送神符送得走谁。**穷尽表，不许 default**：加一位神必须当场回答「这张符管不管它」。
+ *
+ * 唯一说「不送」的是死神 —— PLAN §三 那句「送神符对死神无效」。他今天既上不了街
+ * 也没有召唤路径，所以这条判据在正路上走不到，但表要先说对。
+ *
+ * 读法上的边界：**只能送自己身上的那位**。这张卡没有目标，对手身上的神不是
+ * 我能单方面送走的东西。
+ */
+export function banishable(god: God): boolean {
+  switch (god) {
+    case 'Death':
+      return false;
+    case 'BigRich':
+    case 'SmallRich':
+    case 'BigFortune':
+    case 'SmallFortune':
+    case 'BigPoor':
+    case 'SmallPoor':
+    case 'BigDoom':
+    case 'SmallDoom':
+    case 'Angel':
+    case 'Devil':
+    case 'LandDeity':
+      return true;
+    default: {
+      const never: never = god;
+      throw new Error(`unknown god ${String(never)}`);
+    }
+  }
+}
+
+/**
+ * 请神符的选法：路上**离我最近**那一位，连同他站的那一格与离几步。
+ *
+ * 「最近」读的是双向最短（`BoardDef.ringDistance`）而不是「我走过去要几步」——
+ * 后面那位如果沿行进方向最近，他下一回合本来就会踩到，这张卡就白买了一次走路
+ * （与购地卡同一条理由：这些卡卖的不是折扣，是「不必走到那一格」）。
+ * 同距由行进方向决胜（`stepsToward`），所以一张转向卡会换掉请到的那位。
+ *
+ * 候选只来自路上：别人身上的那位不在这里（请神符不能从别人身上抢），
+ * 恶犬不是神，也不在对象里。面板与规则层读同一句，不各算一遍。
+ */
+export function nearestGod(
+  w: World,
+  player: Entity,
+): { entity: Entity; god: God; tile: number; steps: number } | undefined {
+  const pos = w.get(player, TokenPosition);
+  if (!pos) return undefined;
+  const heading = w.get(player, Heading)?.value ?? 'Forward';
+  const def = w.res(ActiveBoard).def;
+  let best: { entity: Entity; god: God; tile: number; steps: number } | undefined;
+  let bestKey: [number, number] | undefined;
+  for (const [entity, occ] of w.q1(Occupancy)) {
+    if (occ.kind !== 'God' || occ.god === undefined) continue;
+    const tile = occ.tile();
+    if (tile === undefined) continue;
+    const distance = def.ringDistance(pos.tile, tile);
+    const ahead = def.stepsToward(pos.tile, tile, heading);
+    if (bestKey !== undefined && (distance > bestKey[0] || (distance === bestKey[0] && ahead >= bestKey[1]))) {
+      continue;
+    }
+    bestKey = [distance, ahead];
+    best = { entity, god: occ.god, tile, steps: distance };
+  }
+  return best;
+}
 
 /**
  * 一位神上身。**只有这一个出口**，因为四件事必须同时成立：旧的那位留一条「怎么走的」

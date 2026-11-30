@@ -9,6 +9,7 @@
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { briefOf, type CardDef, ItemCards } from './cards';
+import { banishable, heldGod, nearestGod } from './gods';
 import { PendingDecision } from './pending';
 import { Msg, type CardAim } from './msgs';
 import { TurnOrder } from './order';
@@ -78,7 +79,10 @@ export type PlayDeny =
   | 'Passive'
   | 'BadAim'
   | 'NoVictim'
-  | 'Unsupported';
+  | 'Unsupported'
+  | 'NoGod'
+  | 'NoBanish'
+  | 'GodRefuses';
 
 export const PLAY_DENY_LABEL: Record<PlayDeny, string> = {
   WindowClosed: '只能在自己掷骰前出牌',
@@ -87,6 +91,10 @@ export const PLAY_DENY_LABEL: Record<PlayDeny, string> = {
   BadAim: '这张卡不能打给它',
   NoVictim: '找不到承受的人',
   Unsupported: '这条效果还没接上',
+  NoGod: '路上现在没有一位神',
+  NoBanish: '身上没有神可送',
+  // 今天只有死神不吃（`banishable` 那一格），所以这句不需要带名字
+  GodRefuses: '死神不吃送神符',
 };
 
 /** 这一条效果今天接没接上（没接上的卡整张不出手，免得扣了卡什么都不做）。 */
@@ -99,6 +107,8 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'move_cap',
   'buy_land',
   'land_status',
+  'summon_god',
+  'banish_god',
 ]);
 
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */
@@ -161,7 +171,31 @@ function victimOf(
   }
 }
 
-/** 出牌的三道门（窗口、卡在手、目标合法）外加「这条效果接没接上」。 */
+/**
+ * 两张神明符此刻**落空**的原因：路上没有神可请，或身上没有神可送／那位送不走。
+ * 判据放在 `playCardSystem` 扣卡之前 —— **办不成时卡不消耗**；灰按钮那句为什么
+ * 读的也是这一句（判据分叉的形状从来不是「钱少了」，是「卡没了事没成」）。
+ */
+function unmetPrecondition(w: World, def: CardDef, player: Entity): PlayDeny | undefined {
+  for (const effect of def.effects) {
+    switch (effect.action) {
+      case 'summon_god':
+        if (nearestGod(w, player) === undefined) return 'NoGod';
+        break;
+      case 'banish_god': {
+        const held = heldGod(w, player);
+        if (held === undefined) return 'NoBanish';
+        if (!banishable(held)) return 'GodRefuses';
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return undefined;
+}
+
+/** 出牌的三道门（窗口、卡在手、目标合法）外加「这条效果接没接上」与「这张符落不落空」。 */
 export function playDeny(w: World, player: Entity, card: string, aim: CardAim): PlayDeny | undefined {
   if (playOpener(w) !== player) return 'WindowClosed';
   const set = w.res(ItemCards).set;
@@ -174,7 +208,7 @@ export function playDeny(w: World, player: Entity, card: string, aim: CardAim): 
   if (!aimIsLegal(ledger, def, aim, player)) return 'BadAim';
   if (!effectsSupported(def)) return 'Unsupported';
   if (victimOf(ledger, def, aim, player) === undefined) return 'NoVictim';
-  return undefined;
+  return unmetPrecondition(w, def, player);
 }
 
 /** 出牌：主语只认当前回合玩家；先扣卡再把整套效果交给门（办到一半也不该留下能再打的卡）。 */
