@@ -622,6 +622,12 @@ body {
   margin-top: 2px;
 }
 
+.hand-hint {
+  align-self: center;
+  font-size: 11px;
+  color: var(--dim);
+}
+
 .panel-head {
   display: flex;
   align-items: center;

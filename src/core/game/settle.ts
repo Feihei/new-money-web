@@ -5,7 +5,7 @@ import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { strike, type LandDamage } from './damage';
 import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
-import { deniesAcquire, extraLevels, heldGod, takesLanding } from './gods';
+import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
 import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
 import { Msg } from './msgs';
 import {
@@ -105,6 +105,16 @@ export class Ledger {
 
   isBankrupt(player: Entity): boolean {
     return this.world.has(player, Bankrupt);
+  }
+
+  /**
+   * 他身上那位让**置产这一族**（买地、加盖）办不成的神；`undefined` = 没有这一位。
+   * 判据与 `buyPrice`/`upgrade` 读同一句 `deniesAcquire`：报价窗口开不开、灰按钮念哪句，
+   * 与规则层认不认不会分叉。
+   */
+  deniedGod(player: Entity): God | undefined {
+    const god = heldGod(this.world, player);
+    return god !== undefined && deniesAcquire(god) ? god : undefined;
   }
 
   solvent(): [Entity, number][] {

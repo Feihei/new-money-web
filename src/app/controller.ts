@@ -8,7 +8,7 @@ import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
 import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
-import { GOD_LABEL, GOD_EXIT_LABEL, Possession } from '../core/game/gods';
+import { GOD_LABEL, GOD_EXIT_LABEL, Possession, acquireDeniedWord, banishable, heldGod, nearestGod } from '../core/game/gods';
 import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
@@ -824,16 +824,36 @@ export class GameController {
       return deny === undefined ? null : PLAY_DENY_LABEL[deny];
     };
 
+    const held = heldGod(world, human);
+    const denied = ledger.deniedGod(human);
+    const deniedWord = denied !== undefined ? acquireDeniedWord(denied) : null;
+
+    // 两张神符按得动时补的那句读数：请神符「请来谁、离几步」，送神符「送走的是哪位」。
+    // 判据与规则层同一句（`nearestGod`／`banishable`），灰着时没有读数可报
+    const charmHint = (def: CardDef): string | null => {
+      for (const effect of def.effects) {
+        if (effect.action === 'banish_god') {
+          if (held !== undefined && banishable(held)) return `送走的是${GOD_LABEL[held]}`;
+        } else if (effect.action === 'summon_god') {
+          const found = nearestGod(world, human);
+          if (found !== undefined) return `最近那位是${GOD_LABEL[found.god]}，离 ${found.steps} 步`;
+        }
+      }
+      return null;
+    };
+
     const rows: HandRow[] = [];
     for (const id of hand.cards) {
       const def = set.find(id);
       if (!def) continue;
       const buttons: HandButton[] = [];
+      const hint = charmHint(def);
       const push = (label: string, aim: CardAim): void => {
-        buttons.push({ label, aim, why: whyOf(id, aim) });
+        const why = whyOf(id, aim);
+        buttons.push({ label, aim, why, hint: why === null ? hint : null });
       };
       const gray = (label: string, why: string): void => {
-        buttons.push({ label, aim: null, why });
+        buttons.push({ label, aim: null, why, hint: null });
       };
       if (!def.passive) {
         if (!effectsSupported(def)) {
@@ -851,7 +871,9 @@ export class GameController {
           if (buttons.length === 0) gray('用', '还没有人有地');
         } else if (def.target === 'unowned_land') {
           for (const pick of parcels) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
-          if (buttons.length === 0) gray('用', '没有买得起的无主地');
+          // 「买不下来」有两个来源：钱不够，与身上那位衰神／死神让整族事办不成。
+          // 对附身的人念「没有买得起的无主地」是句假话 —— 地是无主的、钱也够
+          if (buttons.length === 0) gray('用', deniedWord ?? '没有买得起的无主地');
         } else {
           const never: never = def.target;
           throw new Error(`unknown card target ${String(never)}`);

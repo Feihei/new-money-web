@@ -8,6 +8,7 @@ import { ActiveBoard } from '../src/core/game/active';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { CardSet } from '../src/core/game/cards';
 import {
+  acquireDeniedWord,
   agePossession,
   attach,
   blessesLanding,
@@ -109,6 +110,7 @@ function makeGame(seed = 7n): Game {
     Msg.CardGained,
     Msg.CardLost,
     Msg.BuyOffered,
+    Msg.UpgradeOffered,
     Msg.LandBought,
     Msg.RentDue,
     Msg.LandTaken,
@@ -990,6 +992,54 @@ describe('不是钱的那几处（P6b②）', () => {
   it('期满那一回合不再吃卡', () => {
     expect(cardsEaten('BigDoom', 1, 10)).toBe(0);
     expect(cardsEaten('BigDoom', 2, 10)).toBe(2);
+  });
+});
+
+// ===== P6e：神明线的画面收口（措辞与规则层共读同一句判据） =====
+
+describe('P6e：衰神拦住置产，报价连窗口都不开', () => {
+  it('「必败」那一句带上是哪位神', () => {
+    expect(acquireDeniedWord('BigDoom')).toBe('大衰神在，买地建屋必败');
+    for (const god of GODS) {
+      if (!deniesAcquire(god)) continue;
+      expect(acquireDeniedWord(god), `${GOD_LABEL[god]} 那句没带上名字`).toContain(GOD_LABEL[god]);
+    }
+  });
+
+  it('踩到无主地：没有神时照常报价，衰神在场连窗口都不开', () => {
+    {
+      const g = makeGame();
+      const { p0 } = pair(g);
+      landHere(g, p0, 1);
+      expect(g.ev.of(Msg.BuyOffered)).toEqual([{ player: p0, land: 0 }]);
+    }
+    {
+      const g = makeGame();
+      const { w, p0 } = pair(g);
+      attach(w, p0, 'BigDoom', 0);
+      landHere(g, p0, 1);
+      expect(g.ev.of(Msg.BuyOffered), '报价不该弹出来').toEqual([]);
+      expect(w.res(PendingDecision).active()).toBeUndefined();
+    }
+  });
+
+  it('站在自己地上：没有神时照常报加盖价，衰神在场不报价', () => {
+    {
+      const g = makeGame();
+      const { p0 } = pair(g);
+      ownBoth(g, p0);
+      landHere(g, p0, 1);
+      expect(g.ev.of(Msg.UpgradeOffered).length).toBe(1);
+    }
+    {
+      const g = makeGame();
+      const { w, p0 } = pair(g);
+      ownBoth(g, p0);
+      attach(w, p0, 'BigDoom', 0);
+      landHere(g, p0, 1);
+      expect(g.ev.of(Msg.UpgradeOffered), '加盖报价不该弹出来').toEqual([]);
+      expect(w.res(PendingDecision).active()).toBeUndefined();
+    }
   });
 });
 

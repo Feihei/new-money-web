@@ -105,6 +105,9 @@ export const settlePropertyLanding: SysFn = (w) => {
   const pending = w.res(PendingDecision);
 
   if (view.owner === null) {
+    // 衰神／死神在：置产必败，连报价都不弹 —— 弹一张按下去必然失败的模态，
+    // 玩家会以为是自己按错了，而不是身上那位神不让买（与 `Books::acquire_denied` 同一句）
+    if (ledger.deniedGod(landing.player) !== undefined) return;
     // 土地公踩到无主地**不问价**（过户由排在后面的 `settleLandDeityLandingSystem` 做）：
     // 先弹一张「是否购买此地」、答完才发现地已经归他，那是一个答完就失效的窗口
     if (ledger.takesLanding(landing.player)) return;
@@ -157,6 +160,8 @@ export function offerOwnLand(
   if (!def || def.landType === 'commercial') return false;
   const pid = ledger.idOf(player);
   if (pid === undefined) return false;
+  // 衰神／死神在：加盖必败，与买地同一条口径 —— 不报价（规则层 `Ledger.upgrade` 也拒）
+  if (ledger.deniedGod(player) !== undefined) return false;
   const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
   if (!canUpgrade(view, pid, ledger.views(), cost, ledger.balance(player), w.res(GameRules))) {
     return false;

@@ -447,6 +447,14 @@ export function deniesAcquire(god: God): boolean {
   }
 }
 
+/**
+ * 「置产这一族今天不给做」那一句，带神名（判据是 [`deniesAcquire`]，这里只负责念出来）。
+ * 灰按钮与规则层共读 —— 只说「买不了」而不说是哪位神拦的，等于把信息推给玩家去查。
+ */
+export function acquireDeniedWord(god: God): string {
+  return `${GOD_LABEL[god]}在，买地建屋必败`;
+}
+
 /** 这位神在场时，一次加盖**多盖几层**（层不是倍；封顶照旧由上限夹住）。 */
 export function extraLevels(god: God): number {
   switch (god) {

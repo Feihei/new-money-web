@@ -91,6 +91,8 @@ export interface HandButton {
   label: string;
   aim: CardAim;
   why: string | null;
+  /** 按得动时补的那句读数（今天只有两张神符：请来谁离几步、送走的是哪位）。 */
+  hint: string | null;
 }
 
 export interface HandRow {
@@ -465,6 +467,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         if (b.why) btn.title = b.why;
         btn.addEventListener('click', () => cb.onPlayCard(row.id, b.aim));
         ops.appendChild(btn);
+        if (b.hint) ops.appendChild(el('span', 'hand-hint', b.hint));
       }
       box.appendChild(ops);
       handRows.appendChild(box);
