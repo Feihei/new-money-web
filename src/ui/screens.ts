@@ -237,6 +237,8 @@ export interface HudState {
   arcade: MinigameView | null;
   /** 此刻存不了的那句为什么；`null` = 存档按钮亮着。 */
   saveWhy: string | null;
+  /** 调试面板的只读行；`null` = 关着。 */
+  debug: string[] | null;
   over: { winner: string | null } | null;
 }
 
@@ -266,6 +268,7 @@ export function createMenu(
   onContinue?: () => void,
   continueWhy?: string,
   notice?: string,
+  onSettings?: () => void,
 ): HTMLElement {
   const root = el('div', 'screen menu');
   const card = el('div', 'menu-card');
@@ -282,6 +285,11 @@ export function createMenu(
   else cont.disabled = true;
   cont.title = continueWhy ?? '从本机存档继续';
   card.appendChild(cont);
+
+  const settings = el('button', 'btn big', '设置');
+  if (onSettings) settings.addEventListener('click', onSettings);
+  else settings.disabled = true;
+  card.appendChild(settings);
 
   card.appendChild(el('div', 'menu-foot', '规则层 TypeScript · 表现层 three.js · 数据与 Bevy 版同源'));
   root.appendChild(card);
@@ -397,6 +405,10 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
   const logBox = el('div', 'log-box');
   root.appendChild(logBox);
+
+  const debugBox = el('div', 'debug-panel hidden');
+  root.appendChild(debugBox);
+  let debugSig: string | null = null;
 
   const toolbar = el('div', 'toolbar');
   const diceBox = el('div', 'dice-box', '—');
@@ -1011,6 +1023,17 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     if (osig !== overSig) {
       overSig = osig;
       renderOver(state.over);
+    }
+
+    const dsig = state.debug ? state.debug.join('\n') : null;
+    if (dsig !== debugSig) {
+      debugSig = dsig;
+      debugBox.classList.toggle('hidden', dsig === null);
+      clear(debugBox);
+      if (state.debug) {
+        debugBox.appendChild(el('div', 'debug-head', '调试面板'));
+        for (const line of state.debug) debugBox.appendChild(el('div', 'debug-line', line));
+      }
     }
 
     renderMarket(state.market);

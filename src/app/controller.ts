@@ -48,6 +48,7 @@ import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import { GameSession } from '../core/game/session';
 import {
   Bankrupt,
+  Detention,
   Heading,
   LotteryTickets,
   PlayerColor,
@@ -61,6 +62,7 @@ import {
   type DetentionPlace,
   type GameSetup,
 } from '../core/game/player';
+import { Rng } from '../core/rng';
 import { GameRules } from '../core/game/rules';
 import { resumeGame } from '../core/game/resume';
 import { Ledger } from '../core/game/settle';
@@ -69,6 +71,7 @@ import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
 import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { readSave, writeSave } from './save';
+import { applyQuerySettings, applyWalkSpeed, loadSettings, saveSettings, type Settings } from './settings';
 import { BoardScene } from '../render/board-scene';
 import { clear, cssColor, el, money } from '../ui/dom';
 import type { MinigameView } from '../ui/minigame';
@@ -91,6 +94,7 @@ import {
   type LotteryCell,
   type MarketView,
 } from '../ui/screens';
+import { createSettings } from '../ui/settings';
 
 interface RawCharacter {
   id: string;
@@ -217,6 +221,8 @@ export class GameController {
   private holidaySet: HolidaySet | undefined;
   private fateCards: CardSet | undefined;
   private newsSet: NewsSet | undefined;  private itemCards: CardSet | undefined;
+  private settings: Settings;
+  private settingsNote: { text: string; failed: boolean } | null = null;
 
   private readonly tracked: Tracked[] = [];
 
@@ -227,6 +233,8 @@ export class GameController {
   ) {
     this.tooltip = el('div', 'tooltip hidden');
     document.body.appendChild(this.tooltip);
+    const search = typeof location === 'undefined' ? '' : location.search;
+    this.settings = applyQuerySettings(loadSettings(), search);
     canvas.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
     canvas.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'));
     canvas.addEventListener('click', () => this.onCanvasClick());
@@ -273,6 +281,7 @@ export class GameController {
         () => void this.loadGame(),
         saved.why,
         notice,
+        () => this.showSettings(),
       ),
     );
   }
@@ -291,6 +300,42 @@ export class GameController {
     const errors = board.validate();
     if (errors.length > 0) throw new Error(errors.slice(0, 3).join('；'));
     return board;
+  }
+
+  private showSettings(): void {
+    this.stopGame();
+    this.renderSettings();
+  }
+
+  private renderSettings(): void {
+    this.mount(
+      createSettings(this.settings, this.settingsNote, {
+        onSpeed: (seconds) => {
+          this.settings = { ...this.settings, walkStepInterval: seconds };
+          this.persistSettings();
+          this.renderSettings();
+        },
+        onToggleDebug: () => {
+          this.settings = { ...this.settings, debugPanel: !this.settings.debugPanel };
+          this.persistSettings();
+          this.renderSettings();
+        },
+        onClose: () => {
+          this.settingsNote = null;
+          this.showMenu();
+        },
+      }),
+    );
+  }
+
+  private persistSettings(): void {
+    try {
+      saveSettings(this.settings);
+      this.settingsNote = { text: '已保存，下次打开仍然有效', failed: false };
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      this.settingsNote = { text: `保存失败：${text}`, failed: true };
+    }
   }
 
   /** 菜单「继续游戏」：整条读档失败都回到主菜单，并把原因写在那儿。 */
@@ -539,6 +584,8 @@ export class GameController {
     const app = this.app;
     const world = this.world;
     if (app && world) {
+      const rules = world.tryRes(GameRules);
+      if (rules) applyWalkSpeed(rules, this.settings);
       app.update(dt);
       this.collectMessages();
       this.scene.sync(this.landStates(), this.playerStates(), Math.min(dt, 0.05));
@@ -767,8 +814,42 @@ export class GameController {
     return out;
   }
 
-  private hudState(): HudState {
-    const world = this.world;
+  /** 调试面板的只读行：与 `hudState` 同一帧读世界，不另存影子。 */
+  private debugLines(world: World, handles: GameHandles): string[] {
+    const current = handles.order.current();
+    const seats = handles.order.order
+      .map((e, i) => `${i === handles.order.cursor ? '▶' : ''}${nameOfEntity(e, world)}`)
+      .join(' · ');
+    const pending = world.res(PendingDecision).active();
+    const lines = [
+      `相位 ${phase(world)} · 回合 ${handles.session.turnCount + 1} · 物价 ${handles.session.priceIndex.toFixed(4)}`,
+      `当前 ${current === undefined ? '—' : nameOfEntity(current, world)} · 座次 ${seats}`,
+      `待决 ${pending ? pending[1].kind : '—'} · 门 ${world.res(PassiveGate).queue.length} · 拍卖 ${world.res(Auction).lot ? '进行中' : '—'}`,
+    ];
+    for (const p of handles.players) {
+      const id = world.get(p, PlayerTag)?.id ?? -1;
+      const name = world.get(p, PlayerName)?.name ?? `玩家 ${id}`;
+      const cash = world.get(p, Wallet)?.cash ?? 0;
+      const points = world.get(p, Points)?.points ?? 0;
+      const tile = world.get(p, TokenPosition)?.tile ?? -1;
+      const flags = [
+        world.has(p, Bankrupt) ? '破产' : '',
+        world.get(p, Detention) ? '拘留' : '',
+        world.get(p, Possession) ? '附身' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      lines.push(`P${id} ${name} $${cash} 点${points} @${tile}${flags ? ` ${flags}` : ''}`);
+    }
+    const rng = world.tryRes(Rng);
+    if (rng) {
+      const at = rng.positions();
+      lines.push(`RNG 骰${at.dice} 卡${at.cards} 神${at.god} AI${at.ai}`);
+    }
+    return lines;
+  }
+
+  private hudState(): HudState {    const world = this.world;
     const board = this.board;
     const handles = this.handles;
     if (!world || !board || !handles) throw new Error('no game');
@@ -829,6 +910,7 @@ export class GameController {
       items: this.itemView(),
       arcade: this.arcadeView(),
       saveWhy: saveDeny === undefined ? null : SAVE_DENY_LABEL[saveDeny],
+      debug: this.settings.debugPanel ? this.debugLines(world, handles) : null,
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
     };
   }
