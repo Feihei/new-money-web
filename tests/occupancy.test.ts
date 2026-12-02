@@ -267,7 +267,7 @@ describe('地雷与恶犬', () => {
     expect(occupancyOnTile(w, 1)).toBeUndefined();
   });
 
-  it('步行撞恶犬被咬住院；开车把它撞飞', () => {
+  it('步行撞恶犬被咬住院、狗咬完离开；开车把它撞飞', () => {
     const walked = makeGame();
     {
       const w = walked.app.world;
@@ -279,7 +279,7 @@ describe('地雷与恶犬', () => {
       remote(walked, p0, 2);
       expect(walked.ev.of(Msg.WalkHalted)[0]?.cause).toBe('Dog');
       expect(detentionOf(walked, p0)?.term).toEqual({ kind: 'Turns', n: 3 });
-      expect(occupancyOnTile(w, 1)?.[1].kind).toBe('Dog');
+      expect(occupancyOnTile(w, 1)).toBeUndefined();
     }
 
     const driven = makeGame(9n);

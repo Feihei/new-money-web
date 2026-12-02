@@ -25,7 +25,6 @@ import { TurnOrder } from '../src/core/game/order';
 import { phase, setPhase } from '../src/core/game/phase';
 import { PassiveGate } from '../src/core/game/passive';
 import { Detention, Points, StaySentence, Villain, type PlayerSetup } from '../src/core/game/player';
-import { Occupancy } from '../src/core/game/occupancy';
 import { Rng } from '../src/core/rng';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
@@ -57,15 +56,11 @@ function boot(setup: PlayerSetup[]): Game {
   const app = new App();
   installCore(app);
   const handles = beginGame(app.world, { board, seed: 7n, setup: { players: setup }, rules: GameRules.instant() });
-  // P14 测的是 AI 座位：恶人（尤其恶犬）在长跑里会把路口咬成无限循环，那是 P12 的题目。
-  // 摘掉它们，世界剩下的人与地才是 AI 的读数对象。
+  // P14 测的是 AI 座位：四位恶人是 P12 的行动者，摘掉他们，世界剩下的人与地
+  // 才是 AI 的读数对象。恶犬不用摘 —— 咬完即走，不会再形成吸收态。
   for (const v of handles.villains) {
     handles.order.remove(v);
     app.world.despawn(v);
-  }
-  // 棋盘上的野狗也是同一类：反向走 + 狗在医院路口 = 永远咬回去。
-  for (const [e, occ] of [...app.world.q1(Occupancy)]) {
-    if (occ.kind === 'Dog') app.world.despawn(e);
   }
   return { app, board, handles, world: app.world };
 }
@@ -306,14 +301,6 @@ describe('AI 座位', () => {
     const g = boot(setup);
     const human = g.handles.players[0]!;
     g.app.addSystems('PreUpdate', sys('human_buttons', humanButtons(human)));
-    // 恶犬（土地公期满接位）会蹲在路口：反向走 + 医院路口 = 永远咬回去，局就再也走不完。
-    // 那是 P5/P12 的平衡题；P14 的长跑只留人与地，所以每帧把狗清掉。
-    g.app.addSystems(
-      'PreUpdate',
-      sys('no_dogs', (w) => {
-        for (const [e, occ] of [...w.q1(Occupancy)]) if (occ.kind === 'Dog') w.despawn(e);
-      }),
-    );
 
     for (let i = 0; i < 150_000 && phase(g.world) !== 'Over'; i++) g.app.update();
     expect(phase(g.world)).toBe('Over');

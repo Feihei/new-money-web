@@ -165,8 +165,9 @@ export const walkStepSystem: SysFn = (w) => {
           mine = undefined;
         }
       }
-      // 恶犬：有车撞飞它，步行被咬。
-      if (dog !== undefined && mount.value !== 'Foot') w.cmd.despawn(dog);
+      // 恶犬：有车撞飞它；步行被咬之后它也会离开 —— 狗若留下，同一段路会变成
+      // 「咬回医院路口 → 出院 → 原方向再咬」的吸收态（P14 长跑踩出）。
+      if (dog !== undefined) w.cmd.despawn(dog);
 
       const cause: HaltCause | undefined = exploded
         ? 'TimeBomb'
