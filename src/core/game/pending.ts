@@ -2,6 +2,7 @@
 import type { Entity } from '../ecs/world';
 import type { CardBrief } from './cards';
 import type { DetentionPlace } from './player';
+import type { MagicFilter } from './magic';
 import type { MinigameKind } from './rules';
 
 /** 待决事项：窗口的种类与关于哪块地。 */
@@ -16,7 +17,11 @@ export type Pending =
   | { kind: 'Minigame'; game: MinigameKind }
   | { kind: 'Bail'; place: DetentionPlace }
   /** 被动卡之门挂着这一问（`passive.ts` 的 `PassiveGate` 才是它的正文）。 */
-  | { kind: 'Passive' };
+  | { kind: 'Passive' }
+  /** 拍卖台：窗口挂给「此刻该出价的那一位」，三种 `Decision` 一律不认（P9）。 */
+  | { kind: 'Auction' }
+  /** 魔法屋：女巫摇出的条件；名单在 `MagicRitual` 里，**不上屏**（P13c）。 */
+  | { kind: 'MagicSpell'; filter: MagicFilter };
 
 export class PendingDecision {
   player: Entity | null = null;

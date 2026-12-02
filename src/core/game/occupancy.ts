@@ -22,7 +22,7 @@ import { Msg } from './msgs';
 import { TurnOrder } from './order';
 import { PendingDecision } from './pending';
 import { phase, setPhase } from './phase';
-import { Bankrupt, Mount, TokenPosition, Walker } from './player';
+import { Bankrupt, Mount, TokenPosition, Villain, Walker } from './player';
 import { Ledger } from './settle';
 
 /** 定时炸弹走满多少步爆（拾取即第 1 步，合计 38 步）。 */
@@ -200,6 +200,17 @@ export const settleLandingOccupancySystem: SysFn = (w, rt) => {
   for (const arrival of rt.read(Msg.PlayerArrived)) {
     const found = occupancyOnTile(w, arrival.to);
     if (!found || found[1].kind !== 'Chest') continue;
+    // 恶人没有道具栏：小偷把整只箱子连底搬走（给谁由 `thief_deliver` 凭 `Hired` 回答），
+    // 其余三位路过宝箱不碰它 —— 他们的口袋不是玩家的口袋。
+    const villain = w.get(arrival.player, Villain);
+    if (villain) {
+      if (villain.kind === 'Thief') {
+        const item = ITEM_KINDS[w.res(Rng).pickLoot(0, ITEM_KINDS.length - 1)]!;
+        w.cmd.despawn(found[0]);
+        w.send(Msg.ItemThieved, { thief: arrival.player, item, tile: arrival.to });
+      }
+      continue;
+    }
     const inventory = w.get(arrival.player, Inventory);
     if (!inventory) continue;
     const item = ITEM_KINDS[w.res(Rng).pickLoot(0, ITEM_KINDS.length - 1)]!;

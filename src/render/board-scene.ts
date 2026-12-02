@@ -20,7 +20,7 @@ const TILE_COLORS: Record<TileKind, number> = {
   shop: 0x7a4f2e,
   arcade: 0x9a3f6a,
   company: 0x4a4f7a,
-  news: 0x5a5a5a,
+  news: 0x2f9fb3,
   magic: 0x6a3a8a,
 };
 
@@ -41,7 +41,7 @@ const KIND_LABEL: Record<TileKind, string> = {
   shop: '百货',
   arcade: '游乐场',
   company: '公司',
-  news: '新闻',
+  news: '新闻中心',
   magic: '魔法屋',
 };
 

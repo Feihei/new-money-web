@@ -1,12 +1,14 @@
 /** 账本（settle.rs 的 `Books`）：钱的唯一出口、地产成交与破产清算。 */
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
+import { Auction, type LiquidationPlan } from './auction';
 import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { strike, type LandDamage } from './damage';
-import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
+import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
-import { BuildingLevel, LandTag, Mortgaged, Owner } from './land';
+import { areaOfLands, BuildingLevel, LandTag, Mortgaged, Owner } from './land';
+import type { LandArea } from './cards';
 import { Msg } from './msgs';
 import {
   BankBalance,
@@ -16,6 +18,7 @@ import {
   Points,
   StockHoldings,
   Wallet,
+  type DetentionPlace,
 } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
@@ -97,6 +100,56 @@ export class Ledger {
   ownerOf(land: number): Entity | undefined {
     const owner = this.view(land)?.owner;
     return owner === null || owner === undefined ? undefined : this.holder(owner);
+  }
+
+  /** 这个人此刻被拘留着（拍卖台的名单里要跳过：他在牢里，喊不了价）。 */
+  detained(player: Entity): boolean {
+    return this.world.has(player, Detention);
+  }
+
+  /** 此刻关在某一处的那些人（新闻按处筛人；破产者已经不在牌桌上）。 */
+  held(place: DetentionPlace): Entity[] {
+    const out: Entity[] = [];
+    for (const [e, d] of this.world.q1(Detention)) {
+      if (d.place === place && !this.world.has(e, Bankrupt)) out.push(e);
+    }
+    return out;
+  }
+
+  /** 名下地块（按地号升序）——「财产最多」逐块问现值时的清单。 */
+  ownedLands(player: Entity): number[] {
+    const pid = this.idOf(player);
+    if (pid === undefined) return [];
+    const out: number[] = [];
+    for (const v of this.views()) if (v.owner === pid) out.push(v.id);
+    return out.sort((a, b) => a - b);
+  }
+
+  /** 名下地块的块数（「第一大地主」先数块）。 */  landCountOf(player: Entity): number {
+    const pid = this.idOf(player);
+    if (pid === undefined) return 0;
+    let n = 0;
+    for (const v of this.views()) if (v.owner === pid) n += 1;
+    return n;
+  }
+
+  /** 名下地块的现值之和（「第一大地主」的决胜键；与拍卖起拍同一个表达式）。 */
+  landValueOf(player: Entity): number {
+    const pid = this.idOf(player);
+    if (pid === undefined) return 0;
+    let sum = 0;
+    for (const v of this.views()) {
+      if (v.owner !== pid) continue;
+      sum += this.marketValue(v.id) ?? 0;
+    }
+    return sum;
+  }
+
+  /** 范围内**无主**的地（公有地拍卖的执行侧与凭据侧共用这一个集合）。 */
+  publicLands(center: number, area: LandArea): number[] {
+    return areaOfLands(this.active.def, center, area)
+      .filter((land) => this.view(land)?.owner === null)
+      .sort((a, b) => a - b);
   }
 
   balance(player: Entity): number {
@@ -194,6 +247,33 @@ export class Ledger {
   }
 
   /**
+   * 女巫的「就地加盖」：他脚下那块地**免费**升一级（P13）。
+   *
+   * 与 `upgrade` 相邻但不共用：那条问「他是不是业主、现钱够不够」，这一条全都不问 ——
+   * 女巫不收费，也不管那块地是谁的。只留两个物理前提：未抵押、未满级。
+   * 大福神的 `extraLevels` **不叠加**（法术写的是「升一级」）。
+   */
+  upgradeWitch(land: number): number | undefined {
+    const view = this.view(land);
+    if (!view || view.mortgaged) return undefined;
+    const e = this.landEntity(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    if (!level || level.level >= this.rules.maxBuildingLevel) return undefined;
+    level.level += 1;
+    return level.level;
+  }
+
+  /** 女巫的「存现金」：全部现金转进存款；返回搬走的数（0 = 什么都没动）。 */
+  bankAllCash(player: Entity): number {
+    const all = this.balance(player);
+    if (all <= 0) return 0;
+    const bank = this.world.get(player, BankBalance);
+    if (!bank || !this.tryDebit(player, all)) return 0;
+    bank.deposit += all;
+    return all;
+  }
+
+  /**
    * 他身上那位神是不是「踩到的地直接归他」（土地公）。唯一读点：弹不弹购买报价
    * （`landing.ts`）与过不过户（`takeLand`）读同一句，不可能一个说行一个说不行。
    */
@@ -273,8 +353,7 @@ export class Ledger {
     return staged;
   }
 
-  /** 加钱的唯一入口；`amount <= 0` 什么都不做。 */
-  credit(player: Entity, amount: number): void {
+  /** 加钱的唯一入口；`amount <= 0` 什么都不做。 */  credit(player: Entity, amount: number): void {
     if (amount <= 0) return;
     const wallet = this.world.get(player, Wallet);
     if (!wallet) return;
@@ -298,6 +377,38 @@ export class Ledger {
     throw new InsufficientFunds(amount, available);
   }
 
+  /**
+   * 这块地的「市价」：`BuyLand` 那一档过一遍结算修正管线，**不带付钱人**。
+   *
+   * 报价侧走 `quoted()`，但拍卖的开槌价不是谁在买：带付钱人会把「买地免费」之类的
+   * 修正算进去，于是开槌价成了零。这与 `Books::market_value` 用 `payer: None` 同一句。
+   */
+  marketValue(land: number): number | undefined {
+    const view = this.view(land);
+    if (!view) return undefined;
+    const base = estateValue(this.active.def, view);
+    return stage(new Charge({ kind: 'BuyLand', land }, null, null, base), this.index, this.corrections)
+      .amount;
+  }
+
+  /**
+   * 拍卖落槌：锚住的价卖给买主，地产转手。
+   *
+   * 钱**不进 `settle()`**：它不是「过路费 / 买地」那类会触发神明豁免的钱，开槌时已经
+   * 按市价锚好；这里只扣、只记，不再过修正管线，也不会因为买主破产而另起一轮拍卖。
+   * 付不出时**一分不扣**并返回 undefined，地不转手（流标）。
+   */
+  auctionSale(buyer: Entity, land: number, price: number): number | undefined {
+    const pid = this.idOf(buyer);
+    if (pid === undefined) return undefined;
+    if (!this.tryDebit(buyer, price)) return undefined;
+    const e = this.landEntity(land);
+    if (e === undefined) return price;
+    const owner = this.world.get(e, Owner);
+    if (owner) owner.id = pid;
+    return price;
+  }
+
   /** 该付而付不起 → 当场破产：现金清零、地块摘归属、抵押清零。 */
   bankrupt(player: Entity, unpaid: number): void {
     if (this.isBankrupt(player)) return;
@@ -309,6 +420,19 @@ export class Ledger {
     }
     const pid = this.idOf(player);
     if (pid !== undefined) {
+      // 待拍的那份料必须在扣不到钱的那一刻记下：之后 `Owner` 会被抹掉，地就再也找不回来了。
+      // 顺序取「地价从低到高」，与抵押清单同一句（`mortgage.ts` 的纪律）。
+      const held: number[] = [];
+      for (const [land, e] of this.active.lands) {
+        const owner = this.world.get(e, Owner);
+        if (owner && owner.id === pid) held.push(land);
+      }
+      if (held.length > 0) {
+        held.sort((a, b) => a - b);
+        const plan: LiquidationPlan = { dead: player, plots: held };
+        const auction = this.world.tryRes(Auction);
+        if (auction) auction.liquidation.push(plan);
+      }
       for (const e of this.active.lands.values()) {
         const owner = this.world.get(e, Owner);
         const mortgage = this.world.get(e, Mortgaged);
@@ -320,6 +444,55 @@ export class Ledger {
     }
     this.world.set(player, new Bankrupt());
     this.world.send(Msg.PlayerBankrupt, { player, unpaid });
+  }
+
+  /**
+   * 强盗出场：全场存款各抽 `percent`%（**含雇主自己**），只动 `deposit`、不动贷款与融资
+   * （抢负债等于替银行销账）。返回总额与挨刀的人。
+   */
+  sweepDeposits(percent: number): { total: number; victims: Entity[] } {
+    let total = 0;
+    const victims: Entity[] = [];
+    for (const [player] of this.solvent()) {
+      const bank = this.world.get(player, BankBalance);
+      if (!bank || bank.deposit <= 0) continue;
+      const take = Math.floor((bank.deposit * percent) / 100);
+      if (take <= 0) continue;
+      bank.deposit -= take;
+      total += take;
+      victims.push(player);
+    }
+    return { total, victims };
+  }
+
+  /**
+   * 小偷出场：其他玩家点券各偷 `percent`% 给雇主（雇主自己不算，空口袋不算）。
+   * 走 `spendPoints` / `awardPoints` 正路，每人一条 `PointsChanged`。
+   */
+  stealPoints(employer: Entity, percent: number): { total: number; victims: Entity[] } {
+    let total = 0;
+    const victims: Entity[] = [];
+    for (const [player] of this.solvent()) {
+      if (player === employer) continue;
+      const points = this.points(player);
+      if (points <= 0) continue;
+      const take = Math.floor((points * percent) / 100);
+      if (take <= 0) continue;
+      if (!this.spendPoints(player, take)) continue;
+      total += take;
+      victims.push(player);
+    }
+    if (total > 0) this.awardPoints(employer, total);
+    return { total, victims };
+  }
+
+  /** 这块地的**地价**（不含楼）× 物价：流氓勒索与「买地」同一档缩放，不认任何人的免费特权。 */
+  landMarketPrice(land: number): number | undefined {
+    const view = this.view(land);
+    if (!view) return undefined;
+    const base = landPrice(this.active.def, view) ?? 0;
+    return stage(new Charge({ kind: 'BuyLand', land }, null, null, base), this.index, this.corrections)
+      .amount;
   }
 
   /** 全场现资产（物价指数的分子）：现金 + 存款 − 负债 + 地产折价 + 股票市值。 */

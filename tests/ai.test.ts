@@ -1,0 +1,322 @@
+/** P14 AI：座位会自己发意图；打分、出错、长跑与「不替人类答题」。 */
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { App, SystemRuntime, sys, type SysFn } from '../src/core/ecs/app';
+import type { Entity, World } from '../src/core/ecs/world';
+import {
+  AiCadence,
+  AiClock,
+  AI_PROFILES,
+  Candidates,
+  Controller,
+  aiRollSystem,
+  greedy,
+  itemUse,
+  leverage,
+  plotValue,
+  profileOf,
+  type AiMove,
+} from '../src/core/game/ai';
+import { Auction } from '../src/core/game/auction';
+import { parseBoard, type BoardDef } from '../src/core/game/board';
+import { PendingDecision } from '../src/core/game/landing';
+import { Msg } from '../src/core/game/msgs';
+import { TurnOrder } from '../src/core/game/order';
+import { phase, setPhase } from '../src/core/game/phase';
+import { PassiveGate } from '../src/core/game/passive';
+import { Detention, Points, StaySentence, Villain, type PlayerSetup } from '../src/core/game/player';
+import { Occupancy } from '../src/core/game/occupancy';
+import { Rng } from '../src/core/rng';
+import { GameRules } from '../src/core/game/rules';
+import { Ledger } from '../src/core/game/settle';
+import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
+
+const loadBoard = (name: string): BoardDef =>
+  parseBoard(readFileSync(new URL(`../public/assets/data/boards/${name}.json`, import.meta.url), 'utf8'));
+
+const HUMAN: PlayerSetup = { name: '人', color: [1, 0.3, 0.3], gender: 'Male', controller: Controller.human() };
+
+function seats(profiles: readonly (typeof AI_PROFILES.THREE)[number][]): PlayerSetup[] {
+  return profiles.map((p, i) => ({
+    name: `机${i}`,
+    color: [0.3, 0.5, 1],
+    gender: 'Female',
+    controller: Controller.ai(p),
+  }));
+}
+
+interface Game {
+  app: App;
+  board: BoardDef;
+  handles: GameHandles;
+  world: World;
+}
+
+function boot(setup: PlayerSetup[]): Game {
+  const board = loadBoard('prototype');
+  const app = new App();
+  installCore(app);
+  const handles = beginGame(app.world, { board, seed: 7n, setup: { players: setup }, rules: GameRules.instant() });
+  // P14 测的是 AI 座位：恶人（尤其恶犬）在长跑里会把路口咬成无限循环，那是 P12 的题目。
+  // 摘掉它们，世界剩下的人与地才是 AI 的读数对象。
+  for (const v of handles.villains) {
+    handles.order.remove(v);
+    app.world.despawn(v);
+  }
+  // 棋盘上的野狗也是同一类：反向走 + 狗在医院路口 = 永远咬回去。
+  for (const [e, occ] of [...app.world.q1(Occupancy)]) {
+    if (occ.kind === 'Dog') app.world.despawn(e);
+  }
+  return { app, board, handles, world: app.world };
+}
+
+/**
+ * 测试里的「人类自动驾驶」：替真人座位按按钮，别的什么都不碰。
+ *
+ * 它与 core 的 AI 是两件事：AI 只答 `Controller.ai` 的座位，这个夹具只答 `human` 那一席。
+ */
+function humanButtons(human: Entity): SysFn {
+  return (w) => {
+    const ph = phase(w);
+    if (ph === 'WaitRoll') {
+      const current = w.res(TurnOrder).current();
+      if (current !== human) return;
+      if (w.get(human, StaySentence) !== undefined) w.send(Msg.RequestStay, { player: human });
+      else w.send(Msg.RequestRoll, { player: human, dice: 0 });
+      return;
+    }
+    if (ph !== 'WaitDecision') return;
+    const pending = w.res(PendingDecision).active();
+    if (!pending || pending[0] !== human) return;
+    const about = pending[1];
+    switch (about.kind) {
+      case 'Buy': {
+        const price = w.res(Ledger).buyPrice(human, about.land);
+        w.send(Msg.DecisionChosen, { player: human, action: price === undefined ? 'Decline' : 'Accept' });
+        return;
+      }
+      case 'Upgrade':
+        w.send(Msg.DecisionChosen, { player: human, action: 'Decline' });
+        return;
+      case 'Minigame':
+        w.send(Msg.MinigameResult, {
+          player: human,
+          game: about.game,
+          score: Math.floor(w.res(GameRules).payoutOf(about.game).perfect / 2),
+          awarded: true,
+        });
+        return;
+      case 'Auction': {
+        const lot = w.res(Auction).lot;
+        if (lot && lot.bidder() === human) w.send(Msg.AuctionMove, { player: human, what: 'Withdraw' });
+        return;
+      }
+      case 'Passive': {
+        const asking = w.res(PassiveGate).asking();
+        if (asking && asking[0] === human) w.send(Msg.PassiveAnswered, { player: human, move: { kind: 'Decline' } });
+        return;
+      }
+      case 'Lottery':
+      case 'MagicSpell':
+      case 'RentNotice':
+      case 'Card':
+      case 'BankTeller':
+      case 'RemoteBuild':
+      case 'Bail':
+        w.send(Msg.DecisionChosen, { player: human, action: 'Acknowledge' });
+        return;
+      default: {
+        const never: never = about;
+        throw new Error(`human autopilot: ${JSON.stringify(never)}`);
+      }
+    }
+  };
+}
+
+// 延迟取组件，避免在夹具顶部再写一遍 import 列表
+function run(g: Game, frames: number): void {
+  for (let i = 0; i < frames; i++) g.app.update();
+}
+
+describe('AI 基座', () => {
+  it('greedy 对 12 个窗口每一种都有答案', () => {
+    const rules = new GameRules();
+    const cases: [Parameters<typeof greedy>[0], AiMove['kind']][] = [
+      [{ kind: 'Buy', land: 1 }, 'Decide'],
+      [{ kind: 'Upgrade', land: 1 }, 'Decide'],
+      [{ kind: 'RentNotice', land: 1, paid: 100 }, 'Decide'],
+      [{ kind: 'Card', card: null }, 'Decide'],
+      [{ kind: 'BankTeller' }, 'Decide'],
+      [{ kind: 'RemoteBuild' }, 'Decide'],
+      [{ kind: 'Lottery' }, 'Ticket'],
+      [{ kind: 'Minigame', game: 'pop_balloons' }, 'Score'],
+      [{ kind: 'Bail', place: 'Jail' }, 'Decide'],
+      [{ kind: 'Passive' }, 'Gate'],
+      [{ kind: 'Auction' }, 'Bid'],
+      [{ kind: 'MagicSpell', filter: 'Walker' }, 'Decide'],
+    ];
+    for (const [about, kind] of cases) expect(greedy(about, rules).kind).toBe(kind);
+    const score = greedy({ kind: 'Minigame', game: 'pop_balloons' }, rules);
+    expect(score).toEqual({ kind: 'Score', game: 'pop_balloons', score: 12 });
+    expect(greedy({ kind: 'Buy', land: 1 }, rules)).toEqual({ kind: 'Decide', action: 'Accept' });
+    expect(greedy({ kind: 'Auction' }, rules)).toEqual({ kind: 'Bid', what: 'Raise' });
+    expect(greedy({ kind: 'Passive' }, rules)).toEqual({ kind: 'Gate', move: { kind: 'Decline' } });
+  });
+
+  it('三档性格读成三种人：五个偏好递减、失误率递增', () => {
+    const [shark, plain, goody] = AI_PROFILES.THREE;
+    for (const key of ['buy', 'debt', 'stock', 'build', 'harm'] as const) {
+      expect(shark[key]).toBeGreaterThan(plain[key]);
+      expect(plain[key]).toBeGreaterThan(goody[key]);
+    }
+    expect(shark.fumble).toBeLessThan(plain.fumble);
+    expect(plain.fumble).toBeLessThan(goody.fumble);
+    for (const p of AI_PROFILES.THREE) {
+      for (const key of ['buy', 'debt', 'stock', 'build', 'harm', 'fumble'] as const) {
+        expect(p[key]).toBeGreaterThanOrEqual(0);
+        expect(p[key]).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('候选表：5 分赢 1 分；手滑取第二名；只有一条不越界；同分按加入顺序', () => {
+    const table = new Candidates();
+    table.add(1, { kind: 'Decide', action: 'Decline' });
+    table.add(5, { kind: 'Decide', action: 'Accept' });
+    table.add(3, { kind: 'Ticket' });
+    expect(table.take(false)).toEqual({ kind: 'Decide', action: 'Accept' });
+    expect(table.take(true)).toEqual({ kind: 'Ticket' });
+
+    const only = new Candidates();
+    only.add(2, { kind: 'Ticket' });
+    expect(only.take(true)).toEqual({ kind: 'Ticket' });
+
+    const tie = new Candidates();
+    tie.add(2, { kind: 'Bid', what: 'Raise' });
+    tie.add(2, { kind: 'Bid', what: 'Withdraw' });
+    expect(tie.take(false)).toEqual({ kind: 'Bid', what: 'Raise' });
+
+    const idle = new Candidates();
+    idle.add(0, { kind: 'Decide', action: 'Decline' });
+    expect(idle.hasMove()).toBe(false);
+  });
+
+  it('回本倍数与净价：回本 0、贵一倍为负、街租叠加为正', () => {
+    expect(leverage(0)).toBe(4);
+    expect(leverage(1)).toBe(28);
+    expect(plotValue(100, 400, 4)).toBe(0);
+    expect(plotValue(100, 800, 4)).toBeLessThan(0);
+    expect(plotValue(200, 400, 4)).toBeGreaterThan(0);
+    expect(itemUse('Mine')).toEqual({ kind: 'Mine', days: 3 });
+    expect(itemUse('Roadblock')).toEqual({ kind: 'Roadblock' });
+    expect(itemUse('TimeBomb')).toEqual({ kind: 'NotYet' });
+  });
+});
+
+describe('AI 座位', () => {
+  it('每个座位带着配置里给它的 Controller', () => {
+    const setup = [HUMAN, ...seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY])];
+    const g = boot(setup);
+    expect(profileOf(g.world, g.handles.players[0]!)).toBeNull();
+    expect(profileOf(g.world, g.handles.players[1]!)?.who).toBe('Shark');
+    expect(profileOf(g.world, g.handles.players[2]!)?.who).toBe('Plain');
+    expect(profileOf(g.world, g.handles.players[3]!)?.who).toBe('Goody');
+  });
+
+  it('同一窗口：人类座位没人答，电脑座位自己答', () => {
+    // 只有人类座位的局：窗口挂给他，跑 30 帧仍挂着（没有第二个人来替他答）
+    const solo = boot([HUMAN]);
+    const human = solo.handles.players[0]!;
+    const land = solo.board.lands[0]!.id;
+    solo.world.res(PendingDecision).offer(human, { kind: 'Buy', land });
+    setPhase(solo.world, 'WaitDecision');
+    run(solo, 30);
+    expect(solo.world.res(PendingDecision).active()?.[0]).toBe(human);
+
+    // 同一个窗口改挂给电脑座位：30 帧内被它自己答掉
+    const g = boot([HUMAN, ...seats([AI_PROFILES.PLAIN])]);
+    const ai = g.handles.players[1]!;
+    g.world.res(PendingDecision).offer(ai, { kind: 'Buy', land });
+    setPhase(g.world, 'WaitDecision');
+    run(g, 30);
+    expect(g.world.res(PendingDecision).active()).toBeUndefined();
+  });
+
+  it('AI 只动自己的随机流：掷骰与牌堆不被它消费', () => {
+    const g = boot(seats([AI_PROFILES.PLAIN, AI_PROFILES.SHARK]));
+    g.app.update(); // 走到 WaitRoll
+    const w = g.world;
+    const rng = w.res(Rng);
+    const before = rng.positions();
+    // 给一个有间隔的节奏，让 charge 真的抽一次 ai 流
+    w.setRes(new AiCadence(0.5, 1));
+    aiRollSystem(w, new SystemRuntime(w));
+    const after = rng.positions();
+    expect(after.dice).toBe(before.dice);
+    expect(after.cards).toBe(before.cards);
+    expect(after.ai).toBeGreaterThan(before.ai);
+  });
+
+  it('全 AI 局会自己买地、加盖', () => {
+    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY, AI_PROFILES.SHARK]));
+    run(g, 400);
+    const ledger = g.world.res(Ledger);
+    const owned = ledger.views().filter((v) => v.owner !== null);
+    expect(owned.length).toBeGreaterThan(0);
+    expect(owned.some((v) => v.level > 0)).toBe(true);
+  });
+
+  it('大佬奸不保释人：保释是害人的反面', () => {
+    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN]));
+    const shark = g.handles.players[0]!;
+    const other = g.handles.players[1]!;
+    g.world.get(shark, Points)!.points = 5000;
+    g.world.set(other, new Detention('Jail', { kind: 'UntilBailed' }));
+    const pending = g.world.res(PendingDecision);
+    pending.offer(shark, { kind: 'Bail', place: 'Jail' });
+    setPhase(g.world, 'WaitDecision');
+
+    run(g, 30);
+
+    // 大佬奸答了 Acknowledge（窗口关掉），但没掏点券把人捞出来
+    expect(g.world.res(PendingDecision).active()).toBeUndefined();
+    expect(g.world.has(other, Detention)).toBe(true);
+    expect(g.world.get(shark, Points)!.points).toBe(5000);
+  });
+
+  it('被停留的 AI 发的是「停留」而不是「掷骰」', () => {
+    const g = boot(seats([AI_PROFILES.PLAIN]));
+    const ai = g.handles.players[0]!;
+    // 先把 AI 冻住，等回合机停在它的 WaitRoll，再塞一句停留
+    g.world.res(AiClock).readyAt = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 50 && phase(g.world) !== 'WaitRoll'; i++) g.app.update();
+    expect(phase(g.world)).toBe('WaitRoll');
+    expect(g.handles.order.current()).toBe(ai);
+    g.world.set(ai, new StaySentence(1));
+    g.world.res(AiClock).readyAt = 0;
+
+    run(g, 5);
+
+    // 只有发 RequestStay 才会被 takeStaySystem 消费掉；发掷骰则这句永远挂着
+    expect(g.world.has(ai, StaySentence)).toBe(false);
+  });
+
+  it('1 人类 + 3 AI 能走到 GameOver，中途不停摆', () => {
+    const setup = [HUMAN, ...seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY])];
+    const g = boot(setup);
+    const human = g.handles.players[0]!;
+    g.app.addSystems('PreUpdate', sys('human_buttons', humanButtons(human)));
+    // 恶犬（土地公期满接位）会蹲在路口：反向走 + 医院路口 = 永远咬回去，局就再也走不完。
+    // 那是 P5/P12 的平衡题；P14 的长跑只留人与地，所以每帧把狗清掉。
+    g.app.addSystems(
+      'PreUpdate',
+      sys('no_dogs', (w) => {
+        for (const [e, occ] of [...w.q1(Occupancy)]) if (occ.kind === 'Dog') w.despawn(e);
+      }),
+    );
+
+    for (let i = 0; i < 150_000 && phase(g.world) !== 'Over'; i++) g.app.update();
+    expect(phase(g.world)).toBe('Over');
+    expect(g.handles.session.turnCount).toBeGreaterThan(50);
+  });
+});

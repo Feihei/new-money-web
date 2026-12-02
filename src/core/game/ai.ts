@@ -1,0 +1,1342 @@
+/**
+ * P14 AI 玩家：**一个会自己发意图的座位**，不是第二套规则。
+ *
+ * 它发的与真人点按钮时发的是**同一条消息**（`RequestRoll`／`DecisionChosen`／`AuctionMove`…），
+ * 判据只读既有规则层出口：真能做的事 AI 都能做，AI 能做的事真人都在画面上看得到。
+ *
+ * ## 为什么住在规则层
+ *
+ * 打分要读账本：这块地买不买得起、下一笔要付多少、名下有几块押着的地。表现层那份一次性的
+ * 自动应答拿不到世界。装进 core 还换来第二条更硬的：验收那句「1 人类 + 3 AI 可完局」从此在
+ * `tests/ai.test.ts` 里成立，不必开窗口。
+ *
+ * ## 两条 system 注册在 PreUpdate
+ *
+ * 消息写在世界 `Update` 之前，同一帧就能被掷骰/答卷的读者拿到；不是靠「排在谁前面」的隐式顺序。
+ *
+ * ## 延迟不改答案
+ *
+ * `AiCadence` 只决定**什么时候开始问**，`decide` 只看世界此刻的样子。于是「同一颗种子跑出同
+ * 一条轨迹」不依赖帧率。取间隔走第 20 条子流 `pickAi`：「AI 想了多久」不该改变骰子与牌序。
+ *
+ * ## 穷尽留在 `greedy`
+ *
+ * `greedy` 对 12 个 `Pending` 变体每一格都有答案；`decide` 只显式列出**已经会算账**的 9 格，
+ * 其余落回 `greedy`。新增一种窗口而忘了给答案时，编译器当场在 `greedy` 里响 —— 与
+ * `landing::domainOf` 同一条纪律；症状若是静默停摆，不 panic、不 warn，只是再没人行动。
+ *
+ * ## 与参考 Rust 的差异（TS 现状决定）
+ *
+ * TS 没有 `Pending::Build`／`Shop`／`CompanyNotice`／`ServiceNotice`／`BlessBuild` 这些窗口，
+ * 所以不写对应的表（写了就是死代码）；`Affair` 多一档 `Ritual`（P13 女巫），必须表态；
+ * `CardEffect` 没有 `MoveTo`。这些差异都在 `docs/specs/p14-ai/spec.md` 第 2 节记着。
+ */
+import { Time, type SysFn } from '../ecs/app';
+import type { Entity, World } from '../ecs/world';
+import { DIE_FACES, Rng } from '../rng';
+import { ActiveBoard } from './active';
+import { Auction } from './auction';
+import { bankLendingHalted, bankOpAllowed } from './bank';
+import { BUILDING_KINDS, type BoardDef, type BuildingKind } from './board';
+import { HolidaySet } from './calendar';
+import { ItemCards, type CardDef, type CardEffect } from './cards';
+import { scale } from './charge';
+import { chairmanOf, BUILD_STOCK } from './company';
+import {
+  calcMaxLoan,
+  calculateRent,
+  canUpgrade,
+  loanInterest,
+  loanPlan,
+  mortgageCashout,
+  repayPlan,
+  type LandStatus,
+  type LandView,
+} from './economy';
+import { Hand } from './hand';
+import { Inventory, ITEM_KINDS, type ItemKind } from './items';
+import { Facility } from './land';
+import { PendingDecision } from './landing';
+import { Jackpot } from './lottery';
+import { MAGIC_DAYS, MAGIC_SPELLS, type MagicSpell } from './magic';
+import { marketHaltNow } from './market';
+import { counterPlots, mortgageOpAllowed, readMortgageFacts } from './mortgage';
+import { Msg, type BidMove, type CardAim, type Decision, type PassiveMove } from './msgs';
+import { MINE_HOSPITAL_DAYS, occupancyOnTile, placeDenied, somebodyOnTile } from './occupancy';
+import { TurnOrder } from './order';
+import { affairRow, holdsPassive, PassiveGate, shiftable, type Affair, type Ask } from './passive';
+import type { Pending } from './pending';
+import {
+  Detention,
+  Heading,
+  LotteryTickets,
+  Mount,
+  PlayerTag,
+  StaySentence,
+  TokenPosition,
+  type DetentionPlace,
+} from './player';
+import { GameRules, type MinigameKind } from './rules';
+import { protoOf } from './service';
+import { GameSession } from './session';
+import { Ledger } from './settle';
+import { MarketClock, PriceHistory, StockId, StockPrice } from './stock';
+
+// ===== 座位与先验 =====
+
+/** 三档性格。**`decide` 里没有任何一处 `switch` 过它**：性格是数不是枚举。 */
+export type AiStyle = 'Shark' | 'Plain' | 'Goody';
+
+/** 上屏用的名字。全项目只有这一处把 `AiStyle` 翻成人话。 */
+export const AI_STYLE_LABEL: Record<AiStyle, string> = {
+  Shark: '大佬奸',
+  Plain: '普通人',
+  Goody: '乖宝宝',
+};
+
+/**
+ * AI 的先验：五个偏好 + 一个失误率。
+ *
+ * `harm`（害意）单独一格，因为四维里没有任何一格表达「用不用卡与道具往别人头上落事」。
+ * `fumble` 不是偏好而是「这次算不算错」的概率：它不参与打分，只决定要不要改用次优的那个。
+ * `who` **只上屏，没有任何判据读它**。
+ */
+export interface AiProfile {
+  /** 置业倾向：越高越敢把现金压进房子 —— 它决定买完要留下的**保命线**有多薄。 */
+  buy: number;
+  /** 敢不敢动身家换现金：贷款、押地、卖股是同一句话的两个方向。 */
+  debt: number;
+  /** 买不买股。 */
+  stock: number;
+  /** 升不升级、建不建。 */
+  build: number;
+  /** 害意：用卡、放道具、进魔法屋选哪一道。 */
+  harm: number;
+  /** 失误率：落在这一格之内就改用次优的那个答案。 */
+  fumble: number;
+  who: AiStyle;
+}
+
+/** 大佬奸：爱买股、常用卡道具害人、进魔法屋也选人害。 */
+const SHARK: AiProfile = { buy: 0.9, debt: 0.8, stock: 0.9, build: 0.8, harm: 0.9, fumble: 0.05, who: 'Shark' };
+/** 普通人：中间那一档，场上多数本该是这一档。 */
+const PLAIN: AiProfile = { buy: 0.55, debt: 0.4, stock: 0.4, build: 0.5, harm: 0.3, fumble: 0.15, who: 'Plain' };
+/** 乖宝宝：基本不买股、很少害人，而且缺钱也不动自己的资产（4 代实测那一档的归宿）。 */
+const GOODY: AiProfile = { buy: 0.3, debt: 0.1, stock: 0.1, build: 0.25, harm: 0.05, fumble: 0.35, who: 'Goody' };
+
+export const AI_PROFILES = {
+  SHARK,
+  PLAIN,
+  GOODY,
+  /** 三档预设。座位不够分时按这个次序领。 */
+  THREE: [SHARK, PLAIN, GOODY] as const,
+};
+
+/**
+ * **肯不肯动身家的那道门槛**：`debt`（或 `stock`）低于它的座位，缺钱时宁可破产也不押地、
+ * 不借、不卖股。设计值而不是算出来的数 —— 4 代实测「AI 从不抵押，直到破产」是一个**人**的
+ * 行为，所以它必须能被某一档性格复现，而不是被某一档的算术复现。
+ */
+export const LIQUIDIZE = 0.25;
+/** 肯不肯拿闲钱去买股的门槛。 */
+export const STOCK_APPETITE = 0.6;
+/** 现价/均价低于这一档才买：见着有闲钱就买，那不是理财是做市。 */
+export const STOCK_DIP = 0.9;
+/** 害意门槛：低于它的座位不主动往别人头上落事。 */
+export const HARM_START = 0.2;
+
+/**
+ * 这个座位由谁开车。**必挂**：查不到组件的人按人类处理。
+ *
+ * 「默认等人点」而不是「默认替他决定」是刻意的：漏挂一处的后果是「这个座位不动」，那看得见、
+ * 报得出；反过来（漏挂＝AI 代打）的后果是「玩家的操作被静默吃掉」，而那种症状没人报。
+ */
+export class Controller {
+  constructor(readonly profile: AiProfile | null = null) {}
+
+  isAi(): boolean {
+    return this.profile !== null;
+  }
+
+  static human(): Controller {
+    return new Controller(null);
+  }
+
+  static ai(profile: AiProfile): Controller {
+    return new Controller(profile);
+  }
+}
+
+// ===== 节奏与差事（墙钟，不进快照）=====
+
+/** AI 想多久。core 默认 0（无头测试）；浏览器在 `startGame` 后写一份有间隔的。 */
+export class AiCadence {
+  constructor(
+    readonly min = 0,
+    readonly max = 0,
+  ) {}
+
+  /** `min<=0 || max<=min` 时不抽流：没有变化就不该消耗随机数。 */
+  gap(rng: Rng): number {
+    if (this.min <= 0 || this.max <= this.min) return Math.max(0, this.min);
+    return this.min + (this.max - this.min) * rng.pickAi();
+  }
+}
+
+/** 下一次可以动手的时刻（`Time.elapsed` 的绝对值）。 */
+export class AiClock {
+  readyAt = 0;
+}
+
+/** 本回合已经办过的差事。四格都带「谁 + 第几回合」。 */
+export class AiErrands {
+  banked: { player: Entity; turn: number } | null = null;
+  rebalanced: { player: Entity; turn: number } | null = null;
+  playedCard: { player: Entity; turn: number } | null = null;
+  planted: { player: Entity; turn: number } | null = null;
+  /**
+   * 远程建设（日产建设公司）一回合只动一块地。
+   *
+   * 规格 3.3 原本只列四格，但 `RemoteBuild` 在 TS 真实存在：不记这一格，窗口每帧都会被再答
+   * 一次，一块地能在一次访问里被连升到顶 —— 「一次动作只做一件」就不再成立。见落地记录。
+   */
+  built: { player: Entity; turn: number } | null = null;
+}
+
+// ===== 答案形状 =====
+
+export type TellerMove =
+  | { kind: 'Idle' }
+  | { kind: 'Borrow'; amount: number }
+  | { kind: 'Repay'; amount: number }
+  | { kind: 'Mortgage'; land: number }
+  | { kind: 'Redeem'; land: number };
+
+export type TradeMove = { kind: 'Buy' | 'Sell'; stock: string; shares: number };
+export type PlayMove = { kind: 'Pass' } | { kind: 'Card'; card: string; aim: CardAim };
+export type PlaceMove = { kind: 'Pass' } | { kind: 'Plant'; item: ItemKind; tile: number };
+
+export type AiMove =
+  | { kind: 'Decide'; action: Decision }
+  | { kind: 'Score'; game: MinigameKind; score: number }
+  | { kind: 'Ticket' }
+  | { kind: 'Bid'; what: BidMove }
+  | { kind: 'Gate'; move: PassiveMove }
+  | { kind: 'Teller'; move: TellerMove }
+  | { kind: 'Trade'; move: TradeMove }
+  | { kind: 'Play'; move: PlayMove }
+  | { kind: 'Place'; move: PlaceMove }
+  | { kind: 'RemoteBuild'; land: number }
+  | { kind: 'Cast'; spell: MagicSpell }
+  | { kind: 'Bail'; target: Entity };
+
+/** 打了分的格子里，决定「要办的那件事」长什么样。 */
+type ScoredMove = Exclude<AiMove, { kind: 'Score' }>;
+
+// ===== 候选表 =====
+
+/**
+ * 候选表：**被拒的候选不进表**（付不起、不够格、神挡着），不许写成负分。
+ * `add` 的顺序就是平局次序（JS `Array.sort` 稳定）。
+ */
+export class Candidates {
+  private readonly items: [number, ScoredMove][] = [];
+
+  add(score: number, mv: ScoredMove): void {
+    this.items.push([score, mv]);
+  }
+
+  /** 有没有 >0 分的真动作。 */
+  hasMove(): boolean {
+    return this.items.some(([score]) => score > 0);
+  }
+
+  /** 稳定排序取第一名；`fumble` 且有两名时取第二名（第二名可能是 0 分的基准）。 */
+  take(fumble: boolean): ScoredMove | undefined {
+    if (this.items.length === 0) return undefined;
+    const sorted = [...this.items].sort((a, b) => b[0] - a[0]);
+    const at = fumble && sorted.length > 1 ? 1 : 0;
+    return sorted[at]?.[1];
+  }
+}
+
+// ===== 纯读数 =====
+
+/** 街头收租按「回本倍数」定价：租得越贵，同样的加成越值钱。 */
+export function leverage(build: number): number {
+  return 4 + 24 * build;
+}
+
+/** 一笔投入的净价：回本时 0，贵一倍为负，街租叠加为正。 */
+export function plotValue(uplift: number, cost: number, lev: number): number {
+  return uplift * lev - cost;
+}
+
+/** 掷骰能走到的那一段里，第 `d` 步被踩中的概率（越近越高）。 */
+export function hitChance(reach: number, d: number): number {
+  return (reach - d + 1) / (reach + 1);
+}
+
+type ItemUse = { kind: 'NotYet' } | { kind: 'Mine'; days: number } | { kind: 'Roadblock' };
+
+/** 这件道具往别人脚下放值不值；`NotYet` 是不往别人头上落的那些。 */
+export function itemUse(item: ItemKind): ItemUse {
+  switch (item) {
+    case 'Roadblock':
+      return { kind: 'Roadblock' };
+    case 'Mine':
+      return { kind: 'Mine', days: MINE_HOSPITAL_DAYS };
+    case 'TimeBomb':
+    case 'RemoteDice':
+      return { kind: 'NotYet' };
+    default: {
+      const never: never = item;
+      throw new Error(`unknown item ${String(never)}`);
+    }
+  }
+}
+
+type CardUse =
+  | { kind: 'Grab' }
+  | { kind: 'Status'; status: LandStatus }
+  | { kind: 'Detain' }
+  | { kind: 'Stay' }
+  | { kind: 'Slow'; turns: number }
+  | { kind: 'Turn' }
+  | { kind: 'NotYet' };
+
+/** 卡面效果 → AI 认的那几路。**穷尽**：新增一种效果时编译器在这里响。 */
+export function cardUse(effect: CardEffect): CardUse {
+  switch (effect.action) {
+    case 'buy_land':
+      return { kind: 'Grab' };
+    case 'land_status':
+      switch (effect.status) {
+        case 'price_hike':
+          return { kind: 'Status', status: 'PriceHike' };
+        case 'price_drop':
+          return { kind: 'Status', status: 'PriceDrop' };
+        case 'sealed':
+          return { kind: 'Status', status: 'Sealed' };
+        default: {
+          const never: never = effect.status;
+          throw new Error(`unknown land status ${String(never)}`);
+        }
+      }
+    case 'detain':
+      return { kind: 'Detain' };
+    case 'stay':
+      return { kind: 'Stay' };
+    case 'move_cap':
+      return { kind: 'Slow', turns: Math.max(1, effect.turns) };
+    case 'reverse':
+      return { kind: 'Turn' };
+    case 'add_cash':
+    case 'deduct_cash':
+    case 'auction':
+    case 'summon_god':
+    case 'banish_god':
+    case 'levy':
+    case 'release':
+    case 'suspend':
+    case 'damage':
+      return { kind: 'NotYet' };
+    default: {
+      const never: never = effect;
+      throw new Error(`unknown card effect ${String(never)}`);
+    }
+  }
+}
+
+/**
+ * 不打分的那份答案：对 **12 个 `Pending` 变体穷尽**。
+ *
+ * 穷尽只在这里，所以「AI 会不会把回合机挂死」那张编译期网不会因为 `decide` 新增一臂而漏；
+ * `decide` 里少写一臂只是「还没学会」，不是「会停住」。
+ */
+export function greedy(about: Pending, rules: GameRules): AiMove {
+  switch (about.kind) {
+    case 'Buy':
+    case 'Upgrade':
+      return { kind: 'Decide', action: 'Accept' };
+    case 'Minigame':
+      // 成绩要先过零分线：0 分与「没成绩」在规则层不是一回事
+      return { kind: 'Score', game: about.game, score: Math.floor(rules.payoutOf(about.game).perfect / 2) };
+    case 'Lottery':
+      return { kind: 'Ticket' };
+    case 'Auction':
+      return { kind: 'Bid', what: 'Raise' };
+    case 'Passive':
+      return { kind: 'Gate', move: { kind: 'Decline' } };
+    case 'MagicSpell':
+    case 'RentNotice':
+    case 'Card':
+    case 'BankTeller':
+    case 'RemoteBuild':
+    case 'Bail':
+      return { kind: 'Decide', action: 'Acknowledge' };
+    default: {
+      const never: never = about;
+      throw new Error(`unknown pending ${JSON.stringify(never)}`);
+    }
+  }
+}
+
+// ===== 世界读取与打分 =====
+
+/** 查这个座位是不是电脑；查不到（或 `Controller.human()`）＝人类。 */
+export function profileOf(w: World, player: Entity): AiProfile | null {
+  return w.get(player, Controller)?.profile ?? null;
+}
+
+function turnOf(w: World): number {
+  return w.res(GameSession).turnCount;
+}
+
+function sameErrand(e: { player: Entity; turn: number } | null, player: Entity, turn: number): boolean {
+  return e !== null && e.player === player && e.turn === turn;
+}
+
+/** 停一拍：把下一次动手时刻推到 `elapsed + gap`。 */
+function charge(w: World): void {
+  const gap = w.res(AiCadence).gap(w.res(Rng));
+  w.res(AiClock).readyAt = w.res(Time).elapsed + gap;
+}
+
+/** 手滑：只有真的要办事时才抽这一流。 */
+function fumble(w: World, profile: AiProfile): boolean {
+  return w.res(Rng).pickAi() < profile.fumble;
+}
+
+/** 读世界、写候选表。一条规则一条读数，不在 system 里各写一遍。 */
+class AiHand {
+  constructor(private readonly w: World) {}
+
+  private get ledger(): Ledger {
+    return this.w.res(Ledger);
+  }
+
+  private get board(): BoardDef {
+    return this.w.res(ActiveBoard).def;
+  }
+
+  private get rules(): GameRules {
+    return this.w.res(GameRules);
+  }
+
+  private get session(): GameSession {
+    return this.w.res(GameSession);
+  }
+
+  // ----- 基础读数 -----
+
+  /** 别人名下最贵一笔租金 + 贷款利息 + 自己押着的地赎回款：明天不办任何事也要付得起的钱。 */
+  reserve(subject: Entity): number {
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return 0;
+    let worst = 0;
+    for (const v of this.ledger.views()) {
+      if (v.owner === null || v.owner === me) continue;
+      const paid = this.ledger.quoted({ kind: 'Rent', land: v.id }, subject, this.ledger.rentOf(v.id));
+      if (paid > worst) worst = paid;
+    }
+    const interest = loanInterest(this.ledger.bankOf(subject).loan, this.rules);
+    let redeem = 0;
+    for (const v of this.ledger.views()) {
+      if (v.owner === me && v.mortgaged) redeem += this.ledger.redeemCostOf(v.id) ?? 0;
+    }
+    return worst + interest + redeem;
+  }
+
+  /** 保命线：越高越敢把现金压进房子；随物价指数折。 */
+  safetyLine(profile: AiProfile): number {
+    const base = Math.round(2000 + 20000 * (1 - profile.buy) ** 2);
+    return scale(base, this.session.priceIndex);
+  }
+
+  keep(subject: Entity, profile: AiProfile): number {
+    return Math.max(this.reserve(subject), this.safetyLine(profile));
+  }
+
+  /** 花完这一笔，明天还活得下去吗。 */
+  canAfford(subject: Entity, profile: AiProfile, cost: number): boolean {
+    const cash = this.ledger.balance(subject);
+    if (cash < cost) return false;
+    return cash + this.ledger.bankOf(subject).deposit - cost >= this.keep(subject, profile);
+  }
+
+  /** 要补到多少钱才过夜：留底之外还差多少。 */
+  target(subject: Entity, profile: AiProfile): number {
+    return Math.floor(this.reserve(subject) * (2 - profile.debt));
+  }
+
+  /** 还有没有无主的地 —— 有主的地一块都不剩才轮到股票。 */
+  landLeft(): boolean {
+    return this.ledger.views().some((v) => v.owner === null);
+  }
+
+  marketOpen(): boolean {
+    return marketHaltNow(this.w.res(HolidaySet), this.session, this.w.res(MarketClock).tick).kind === 'Open';
+  }
+
+  /** 其他活着的座位，按座位号升序（平局次序）。 */
+  foes(subject: Entity): Entity[] {
+    return this.ledger
+      .solvent()
+      .filter(([e]) => e !== subject)
+      .sort((a, b) => a[1] - b[1])
+      .map(([e]) => e);
+  }
+
+  /** 这个玩家名下的地一轮租（按他当收款人算）。 */
+  rentSum(payer: Entity, owner: Entity): number {
+    const id = this.ledger.idOf(owner);
+    if (id === undefined) return 0;
+    let sum = 0;
+    for (const v of this.ledger.views()) {
+      if (v.owner !== id) continue;
+      sum += this.ledger.quoted({ kind: 'Rent', land: v.id }, payer, this.ledger.rentOf(v.id));
+    }
+    return sum;
+  }
+
+  private rentWith(subject: Entity, land: number, change: (v: LandView) => void): number {
+    const views = this.ledger.views();
+    const v = views.find((x) => x.id === land);
+    if (!v) return 0;
+    change(v);
+    const nominal = calculateRent(this.board, v, views, this.rules);
+    return this.ledger.quoted({ kind: 'Rent', land }, subject, nominal);
+  }
+
+  /** 假定这块地已经是我的，一轮收多少。 */
+  rentIfMine(subject: Entity, land: number): number {
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return 0;
+    return this.rentWith(subject, land, (v) => {
+      v.owner = me;
+      v.mortgaged = false;
+      v.ownerDetained = false;
+    });
+  }
+
+  /** 假定这块地赎回之后，一轮收多少。 */
+  rentIfFree(subject: Entity, land: number): number {
+    return this.rentWith(subject, land, (v) => {
+      v.mortgaged = false;
+    });
+  }
+
+  private facilityKind(land: number): BuildingKind | undefined {
+    const e = this.ledger.landEntity(land);
+    return e === undefined ? undefined : this.w.get(e, Facility)?.kind;
+  }
+
+  /** 一次访问设施的平均收费（三原型各按期望值折；功能型没有尺 → 0）。 */
+  private visitFee(land: number, kind: BuildingKind): number {
+    const def = this.board.land(land);
+    const proto = protoOf(def?.fee ?? this.board.facilityFees.get(kind));
+    if (!proto) return 0;
+    switch (proto.kind) {
+      case 'RandomAmount': {
+        if (proto.tiers.length === 0) return 0;
+        return proto.tiers.reduce((a, b) => a + b, 0) / proto.tiers.length;
+      }
+      case 'RandomStay':
+        return (proto.perDay * (proto.sides + 1)) / 2;
+      case 'PerStep': {
+        const share = proto.requiresMount ? this.vehicleShare() : 1;
+        return (proto.rate * (DIE_FACES + 1) * share) / 2;
+      }
+      case 'Functional':
+        return 0;
+      default: {
+        const never: never = proto;
+        throw new Error(`unknown fee prototype ${String(never)}`);
+      }
+    }
+  }
+
+  private vehicleShare(): number {
+    const alive = this.ledger.solvent();
+    if (alive.length === 0) return 0;
+    const riding = alive.filter(([e]) => this.w.get(e, Mount)?.isVehicle() === true).length;
+    return riding / alive.length;
+  }
+
+  /** 这次落脚落到这块地值多少（正数＝好事）。 */
+  landingValue(tile: number, subject: Entity): number {
+    const def = this.board.landForTile(tile);
+    if (!def) return 0;
+    const view = this.ledger.view(def.id);
+    if (!view) return 0;
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return 0;
+    if (view.owner === null) {
+      return this.ledger.buyPrice(subject, def.id) === undefined ? 0 : this.rentIfMine(subject, def.id);
+    }
+    if (view.owner === me) {
+      if (view.mortgaged || view.status === 'Sealed') return 0;
+      if (def.landType === 'commercial') {
+        if (this.facilityKind(def.id) !== undefined) return 0;
+        let best = 0;
+        for (const kind of BUILDING_KINDS) best = Math.max(best, this.visitFee(def.id, kind));
+        return best;
+      }
+      const uplift = this.upgradeUplift(subject, def.id, false);
+      return uplift ? uplift[1] : 0;
+    }
+    const kind = this.facilityKind(def.id);
+    if (kind !== undefined) return -this.visitFee(def.id, kind);
+    if (view.mortgaged || view.status === 'Sealed') return 0;
+    return -this.ledger.quoted({ kind: 'Rent', land: def.id }, subject, this.ledger.rentOf(def.id));
+  }
+
+  private stepTo(tile: number, steps: number, sign: number): number {
+    return this.board.wrapped(tile + sign * steps);
+  }
+
+  private reachOf(player: Entity): number {
+    const mount = this.w.get(player, Mount);
+    return (mount?.dice() ?? 1) * DIE_FACES;
+  }
+
+  private headingOf(player: Entity): number {
+    return this.w.get(player, Heading)?.sign() ?? 1;
+  }
+
+  /** 自己这一掷会踩到的所有格。 */
+  private ahead(subject: Entity): number[] {
+    const pos = this.w.get(subject, TokenPosition);
+    if (!pos) return [];
+    const sign = this.headingOf(subject);
+    const reach = this.reachOf(subject);
+    const out: number[] = [];
+    for (let d = 1; d <= reach; d++) out.push(this.stepTo(pos.tile, d, sign));
+    return out;
+  }
+
+  private inMyWay(subject: Entity, tile: number): boolean {
+    return this.ahead(subject).includes(tile);
+  }
+
+  /** 别人踩到这一格要交多少（收不上钱就是 null）。 */
+  private tollAt(payer: Entity, tile: number): number | null {
+    const def = this.board.landForTile(tile);
+    if (!def) return null;
+    const view = this.ledger.view(def.id);
+    if (!view || view.owner === null || view.owner === this.ledger.idOf(payer)) return null;
+    const paid = this.ledger.quoted({ kind: 'Rent', land: def.id }, payer, this.ledger.rentOf(def.id));
+    return paid > 0 ? paid : null;
+  }
+
+  // ----- 出价与升级 -----
+
+  /**
+   * 加盖的净价：`[实付, 租金增量]`；办不成返回 `undefined`。
+   *
+   * 商业地在 TS 没有「选建设项」的窗口（`offerOwnLand` 直接对商业地说不），所以这里只认住宅；
+   * 写一条永远不响的商业分支就是死代码。
+   */
+  upgradeUplift(subject: Entity, land: number, free: boolean): [number, number] | undefined {
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return undefined;
+    const view = this.ledger.view(land);
+    const def = this.board.land(land);
+    if (!view || !def) return undefined;
+    if (view.owner !== me || view.mortgaged || view.level >= this.rules.maxBuildingLevel) return undefined;
+    if (view.status === 'Sealed') return undefined;
+    if (this.ledger.deniedGod(subject) !== undefined) return undefined;
+    if (def.landType === 'commercial') return undefined;
+    const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
+    const views = this.ledger.views();
+    if (!canUpgrade(view, me, views, cost, this.ledger.balance(subject), this.rules)) return undefined;
+    const now = this.ledger.quoted({ kind: 'Rent', land }, subject, this.ledger.rentOf(land));
+    const at = views.findIndex((v) => v.id === land);
+    const laterView = { ...views[at]!, level: views[at]!.level + 1 };
+    const later = this.ledger.quoted(
+      { kind: 'Rent', land },
+      subject,
+      calculateRent(this.board, laterView, views.map((v) => (v.id === land ? laterView : v)), this.rules),
+    );
+    return [cost, later - now];
+  }
+
+  // ----- 9 张打分表 -----
+
+  buyTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Decline' });
+    const price = this.ledger.buyPrice(subject, land);
+    if (price !== undefined && this.canAfford(subject, profile, price)) {
+      table.add(1, { kind: 'Decide', action: 'Accept' });
+    }
+    return table;
+  }
+
+  upgradeTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Decline' });
+    const uplift = this.upgradeUplift(subject, land, false);
+    if (!uplift) return table;
+    const [cost, delta] = uplift;
+    if (!this.canAfford(subject, profile, cost)) return table;
+    table.add(plotValue(delta, cost, leverage(profile.build)), { kind: 'Decide', action: 'Accept' });
+    return table;
+  }
+
+  tellerTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Teller', move: { kind: 'Idle' } });
+    if (sameErrand(this.w.res(AiErrands).banked, subject, turnOf(this.w))) return table;
+    const cash = this.ledger.balance(subject);
+    const target = this.target(subject, profile);
+    const bank = this.ledger.bankOf(subject);
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return table;
+
+    // 缺钱：只在这一档性格肯动身家时借/押
+    const gap = Math.max(target - cash, 0);
+    if (gap > 0 && profile.debt >= LIQUIDIZE) {
+      const headroom = calcMaxLoan(this.board, this.ledger.views(), me, this.rules) - bank.loan;
+      const want = Math.min(gap, Math.floor(headroom * profile.debt));
+      if (want > 0 && bankOpAllowed('Borrow', false, true) && bankLendingHalted(this.session) === 0) {
+        const planned = loanPlan(want, bank.loan, calcMaxLoan(this.board, this.ledger.views(), me, this.rules));
+        if (planned !== undefined) table.add(1, { kind: 'Teller', move: { kind: 'Borrow', amount: planned } });
+      }
+      const pawn = this.pickPawn(subject, gap);
+      if (pawn !== null) table.add(1, { kind: 'Teller', move: { kind: 'Mortgage', land: pawn } });
+    }
+
+    // 余钱：还贷的分数是「少付的利息」，赎回的分数是「重新收得到的租」
+    const surplus = Math.max(cash - target, 0);
+    if (surplus > 0 && bank.loan > 0) {
+      const planned = repayPlan(surplus, cash, bank.loan);
+      if (planned !== undefined) {
+        table.add(loanInterest(planned, this.rules), { kind: 'Teller', move: { kind: 'Repay', amount: planned } });
+      }
+    }
+    for (const { land, view } of counterPlots(this.ledger, subject)) {
+      if (!view.mortgaged) continue;
+      const facts = readMortgageFacts(this.ledger, subject, land, true);
+      if (mortgageOpAllowed('Redeem', facts) !== undefined) continue;
+      table.add(Math.max(0, this.rentIfFree(subject, land)), { kind: 'Teller', move: { kind: 'Redeem', land } });
+    }
+    return table;
+  }
+
+  /** 押哪一块：够补缺口的里面挑升得最少的那块；不够就挑押得最多的一块。 */
+  private pickPawn(subject: Entity, gap: number): number | null {
+    let fits: { land: number; gave: number } | null = null;
+    let least: { land: number; gave: number } | null = null;
+    for (const { land, view } of counterPlots(this.ledger, subject)) {
+      if (view.mortgaged) continue;
+      const facts = readMortgageFacts(this.ledger, subject, land, false);
+      if (mortgageOpAllowed('Take', facts) !== undefined) continue;
+      const gave = mortgageCashout(this.board, view, this.rules);
+      if (gave <= 0) continue;
+      if (gave >= gap && (fits === null || gave < fits.gave)) fits = { land, gave };
+      if (least === null || gave > least.gave) least = { land, gave };
+    }
+    return fits?.land ?? least?.land ?? null;
+  }
+
+  remoteBuildTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    if (sameErrand(this.w.res(AiErrands).built, subject, turnOf(this.w))) return table;
+    const free = chairmanOf(this.ledger, BUILD_STOCK) === subject;
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return table;
+    for (const v of [...this.ledger.views()].sort((a, b) => a.id - b.id)) {
+      if (v.owner !== me) continue;
+      const uplift = this.upgradeUplift(subject, v.id, free);
+      if (!uplift) continue;
+      const [cost, delta] = uplift;
+      if (!free && !this.canAfford(subject, profile, cost)) continue;
+      table.add(plotValue(delta, cost, leverage(profile.build)), { kind: 'RemoteBuild', land: v.id });
+    }
+    return table;
+  }
+
+  bidTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Bid', what: 'Withdraw' });
+    const lot = this.w.res(Auction).lot;
+    if (!lot || lot.bidder() !== subject) return table;
+    const worth = this.ledger.marketValue(lot.land);
+    if (worth === undefined) return table;
+    const ceiling = Math.round(worth * (1 + profile.debt));
+    const needed = lot.nextAmount();
+    if (needed <= ceiling && this.canAfford(subject, profile, needed)) {
+      table.add(ceiling - needed, { kind: 'Bid', what: 'Raise' });
+    }
+    return table;
+  }
+
+  /** 第一个没人拿的号（从上次开奖号往后转一圈）。 */
+  lotteryNumber(subject: Entity): number | null {
+    const numbers = this.rules.lotteryNumbers;
+    if (numbers <= 0) return null;
+    const last = this.w.res(Jackpot).lastDraw ?? 1;
+    const start = Math.min(Math.max(last, 1), numbers);
+    const mine = this.w.get(subject, LotteryTickets);
+    for (let step = 0; step < numbers; step++) {
+      const n = ((start - 1 + step) % numbers) + 1;
+      if (mine?.holds(n)) continue;
+      let taken = false;
+      for (const [holder, tickets] of this.w.q1(LotteryTickets)) {
+        if (holder === subject || !tickets.holds(n)) continue;
+        if (!this.ledger.isBankrupt(holder)) {
+          taken = true;
+          break;
+        }
+      }
+      if (!taken) return n;
+    }
+    return null;
+  }
+
+  lotteryTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    const number = this.lotteryNumber(subject);
+    if (number !== null && this.canAfford(subject, profile, this.rules.ticketPrice)) table.add(1, { kind: 'Ticket' });
+    return table;
+  }
+
+  spellTable(profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0.2, { kind: 'Decide', action: 'Acknowledge' });
+    for (const spell of MAGIC_SPELLS) table.add(blindWeight(spell, profile.harm), { kind: 'Cast', spell });
+    return table;
+  }
+
+  gateTable(subject: Entity, profile: AiProfile, ask: Ask, aff: Affair): Candidates {
+    const table = new Candidates();
+    const row = affairRow(aff);
+    if (ask === 'Offset') {
+      const budget = this.affairValue(subject, aff);
+      const shiftWorth =
+        shiftable(row) && holdsPassive(this.w, subject, 'shift') !== undefined
+          ? this.shiftWorth(subject, profile, aff)
+          : 0;
+      table.add(budget + shiftWorth, { kind: 'Gate', move: { kind: 'Decline' } });
+      if (budget > 0) table.add(budget, { kind: 'Gate', move: { kind: 'Use' } });
+    } else {
+      table.add(0, { kind: 'Gate', move: { kind: 'Decline' } });
+      if (profile.harm >= HARM_START) {
+        for (const foe of this.foes(subject)) {
+          table.add(this.affairValue(foe, aff) * profile.harm, { kind: 'Gate', move: { kind: 'Shift', to: foe } });
+        }
+      }
+    }
+    return table;
+  }
+
+  bailTable(subject: Entity, profile: AiProfile, place: DetentionPlace): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    if (profile.harm >= HARM_START) return table;
+    const points = this.ledger.points(subject);
+    for (const [e] of this.w.q1(PlayerTag)) {
+      if (e === subject || this.ledger.isBankrupt(e)) continue;
+      const d = this.w.get(e, Detention);
+      if (!d || d.place !== place) continue;
+      if (this.rules.bailPoints > points) continue;
+      table.add(1, { kind: 'Bail', target: e });
+    }
+    return table;
+  }
+
+  /** 这件事落在 `who` 头上值多少钱；只读既有的钱与租。 */
+  private affairValue(who: Entity, aff: Affair): number {
+    switch (aff.kind) {
+      case 'Bill':
+        return this.ledger.quoted(aff.charge.kind, who, aff.charge.base);
+      case 'Event':
+        return this.rentSum(who, who) * aff.turns;
+      case 'Ritual': {
+        const days = aff.spell === 'Jail' || aff.spell === 'Hospital' || aff.spell === 'Stay' ? MAGIC_DAYS : 0;
+        return this.rentSum(who, who) * days;
+      }
+      default: {
+        const never: never = aff;
+        throw new Error(`unknown affair ${JSON.stringify(never)}`);
+      }
+    }
+  }
+
+  /** 推给别人的价钱：最挡路的那位要付的数 × 害意；乖宝宝不上桌。 */
+  private shiftWorth(subject: Entity, profile: AiProfile, aff: Affair): number {
+    if (profile.harm < HARM_START) return 0;
+    let worst = 0;
+    for (const foe of this.foes(subject)) worst = Math.max(worst, this.affairValue(foe, aff));
+    return worst * profile.harm;
+  }
+
+  // ----- 出牌 / 埋物 / 理财 -----
+
+  cardTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Play', move: { kind: 'Pass' } });
+    const hand = this.w.get(subject, Hand);
+    if (!hand) return table;
+    const set = this.w.res(ItemCards).set;
+    for (const id of hand.cards) {
+      const def = set.find(id);
+      if (!def || def.effects.length !== 1) continue;
+      for (const [score, aim] of this.cardAims(subject, profile, def)) {
+        table.add(score, { kind: 'Play', move: { kind: 'Card', card: id, aim } });
+      }
+    }
+    return table;
+  }
+
+  private cardAims(subject: Entity, profile: AiProfile, def: CardDef): [number, CardAim][] {
+    const use = cardUse(def.effects[0]!);
+    switch (use.kind) {
+      case 'Grab':
+        return this.grabAims(subject, profile);
+      case 'Status':
+        return this.statusAims(subject, profile, use.status);
+      case 'Detain':
+        return this.detainAims(subject, profile);
+      case 'Stay':
+        return this.stayAims(subject, profile);
+      case 'Slow':
+        return this.slowAims(subject, use.turns);
+      case 'Turn':
+        return this.turnAims(subject);
+      case 'NotYet':
+        return [];
+      default: {
+        const never: never = use;
+        throw new Error(`unknown card use ${JSON.stringify(never)}`);
+      }
+    }
+  }
+
+  /** 购地卡：与买地同一把尺；把最贵的那块无主地变成我的。 */
+  private grabAims(subject: Entity, _profile: AiProfile): [number, CardAim][] {
+    let best: { score: number; land: number } | null = null;
+    for (const v of [...this.ledger.views()].sort((a, b) => a.id - b.id)) {
+      if (v.owner !== null) continue;
+      const score = this.rentIfMine(subject, v.id);
+      if (score <= 0) continue;
+      if (best === null || score > best.score) best = { score, land: v.id };
+    }
+    return best ? [[best.score, { kind: 'Land', land: best.land }]] : [];
+  }
+
+  /** 涨价只盖自己的街；查封只盖别人的；跌价永远不上桌。 */
+  private statusAims(subject: Entity, profile: AiProfile, status: LandStatus): [number, CardAim][] {
+    if (status === 'PriceDrop') return [];
+    if (status === 'Sealed' && profile.harm < HARM_START) return [];
+    const me = this.ledger.idOf(subject);
+    if (me === undefined) return [];
+    const out: [number, CardAim][] = [];
+    for (const v of [...this.ledger.views()].sort((a, b) => a.id - b.id)) {
+      if (v.status === status) continue;
+      const rent = this.ledger.rentOf(v.id);
+      if (rent <= 0) continue;
+      const mine = v.owner === me;
+      if (status === 'PriceHike') {
+        if (mine) out.push([rent * profile.build, { kind: 'Land', land: v.id }]);
+      } else if (v.owner !== null && !mine) {
+        out.push([rent * profile.harm, { kind: 'Land', land: v.id }]);
+      }
+    }
+    return out;
+  }
+
+  /** 陷害：挑挡在我前面最贵的那位。 */
+  private detainAims(subject: Entity, profile: AiProfile): [number, CardAim][] {
+    if (profile.harm < HARM_START) return [];
+    const out: [number, CardAim][] = [];
+    for (const foe of this.foes(subject)) {
+      if (this.ledger.detained(foe)) continue;
+      const value = this.rentSum(subject, foe) * profile.harm;
+      if (value > 0) out.push([value, { kind: 'Player', player: foe }]);
+    }
+    return out;
+  }
+
+  /** 停留卡：把自己挪到收得到钱的那一格。TS 没有商业建设窗口，所以这里恒为空。 */
+  private stayAims(_subject: Entity, _profile: AiProfile): [number, CardAim][] {
+    return [];
+  }
+
+  /** 乌龟卡：自己少走几步，把后面那一段值钱的路让出来。 */
+  private slowAims(subject: Entity, turns: number): [number, CardAim][] {
+    const pos = this.w.get(subject, TokenPosition);
+    if (!pos) return [];
+    const sign = this.headingOf(subject);
+    let sum = 0;
+    for (let d = 1; d <= turns; d++) sum += this.landingValue(this.stepTo(pos.tile, d, sign), subject);
+    return sum > 0 ? [[sum, { kind: 'Player', player: subject }]] : [];
+  }
+
+  /** 转向卡：把「回去的那一段」换成「前进的那一段」。 */
+  private turnAims(subject: Entity): [number, CardAim][] {
+    const pos = this.w.get(subject, TokenPosition);
+    if (!pos) return [];
+    const sign = this.headingOf(subject);
+    const reach = this.reachOf(subject);
+    let gain = 0;
+    for (let d = 1; d <= reach; d++) {
+      const now = this.landingValue(this.stepTo(pos.tile, d, sign), subject);
+      const flipped = this.landingValue(this.stepTo(pos.tile, d, -sign), subject);
+      gain += flipped - now;
+    }
+    return gain > 0 ? [[gain, { kind: 'Player', player: subject }]] : [];
+  }
+
+  plantTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Place', move: { kind: 'Pass' } });
+    if (profile.harm < HARM_START) return table;
+    const inv = this.w.get(subject, Inventory);
+    if (!inv) return table;
+    const def = this.board;
+    for (const foe of this.foes(subject)) {
+      if (this.ledger.detained(foe)) continue;
+      const pos = this.w.get(foe, TokenPosition);
+      if (!pos) continue;
+      const sign = this.headingOf(foe);
+      const reach = this.reachOf(foe);
+      const income = this.rentSum(subject, foe) * profile.harm;
+      for (const item of ITEM_KINDS) {
+        const held = inv.count(item);
+        if (held <= 0) continue;
+        const use = itemUse(item);
+        if (use.kind === 'NotYet') continue;
+        let best: { score: number; tile: number } | null = null;
+        for (let d = 1; d <= reach; d++) {
+          const tile = this.stepTo(pos.tile, d, sign);
+          if (placeDenied(item, held, tile >= 0 && tile < def.loopLen(), occupancyOnTile(this.w, tile) !== undefined, somebodyOnTile(this.w, tile)) !== undefined) {
+            continue;
+          }
+          if (this.inMyWay(subject, tile)) continue;
+          let value: number;
+          if (use.kind === 'Mine') {
+            value = income * use.days;
+          } else {
+            const toll = this.tollAt(foe, tile);
+            if (toll === null) continue;
+            value = toll * profile.harm;
+          }
+          if (value <= 0) continue;
+          const score = value * hitChance(reach, d);
+          if (best === null || score > best.score) best = { score, tile };
+        }
+        if (best) table.add(best.score, { kind: 'Place', move: { kind: 'Plant', item, tile: best.tile } });
+      }
+    }
+    return table;
+  }
+
+  /** 回合前理财：补水位卖一只，闲钱多且没地可买时买一只跌下去的。 */
+  treasury(subject: Entity, profile: AiProfile): TradeMove | null {
+    if (!this.marketOpen()) return null;
+    const cash = this.ledger.balance(subject);
+    const target = this.target(subject, profile);
+    if (cash < target) {
+      if (profile.debt < LIQUIDIZE) return null;
+      return this.sellPlan(subject, target - cash);
+    }
+    const spare = cash - target - this.reserve(subject);
+    if (spare > 0 && profile.stock >= STOCK_APPETITE && !this.landLeft()) return this.buyPlan(spare);
+    return null;
+  }
+
+  private holdingsSorted(subject: Entity): [string, number][] {
+    return [...this.ledger.holdingsOf(subject)].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
+
+  private sellPlan(subject: Entity, want: number): TradeMove | null {
+    let left = want;
+    let sold = 0;
+    let stock = '';
+    for (const [id, shares] of this.holdingsSorted(subject)) {
+      if (left <= 0) break;
+      const price = this.ledger.stockPrice(id);
+      const n = Math.min(shares, Math.ceil(left / Math.max(price, 1)));
+      if (n <= 0) continue;
+      left -= n * price;
+      if (n > sold) {
+        sold = n;
+        stock = id;
+      }
+    }
+    return sold > 0 ? { kind: 'Sell', stock, shares: sold } : null;
+  }
+
+  private buyPlan(spare: number): TradeMove | null {
+    let best: { id: string; price: number } | null = null;
+    for (const [e, sid] of this.w.q1(StockId)) {
+      const price = this.w.get(e, StockPrice)?.value;
+      const history = this.w.get(e, PriceHistory);
+      if (price === undefined || !history || history.prices.length === 0) continue;
+      const mean = history.prices.reduce((a, b) => a + b, 0) / history.prices.length;
+      if (mean <= 0 || price / mean > STOCK_DIP) continue;
+      if (best === null || price < best.price || (price === best.price && sid.value < best.id)) {
+        best = { id: sid.value, price };
+      }
+    }
+    if (!best) return null;
+    const shares = Math.floor(spare / best.price);
+    return shares > 0 ? { kind: 'Buy', stock: best.id, shares } : null;
+  }
+
+  // ----- 决策与发消息 -----
+
+  /** 打分只在会算账的 9 格上盖过 `greedy`，其余一律落回它。 */
+  decide(subject: Entity, about: Pending, fumbled: boolean): AiMove {
+    const profile = profileOf(this.w, subject);
+    if (profile === null) return greedy(about, this.rules);
+    let table: Candidates;
+    switch (about.kind) {
+      case 'Buy':
+        table = this.buyTable(subject, profile, about.land);
+        break;
+      case 'Upgrade':
+        table = this.upgradeTable(subject, profile, about.land);
+        break;
+      case 'BankTeller':
+        table = this.tellerTable(subject, profile);
+        break;
+      case 'RemoteBuild':
+        table = this.remoteBuildTable(subject, profile);
+        break;
+      case 'Auction':
+        table = this.bidTable(subject, profile);
+        break;
+      case 'Lottery':
+        table = this.lotteryTable(subject, profile);
+        break;
+      case 'MagicSpell':
+        table = this.spellTable(profile);
+        break;
+      case 'Passive': {
+        const gate = this.w.res(PassiveGate);
+        const asking = gate.asking();
+        const aff = gate.affair();
+        if (!asking || asking[0] !== subject || !aff) return greedy(about, this.rules);
+        table = this.gateTable(subject, profile, asking[1], aff);
+        break;
+      }
+      case 'Bail':
+        table = this.bailTable(subject, profile, about.place);
+        break;
+      default:
+        return greedy(about, this.rules);
+    }
+    return table.take(fumbled) ?? greedy(about, this.rules);
+  }
+
+  /** 把答案落成**与真人按钮同一条**消息。返回是否真的发出。 */
+  emit(subject: Entity, mv: AiMove): boolean {
+    const w = this.w;
+    const turn = turnOf(w);
+    switch (mv.kind) {
+      case 'Decide':
+        w.send(Msg.DecisionChosen, { player: subject, action: mv.action });
+        return true;
+      case 'Score':
+        w.send(Msg.MinigameResult, { player: subject, game: mv.game, score: mv.score, awarded: true });
+        return true;
+      case 'Ticket': {
+        const number = this.lotteryNumber(subject);
+        if (number !== null) w.send(Msg.BuyTicketRequested, { player: subject, number });
+        w.send(Msg.DecisionChosen, { player: subject, action: 'Acknowledge' });
+        return true;
+      }
+      case 'Bid': {
+        const lot = w.res(Auction).lot;
+        if (!lot || lot.bidder() !== subject) return false;
+        const what: BidMove =
+          mv.what === 'Raise' && this.ledger.balance(subject) < lot.nextAmount() ? 'Withdraw' : mv.what;
+        w.send(Msg.AuctionMove, { player: subject, what });
+        return true;
+      }
+      case 'Gate':
+        w.send(Msg.PassiveAnswered, { player: subject, move: mv.move });
+        return true;
+      case 'Teller': {
+        switch (mv.move.kind) {
+          case 'Idle':
+            w.send(Msg.DecisionChosen, { player: subject, action: 'Acknowledge' });
+            break;
+          case 'Borrow':
+            w.send(Msg.BankOpRequested, { player: subject, op: 'Borrow', amount: mv.move.amount });
+            break;
+          case 'Repay':
+            w.send(Msg.BankOpRequested, { player: subject, op: 'Repay', amount: mv.move.amount });
+            break;
+          case 'Mortgage':
+            w.send(Msg.MortgageRequested, { player: subject, op: 'Take', land: mv.move.land });
+            break;
+          case 'Redeem':
+            w.send(Msg.MortgageRequested, { player: subject, op: 'Redeem', land: mv.move.land });
+            break;
+          default: {
+            const never: never = mv.move;
+            throw new Error(`unknown teller move ${JSON.stringify(never)}`);
+          }
+        }
+        if (mv.move.kind !== 'Idle') w.res(AiErrands).banked = { player: subject, turn };
+        return true;
+      }
+      case 'Trade':
+        w.send(Msg.StockTradeRequested, {
+          player: subject,
+          stock: mv.move.stock,
+          side: mv.move.kind,
+          shares: mv.move.shares,
+        });
+        w.res(AiErrands).rebalanced = { player: subject, turn };
+        return true;
+      case 'Play':
+        if (mv.move.kind === 'Pass') return false;
+        w.send(Msg.PlayCardRequested, { player: subject, card: mv.move.card, aim: mv.move.aim });
+        w.res(AiErrands).playedCard = { player: subject, turn };
+        return true;
+      case 'Place':
+        if (mv.move.kind === 'Pass') return false;
+        w.send(Msg.PlaceItemRequested, { player: subject, item: mv.move.item, tile: mv.move.tile });
+        w.res(AiErrands).planted = { player: subject, turn };
+        return true;
+      case 'RemoteBuild':
+        w.send(Msg.RemoteUpgradeRequested, { player: subject, land: mv.land });
+        w.res(AiErrands).built = { player: subject, turn };
+        return true;
+      case 'Cast':
+        w.send(Msg.MagicSpellPicked, { player: subject, spell: mv.spell });
+        return true;
+      case 'Bail':
+        w.send(Msg.BailRequested, { player: subject, target: mv.target });
+        return true;
+      default: {
+        const never: never = mv;
+        throw new Error(`unknown ai move ${JSON.stringify(never)}`);
+      }
+    }
+  }
+}
+
+/**
+ * 魔法屋的盲选权重：利己三道 `1-harm`，损人四道 `harm`，中性五道 `0.35`。
+ *
+ * 不读 `MagicRitual.draft` 是刻意的：那份名单**不上屏**，AI 也不该看得见。
+ */
+function blindWeight(spell: MagicSpell, harm: number): number {
+  switch (spell) {
+    case 'GainCard':
+    case 'BuildHere':
+    case 'TurnBack':
+      return 1 - harm;
+    case 'Jail':
+    case 'Hospital':
+    case 'Demolish':
+    case 'AuctionHere':
+      return harm;
+    case 'BankCash':
+    case 'DrawFate':
+    case 'SellCards':
+    case 'SellItems':
+    case 'Stay':
+      return 0.35;
+    default: {
+      const never: never = spell;
+      throw new Error(`unknown spell ${String(never)}`);
+    }
+  }
+}
+
+// ===== 两条 system =====
+
+/** 轮到 AI：出牌 → 埋物 → 理财 → 掷骰/停留，**一步一帧**。 */
+export const aiRollSystem: SysFn = (w) => {
+  const current = w.res(TurnOrder).current();
+  if (current === undefined) return;
+  // 拍卖会换人问；窗口挂着时这一步不该往前推
+  if (w.res(PendingDecision).active() !== undefined) return;
+  const profile = profileOf(w, current);
+  if (profile === null) return;
+  if (w.res(Time).elapsed < w.res(AiClock).readyAt) return;
+
+  const hand = new AiHand(w);
+  const errands = w.res(AiErrands);
+  const turn = turnOf(w);
+
+  // 1. 出牌
+  if (!sameErrand(errands.playedCard, current, turn)) {
+    let played = false;
+    const table = hand.cardTable(current, profile);
+    if (table.hasMove()) {
+      const mv = table.take(fumble(w, profile));
+      if (mv && mv.kind === 'Play' && mv.move.kind === 'Card') {
+        charge(w);
+        hand.emit(current, mv);
+        played = true;
+      }
+    }
+    errands.playedCard = { player: current, turn };
+    if (played) return;
+  }
+
+  // 2. 埋东西
+  if (!sameErrand(errands.planted, current, turn)) {
+    let planted = false;
+    const table = hand.plantTable(current, profile);
+    if (table.hasMove()) {
+      const mv = table.take(fumble(w, profile));
+      if (mv && mv.kind === 'Place' && mv.move.kind === 'Plant') {
+        charge(w);
+        hand.emit(current, mv);
+        planted = true;
+      }
+    }
+    errands.planted = { player: current, turn };
+    if (planted) return;
+  }
+
+  // 3. 理财
+  if (!sameErrand(errands.rebalanced, current, turn)) {
+    const mv = hand.treasury(current, profile);
+    if (mv !== null && !fumble(w, profile)) {
+      charge(w);
+      hand.emit(current, { kind: 'Trade', move: mv });
+      return;
+    }
+    errands.rebalanced = { player: current, turn };
+  }
+
+  // 4. 掷骰 / 停留
+  charge(w);
+  if (w.get(current, StaySentence) !== undefined) {
+    w.send(Msg.RequestStay, { player: current });
+  } else {
+    w.send(Msg.RequestRoll, { player: current, dice: 0 });
+  }
+};
+
+/** 有人被挂着窗口：电脑座位自己答，人类座位一个字都不碰。 */
+export const aiAnswerSystem: SysFn = (w) => {
+  const active = w.res(PendingDecision).active();
+  if (!active) return;
+  const [subject, about] = active;
+  const profile = profileOf(w, subject);
+  // 人类座位的窗口留给 UI；这一行是「同一窗口两份回答」的分界线
+  if (profile === null) return;
+  if (w.res(Time).elapsed < w.res(AiClock).readyAt) return;
+  // 门与窗口不同步的那一帧：门里问的不是他，就别答
+  if (about.kind === 'Passive') {
+    const asking = w.res(PassiveGate).asking();
+    if (!asking || asking[0] !== subject) return;
+  }
+  charge(w);
+  const hand = new AiHand(w);
+  hand.emit(subject, hand.decide(subject, about, fumble(w, profile)));
+};

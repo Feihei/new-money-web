@@ -223,16 +223,20 @@ describe('路障', () => {
     pose(g, p0, 0);
     give(g, p0, 'RemoteDice');
 
-    place(g, p0, 'Roadblock', 2);
-    expect(g.ev.of(Msg.ItemPlaced)).toEqual([{ player: p0, item: 'Roadblock', tile: 2 }]);
+    // 2 号格是监狱接入点，P12 起站着四位恶人（放不了）—— 换一格干净的路面
+    const at = [3, 4, 5].find((t) => occupancyOnTile(w, t) === undefined)!;
+    place(g, p0, 'Roadblock', at);
+    expect(g.ev.of(Msg.ItemPlaced)).toEqual([{ player: p0, item: 'Roadblock', tile: at }]);
     remote(g, p0, 5);
 
     // 路障格保留、后面的 3 格一步都不走
-    expect(tileOf(g, p0)).toBe(2);
+    expect(tileOf(g, p0)).toBe(at);
     expect(g.ev.of(Msg.DiceRolled)[0]!.steps).toBe(5);
     expect(g.ev.of(Msg.DiceRolled)[0]!.to).toBe(5);
-    expect(g.ev.of(Msg.TileStepped).map((s) => s.tile)).toEqual([1, 2]);
-    expect(occupancyOnTile(w, 2)?.[1].kind).toBe('Roadblock');
+    expect(g.ev.of(Msg.TileStepped).map((s) => s.tile)).toEqual(
+      Array.from({ length: at }, (_, i) => i + 1),
+    );
+    expect(occupancyOnTile(w, at)?.[1].kind).toBe('Roadblock');
   });
 });
 

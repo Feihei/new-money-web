@@ -3,6 +3,8 @@ import { App, chain, inState, sys, OnEnter } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { Rng } from '../rng';
 import { ActiveBoard } from './active';
+import { AiCadence, AiClock, AiErrands, aiAnswerSystem, aiRollSystem, Controller } from './ai';
+import { Auction, auctionHoldSystem, auctionMoveSystem } from './auction';
 import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
 import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
@@ -25,7 +27,9 @@ import {
 } from './gods';
 import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
-import { marketTickOnTurnEndSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { marketTickOnTurnEndSystem, ageSuspensionsSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { NewsSet, settleNewsLandingSystem } from './news';
+import { MagicFilterOverride, MagicRitual, magicSpellSystem, settleMagicLandingSystem } from './magic';
 import { ArcadeDeal, minigameScoreSystem, settleArcadeLanding } from './minigame';
 import { mortgageOpSystem } from './mortgage';
 import {
@@ -71,6 +75,15 @@ import {
   updatePriceIndexSystem,
 } from './turn';
 import { advanceWalkClockSystem, BeatClock, walkStepSystem, WalkClock } from './walk';
+import {
+  hasDoor,
+  hoodlumTollSystem,
+  onHiredSystem,
+  robberSnatchSystem,
+  spawnCagedVillains,
+  thiefDeliverSystem,
+  villainTurnSystem,
+} from './villain';
 
 export interface GameConfig {
   board: BoardDef;
@@ -87,6 +100,8 @@ export interface GameConfig {
   fateCards?: CardSet;
   /** 道具卡池；不设 = 手牌里的卡查不到卡面。 */
   itemCards?: CardSet;
+  /** 新闻池；不设 = 踩到新闻中心抽不出任何一条。 */
+  news?: NewsSet;
   /** 钉死开局日期；不设 = 2048 年随机一个月的 1 日。 */
   epoch?: GameDate;
 }
@@ -96,6 +111,8 @@ export interface GameHandles {
   order: TurnOrder;
   session: GameSession;
   rules: GameRules;
+  /** 四笼子里的恶人（开局就有；`Hired` 的另外算）。 */
+  villains: Entity[];
 }
 
 /** 开局装配：校验数据、建地块与玩家、装资源，最后把状态指向 `TurnStart`。 */
@@ -112,6 +129,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   if (cardErrs.length > 0) throw new Error(`命运卡校验失败：${cardErrs.join('；')}`);
   const itemErrs = config.itemCards?.validate() ?? [];
   if (itemErrs.length > 0) throw new Error(`道具卡校验失败：${itemErrs.join('；')}`);
+  const newsErrs = config.news?.validate() ?? [];
+  if (newsErrs.length > 0) throw new Error(`新闻池校验失败：${newsErrs.join('；')}`);
 
   const board = config.board;
   const rules = config.rules ?? new GameRules();
@@ -127,6 +146,11 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   for (const p of players) world.set(p, new Hand());
   spawnStartingChests(world, board, rng);
   spawnStartingGods(world, board, rng);
+  // 四位恶人开局就在笼里；棋盘上没有监狱门时只能警告（他们永远保不出来）
+  if (!hasDoor(board, 'Jail')) {
+    console.warn('棋盘上没有监狱门：四位恶人无处可关，本局不生成');
+  }
+  const villains = hasDoor(board, 'Jail') ? spawnCagedVillains(world, board) : [];
 
   const stocks = config.stocks ?? new StockSet([]);
   for (const def of stocks.stocks) {
@@ -147,6 +171,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   const fateCards = config.fateCards ?? new CardSet([]);
   world.setRes(fateCards);
   world.setRes(new ItemCards(config.itemCards ?? new CardSet([])));
+  world.setRes(config.news ?? new NewsSet([]));
   world.setRes(Decks.dealt(fateCards.cards.length, rng));
   const order = new TurnOrder(players.slice());
   world.setRes(order);
@@ -155,6 +180,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new Landing());
   world.setRes(new PendingDecision());
   world.setRes(new PassiveGate());
+  world.setRes(new MagicFilterOverride());
+  world.setRes(new MagicRitual());
   world.setRes(new Corrections());
   world.setRes(new GodLanding());
   world.setRes(new BeatClock());
@@ -163,10 +190,21 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new LastRoll());
   world.setRes(new Paused(false));
   world.setRes(new PerformanceHold(false));
-  world.setRes(new Ledger(world));
+  // P14：AI 座位先验、节奏与本回合差事。每局重建 App，所以不需要跨局归零。
+  world.setRes(new AiCadence());
+  world.setRes(new AiClock());
+  world.setRes(new AiErrands());
+  const ledger = new Ledger(world);
+  world.setRes(ledger);
+  world.setRes(new Auction(ledger));
+  // `Controller` 是必挂组件：漏挂按人类处理（「这个座位不动」看得见，反过来的静默代打没人报）
+  setup.players.forEach((p, i) => {
+    const player = players[i];
+    if (player !== undefined) world.set(player, p.controller ?? Controller.human());
+  });
 
   setPhase(world, 'TurnStart');
-  return { players, order, session, rules };
+  return { players, order, session, rules, villains };
 }
 
 /** 把切片的 system 挂到 App 上（顺序与 Rust `lib.rs` 一致）。 */
@@ -183,12 +221,28 @@ export function installCore(app: App): void {
   );
 
   app.addSystems(
+    'PreUpdate',
+    // 回合前的 AI 差事：排在状态转移之前、世界 Update 之前；当帧写的消息当帧读得到
+    sys('ai_roll', aiRollSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
+    // 窗口：电脑座位自己答，人类座位一个字都不碰
+    sys('ai_answer', aiAnswerSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
+  );
+
+  app.addSystems(
     OnEnter(TurnPhase, 'TurnStart'),
     chain(sys('begin_turn', beginTurnSystem), sys('tick_insurance', tickInsuranceSystem)),
   );
 
   app.addSystems(
     'Update',
+    // 恶人的回合：与玩家共用同一台意图机（先写请求，后面的掷骰/停留同帧消费）
+    sys('villain_turn', villainTurnSystem)
+      .runIf(inState(TurnPhase, 'WaitRoll'))
+      .runIf(notPaused)
+      .runIf(notHeld),
     sys('roll_dice', rollDiceSystem)
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
@@ -219,15 +273,28 @@ export function installCore(app: App): void {
       .runIf(inState(TurnPhase, 'Walking'))
       .runIf(notPaused)
       .runIf(notHeld),
+    // 恶人的擦肩行为：读 walk_step 这一帧发出的 `TileStepped`
+    sys('robber_snatch', robberSnatchSystem),
+    sys('hoodlum_toll', hoodlumTollSystem),
+    // 小偷的赃物送货：读同一帧的 `ItemThieved`（雷/路障来自 walk_step，宝箱来自落格 OnEnter）
+    sys('thief_deliver', thiefDeliverSystem),
     // 排在 walk_step 之后：instant 规则下整个行走一帧走完，ATM 要在落格那一帧就位。
     sys('grant_atm_access', grantAtmAccessSystem),
     sys('bank_op', bankOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
+    // 保释成交当帧的出场行为（扫存款/偷点券）
+    sys('on_hired', onHiredSystem).runIf(notPaused),
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
     sys('remote_build', remoteBuildSystem).runIf(notPaused),
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('insurance_claim', insuranceClaimSystem).runIf(notPaused),
+    // 魔法屋：施法当帧提交门/拍卖（排在 decision 之前）
+    sys('magic_spell', magicSpellSystem).runIf(notPaused),
     sys('decision', decisionSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
+    // 拍卖台：排在 decision 之后、被动门之前（与 Rust 的 chain 同一顺序）。
+    // `auction_hold` 每帧维持窗口，出价只由 `AuctionMove` 推进。
+    sys('auction_move', auctionMoveSystem).runIf(notPaused),
+    sys('auction_hold', auctionHoldSystem).runIf(notPaused),
     sys('passive_answer', passiveAnswerSystem).runIf(inState(TurnPhase, 'WaitDecision')).runIf(notPaused),
     sys('minigame_score', minigameScoreSystem).runIf(inState(TurnPhase, 'WaitDecision')),
     sys('end_turn', endTurnSystem)
@@ -257,6 +324,10 @@ export function installCore(app: App): void {
       sys('settle_bail', settleBailLanding),
       sys('settle_lottery', settleLotteryLanding),
       sys('settle_arcade', settleArcadeLanding),
+      // 新闻中心：结算完连收据都不摆，直接收尾（别的域都各有一张窗口）
+      sys('settle_news', settleNewsLandingSystem),
+      // 魔法屋：摇条件、筛人、直接把法术那一屏挂上（不占 HUD 格）
+      sys('settle_magic', settleMagicLandingSystem),
       // 天使/恶魔的落脚动手：要看见「这一趟有没有窗口挂着」，所以排在保释之后
       sys('mark_god_landing', markGodLandingSystem),
       sys('close_landing', closeLandingSystem),
@@ -267,6 +338,8 @@ export function installCore(app: App): void {
     OnEnter(TurnPhase, 'TurnEnd'),
     chain(
       sys('market_tick', marketTickOnTurnEndSystem),
+      // 停摆计龄必须排在行情 tick 之后：先推行情再减天数，否则「停 1 天」当天就成 0
+      sys('age_suspensions', ageSuspensionsSystem),
       sys('expire_land_status', expireLandStatusSystem),
       sys('wander_gods', wanderGodsSystem),
       sys('top_up_gods', topUpGodsSystem),

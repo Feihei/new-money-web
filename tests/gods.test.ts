@@ -200,7 +200,9 @@ function answerDecision(g: Game): void {
     about.kind === 'Bail' ||
     about.kind === 'BankTeller' ||
     about.kind === 'RemoteBuild' ||
-    about.kind === 'Lottery'
+    about.kind === 'Lottery' ||
+    // 魔法屋那一屏只认「离开」（法术走 MagicSpellPicked）：长跑里不点法术就是离开
+    about.kind === 'MagicSpell'
   ) {
     w.send(Msg.DecisionChosen, { player: asked, action: 'Acknowledge' });
   } else {

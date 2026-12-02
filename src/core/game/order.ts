@@ -36,4 +36,36 @@ export class TurnOrder {
     }
     return undefined;
   }
+
+  /**
+   * 把 `e` 插到 `after` 的下一位（已在表里则不重复插）。
+   *
+   * 游标口径只有一条：插在游标**前**时游标 +1，否则游标仍指原来那位
+   * （插在游标后 = 下一个就轮到他，这正是「保释出场当回合之后跟进」）。
+   */
+  insertAfter(after: Entity, e: Entity): boolean {
+    if (this.order.includes(e)) return false;
+    const at = this.order.indexOf(after);
+    if (at < 0) {
+      this.order.push(e);
+      return true;
+    }
+    this.order.splice(at + 1, 0, e);
+    if (at < this.cursor) this.cursor += 1;
+    return true;
+  }
+
+  /**
+   * 把 `e` 摘出轮转。摘的正是游标那位时游标**不动**（现指下一位）；
+   * 摘的是游标之前的位则 -1；表空归零。
+   */
+  remove(e: Entity): boolean {
+    const at = this.order.indexOf(e);
+    if (at < 0) return false;
+    this.order.splice(at, 1);
+    if (this.order.length === 0) this.cursor = 0;
+    else if (at < this.cursor) this.cursor -= 1;
+    else if (at === this.cursor && this.cursor >= this.order.length) this.cursor = 0;
+    return true;
+  }
 }

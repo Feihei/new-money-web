@@ -7,8 +7,10 @@ import type { Entity, World } from '../src/core/ecs/world';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet } from '../src/core/game/cards';
+import { Auction } from '../src/core/game/auction';
 import { gainCard, Hand, playDeny } from '../src/core/game/hand';
 import { Msg } from '../src/core/game/msgs';
+import { PendingDecision } from '../src/core/game/pending';
 import { setPhase } from '../src/core/game/phase';
 import {
   Detention,
@@ -302,17 +304,21 @@ describe('两张「打不出去」的卡', () => {
     expect(g.ev.of(Msg.CardPlayed)).toEqual([]);
   });
 
-  it('效果还没接上的卡（拍卖）整张不出手', () => {
+  it('拍卖卡不再算「没接上」：出牌即开一场，卡被扣下', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
+    step(g); // 让 TurnStart → WaitRoll 的切换落地（`play` 是自己再推一帧）
     expect(w.res(Ledger).buy(p1, 0)).toBe(1_500);
     gainCard(w, p0, 'item_auction');
 
+    expect(playDeny(w, p0, 'item_auction', { kind: 'Land', land: 0 })).toBeUndefined();
     play(g, p0, 'item_auction', { kind: 'Land', land: 0 });
 
-    expect(playDeny(w, p0, 'item_auction', { kind: 'Land', land: 0 })).toBe('Unsupported');
-    expect(handOf(g, p0).holds('item_auction')).toBe(true);
-    expect(g.ev.of(Msg.CardPlayed)).toEqual([]);
+    expect(handOf(g, p0).holds('item_auction')).toBe(false);
+    expect(w.res(Auction).lot?.land).toBe(0);
+    const active = w.res(PendingDecision).active();
+    expect(active?.[0]).toBe(p1);
+    expect(active?.[1]).toEqual({ kind: 'Auction' });
   });
 });

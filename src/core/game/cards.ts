@@ -1,5 +1,7 @@
 /** 卡面数据（card.rs 的切片）：命运池与道具池的解析与校验。 */
-import type { DetentionPlace } from './player';
+import type { LandDamage } from './damage';
+import { detentionPlaceOf, type DetentionPlace } from './player';
+import { institutionOf, type Institution } from './session';
 
 export interface CardAddCash {
   action: 'add_cash';
@@ -31,12 +33,15 @@ export interface CardMoveCap {
   turns: number;
 }
 
-/** 地块类效果的范围：中心那一块、整条街、全图。 */
-export type LandArea = 'one' | 'street' | 'whole';
+/**
+ * 地块类效果的范围：中心那一块、整条街、全图，或「附近 N 步」。
+ * `nearby` 只在新闻数据里出现（天灾的「前后各一格」）；卡面仍是前三档。
+ */
+export type LandArea = 'one' | 'street' | 'whole' | { nearby: number };
 
 export interface CardLandStatus {
   action: 'land_status';
-  status: 'price_hike' | 'sealed';
+  status: 'price_hike' | 'price_drop' | 'sealed';
   days: number;
   area: LandArea;
 }
@@ -47,6 +52,8 @@ export interface CardBuyLand {
 
 export interface CardAuction {
   action: 'auction';
+  /** 卡面缺省 `one`（拍卖卡自己带着是哪一块）；新闻的公有地拍卖会写 `street` 等。 */
+  area: LandArea;
 }
 
 export interface CardSummonGod {
@@ -55,6 +62,33 @@ export interface CardSummonGod {
 
 export interface CardBanishGod {
   action: 'banish_god';
+}
+
+/** 按基数收一笔税：基数是钱（现金）还是地（名下地产现值）。 */
+export interface CardLevy {
+  action: 'levy';
+  basis: 'cash' | 'land_value';
+  percent: number;
+}
+
+/** 把某一处关着的人当场放出来（新闻专用；卡池无「点哪一处」的入口）。 */
+export interface CardRelease {
+  action: 'release';
+  place: DetentionPlace;
+}
+
+/** 让某一家机构停摆几天（新闻专用；卡池没有「点哪一家」这一档）。 */
+export interface CardSuspend {
+  action: 'suspend';
+  what: Institution;
+  days: number;
+}
+
+/** 对一片地打一拳（P11 天灾与强制征收）。 */
+export interface CardDamage {
+  action: 'damage';
+  depth: LandDamage;
+  area: LandArea;
 }
 
 /** 穷尽表：新增一条动词必须在这里表态（解析、校验、出牌三处都会红）。 */
@@ -69,7 +103,11 @@ export type CardEffect =
   | CardBuyLand
   | CardAuction
   | CardSummonGod
-  | CardBanishGod;
+  | CardBanishGod
+  | CardLevy
+  | CardRelease
+  | CardSuspend
+  | CardDamage;
 
 /** 卡上的效果打在谁头上：`self` 是不带目标的卡。 */
 export type CardTarget = 'self' | 'player' | 'anybody' | 'land' | 'unowned_land';
@@ -103,7 +141,11 @@ interface RawEffect {
   turns?: number;
   status?: string;
   days?: number;
-  area?: string;
+  area?: unknown;
+  basis?: string;
+  percent?: number;
+  what?: string;
+  depth?: unknown;
 }
 
 interface RawCardDef {
@@ -118,16 +160,7 @@ interface RawCardDef {
 }
 
 function placeOf(raw: string | undefined): DetentionPlace {
-  switch (raw) {
-    case 'jail':
-      return 'Jail';
-    case 'hospital':
-      return 'Hospital';
-    case 'away':
-      return 'Away';
-    default:
-      throw new Error(`卡面 detain 的 place 不合法：${String(raw)}`);
-  }
+  return detentionPlaceOf(raw);
 }
 
 function targetOf(raw: string | undefined): CardTarget {
@@ -157,7 +190,67 @@ function passiveOf(raw: string | undefined): CardPassive | null {
   }
 }
 
-function effectOf(raw: RawEffect): CardEffect {
+/** 机构名：卡面与新闻数据同一份写法。 */
+function institutionName(raw: string | undefined): Institution {
+  return institutionOf(raw);
+}
+
+/** 范围：字符串三档，或 `{nearby:{span}}`。`fallback` 为缺省值；`undefined` = 必填。 */
+function areaOf(raw: unknown, fallback: LandArea | undefined): LandArea {
+  if (raw === undefined) {
+    if (fallback === undefined) throw new Error('卡面效果缺 area');
+    return fallback;
+  }
+  if (typeof raw === 'string') {
+    if (raw === 'one' || raw === 'street' || raw === 'whole') return raw;
+    throw new Error(`卡面 area 不认识：${raw}`);
+  }
+  if (typeof raw === 'object' && raw !== null && 'nearby' in raw) {
+    const near = (raw as { nearby?: { span?: unknown } }).nearby;
+    const span = typeof near?.span === 'number' ? near.span : NaN;
+    if (!Number.isInteger(span) || span < 0) {
+      throw new Error(`卡面 area.nearby 的 span 不合法：${JSON.stringify(raw)}`);
+    }
+    return { nearby: span };
+  }
+  throw new Error(`卡面 area 不认识：${JSON.stringify(raw)}`);
+}
+
+/** 损害深度：`{clear:{seize}}` 或 `{degrade:{levels}}`。 */
+function depthOf(raw: unknown): LandDamage {
+  if (typeof raw === 'object' && raw !== null) {
+    if ('clear' in raw) {
+      const clear = (raw as { clear?: { seize?: unknown } }).clear;
+      return { kind: 'Clear', seize: clear?.seize === true };
+    }
+    if ('degrade' in raw) {
+      const degrade = (raw as { degrade?: { levels?: unknown } }).degrade;
+      const levels = typeof degrade?.levels === 'number' ? degrade.levels : NaN;
+      if (!Number.isInteger(levels) || levels <= 0) {
+        throw new Error(`卡面 damage 的 degrade 层数不合法：${JSON.stringify(raw)}`);
+      }
+      return { kind: 'Degrade', levels };
+    }
+  }
+  throw new Error(`卡面 damage 的 depth 不认识：${JSON.stringify(raw)}`);
+}
+
+function levyBasisOf(raw: string | undefined): 'cash' | 'land_value' {
+  switch (raw) {
+    case 'cash':
+      return 'cash';
+    case 'land_value':
+      return 'land_value';
+    default:
+      throw new Error(`卡面 levy 的 basis 不认识：${String(raw)}`);
+  }
+}
+
+export function parseEffect(raw: unknown): CardEffect {
+  return effectOfRaw(raw as RawEffect);
+}
+
+function effectOfRaw(raw: RawEffect): CardEffect {
   switch (raw.action) {
     case 'add_cash':
     case 'deduct_cash':
@@ -171,23 +264,32 @@ function effectOf(raw: RawEffect): CardEffect {
     case 'move_cap':
       return { action: 'move_cap', turns: raw.turns ?? 0 };
     case 'land_status': {
-      if (raw.status !== 'price_hike' && raw.status !== 'sealed') {
+      if (raw.status !== 'price_hike' && raw.status !== 'price_drop' && raw.status !== 'sealed') {
         throw new Error(`卡面 land_status 的 status 不认识：${String(raw.status)}`);
       }
-      const area = raw.area ?? 'street';
-      if (area !== 'one' && area !== 'street' && area !== 'whole') {
-        throw new Error(`卡面 land_status 的 area 不认识：${String(area)}`);
-      }
-      return { action: 'land_status', status: raw.status, days: raw.days ?? 0, area };
+      return {
+        action: 'land_status',
+        status: raw.status,
+        days: raw.days ?? 0,
+        area: areaOf(raw.area, 'street'),
+      };
     }
     case 'buy_land':
       return { action: 'buy_land' };
     case 'auction':
-      return { action: 'auction' };
+      return { action: 'auction', area: areaOf(raw.area, 'one') };
     case 'summon_god':
       return { action: 'summon_god' };
     case 'banish_god':
       return { action: 'banish_god' };
+    case 'levy':
+      return { action: 'levy', basis: levyBasisOf(raw.basis), percent: raw.percent ?? 0 };
+    case 'release':
+      return { action: 'release', place: placeOf(raw.place) };
+    case 'suspend':
+      return { action: 'suspend', what: institutionName(raw.what), days: raw.days ?? 0 };
+    case 'damage':
+      return { action: 'damage', depth: depthOf(raw.depth), area: areaOf(raw.area, undefined) };
     default:
       throw new Error(`卡面动作不认识：${String(raw.action)}`);
   }
@@ -208,7 +310,7 @@ export class CardSet {
         target: targetOf(c.target),
         passive: passiveOf(c.passive),
         costPoints: c.cost_points ?? 0,
-        effects: (c.effects ?? []).map(effectOf),
+        effects: (c.effects ?? []).map(parseEffect),
       })),
     );
   }
@@ -256,6 +358,20 @@ export class CardSet {
             if (c.target !== 'unowned_land') {
               errs.push(`卡 ${c.id} 的 buy_land 要求 target=unowned_land`);
             }
+            break;
+          case 'levy':
+            if (!(e.percent >= 1 && e.percent <= 100)) {
+              errs.push(`卡 ${c.id} 的税率是 ${e.percent}%，要写 1..=100`);
+            }
+            break;
+          case 'release':
+            break;
+          case 'suspend':
+            // 卡没有「点哪一家」这一档目标；放进卡池的下一步必然要给面板加一排按钮
+            errs.push(`卡 ${c.id} 的 suspend 只能由新闻的机构作用域使用`);
+            break;
+          case 'damage':
+            if (c.target !== 'land') errs.push(`卡 ${c.id} 的 damage 要求 target=land`);
             break;
           case 'reverse':
           case 'auction':

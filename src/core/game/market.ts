@@ -42,10 +42,16 @@ export function haltWhy(halt: Halt): string | undefined {
   }
 }
 
-/** 下单处与 UI 读的是同一句。 */
+/** 下单处与 UI 读的是同一句：日历休市与新闻停牌合成一档。 */
 export function marketHaltNow(holidays: HolidaySet, session: GameSession, tick: number): Halt {
-  return marketHalt(holidays.isMarketClosed(dateOf(tick, session.epoch)));
+  const closed = holidays.isMarketClosed(dateOf(tick, session.epoch));
+  return marketHalt(closed, session.suspensions.daysLeft('StockMarket'));
 }
+
+/** 回合末停摆计龄（两家各减一天）。 */
+export const ageSuspensionsSystem: SysFn = (w) => {
+  w.res(GameSession).suspensions.age();
+};
 
 export function priceOf(w: World, stock: string): number | undefined {
   for (const [, sid, price] of w.q2(StockId, StockPrice)) {

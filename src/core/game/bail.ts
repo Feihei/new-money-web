@@ -4,7 +4,8 @@ import type { Entity } from '../ecs/world';
 import { Landing, PendingDecision, heldAt } from './landing';
 import { Msg } from './msgs';
 import { phase } from './phase';
-import { Detention, type DetentionPlace, TokenPosition, Walker } from './player';
+import { Detention, Hired, TokenPosition, Villain, Walker, type DetentionPlace } from './player';
+import { TurnOrder } from './order';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 
@@ -62,19 +63,28 @@ export const bailOpSystem: SysFn = (w, rt) => {
   const [asker, about] = active;
   if (about.kind !== 'Bail') return;
   const ledger = w.res(Ledger);
-  const cost = w.res(GameRules).bailPoints;
+  const rules = w.res(GameRules);
   // `w.remove` 当场生效，但同一帧的第二条请求仍要先看这份名单 —— 与 P3d③ 同一条坑
   const freed = new Set<Entity>();
   for (const r of rt.read(Msg.BailRequested)) {
     if (r.player !== asker || freed.has(r.target)) continue;
     if (!w.has(r.target, Walker)) continue;
     const held = w.get(r.target, Detention);
+    // 同一张窗口两个价目：恶人 300、玩家 30（价钱只在这一处答）
+    const villain = w.get(r.target, Villain);
+    const cost = villain ? rules.villainBailPoints : rules.bailPoints;
     const deny = bailAllowed(true, about.place, held?.place, ledger.points(asker), cost);
     if (deny !== undefined) continue;
     if (!ledger.spendPoints(asker, cost)) continue;
     w.remove(r.target, Detention);
     freed.add(r.target);
     const junction = w.get(r.target, TokenPosition)?.tile ?? 0;
+    if (villain) {
+      // 出笼那三件事必须成对：替谁办事、什么时候动、出场行为分派
+      w.set(r.target, new Hired(asker));
+      w.res(TurnOrder).insertAfter(asker, r.target);
+      w.send(Msg.VillainHired, { villain: r.target, employer: asker, kind: villain.kind });
+    }
     w.send(Msg.PlayerBailed, {
       player: r.target,
       by: asker,

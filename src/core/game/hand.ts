@@ -9,6 +9,7 @@
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { briefOf, type CardDef, ItemCards } from './cards';
+import { canOpen } from './auction';
 import { banishable, heldGod, nearestGod } from './gods';
 import { PendingDecision } from './pending';
 import { Msg, type CardAim } from './msgs';
@@ -82,7 +83,9 @@ export type PlayDeny =
   | 'Unsupported'
   | 'NoGod'
   | 'NoBanish'
-  | 'GodRefuses';
+  | 'GodRefuses'
+  /** 这块地上不了拍；具体是哪一条读 `auction.ts` 的 `OPEN_DENY_LABEL`。 */
+  | 'AuctionDenied';
 
 export const PLAY_DENY_LABEL: Record<PlayDeny, string> = {
   WindowClosed: '只能在自己掷骰前出牌',
@@ -95,6 +98,7 @@ export const PLAY_DENY_LABEL: Record<PlayDeny, string> = {
   NoBanish: '身上没有神可送',
   // 今天只有死神不吃（`banishable` 那一格），所以这句不需要带名字
   GodRefuses: '死神不吃送神符',
+  AuctionDenied: '这块地现在开不了拍卖',
 };
 
 /** 这一条效果今天接没接上（没接上的卡整张不出手，免得扣了卡什么都不做）。 */
@@ -109,6 +113,7 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'land_status',
   'summon_god',
   'banish_god',
+  'auction',
 ]);
 
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */
@@ -176,7 +181,12 @@ function victimOf(
  * 判据放在 `playCardSystem` 扣卡之前 —— **办不成时卡不消耗**；灰按钮那句为什么
  * 读的也是这一句（判据分叉的形状从来不是「钱少了」，是「卡没了事没成」）。
  */
-function unmetPrecondition(w: World, def: CardDef, player: Entity): PlayDeny | undefined {
+function unmetPrecondition(
+  w: World,
+  def: CardDef,
+  player: Entity,
+  aim: CardAim,
+): PlayDeny | undefined {
   for (const effect of def.effects) {
     switch (effect.action) {
       case 'summon_god':
@@ -186,6 +196,13 @@ function unmetPrecondition(w: World, def: CardDef, player: Entity): PlayDeny | u
         const held = heldGod(w, player);
         if (held === undefined) return 'NoBanish';
         if (!banishable(held)) return 'GodRefuses';
+        break;
+      }
+      case 'auction': {
+        // 出牌前先问一次「这块地会不会上不了拍」：与规则层同一道闸门，卡不白扣。
+        if (aim?.kind !== 'Land') return 'BadAim';
+        const denied = canOpen(w.res(Ledger), aim.land, { kind: 'Card', founder: player });
+        if (denied !== undefined) return 'AuctionDenied';
         break;
       }
       default:
@@ -208,7 +225,7 @@ export function playDeny(w: World, player: Entity, card: string, aim: CardAim): 
   if (!aimIsLegal(ledger, def, aim, player)) return 'BadAim';
   if (!effectsSupported(def)) return 'Unsupported';
   if (victimOf(ledger, def, aim, player) === undefined) return 'NoVictim';
-  return unmetPrecondition(w, def, player);
+  return unmetPrecondition(w, def, player, aim);
 }
 
 /** 出牌：主语只认当前回合玩家；先扣卡再把整套效果交给门（办到一半也不该留下能再打的卡）。 */
@@ -226,6 +243,16 @@ export const playCardSystem: SysFn = (w, rt) => {
     if (victim === undefined) continue;
     hand.spend(r.card);
     const steps: Step[] = def.effects.map((effect) => ({ kind: 'Effect', effect }));
-    submitJob(w, newJob(victim, steps, def.id, r.aim, { kind: 'Played', card: briefOf(def), player: r.player }));
+    submitJob(
+      w,
+      newJob(
+        victim,
+        steps,
+        def.id,
+        r.aim,
+        { kind: 'Played', card: briefOf(def), player: r.player },
+        { kind: 'Card', founder: r.player },
+      ),
+    );
   }
 };

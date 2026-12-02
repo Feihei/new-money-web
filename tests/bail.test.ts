@@ -10,7 +10,7 @@ import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { PendingDecision, detain, heldAt } from '../src/core/game/landing';
 import { Msg } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
-import { Detention, Points, TokenPosition } from '../src/core/game/player';
+import { Detention, Points, TokenPosition, Villain } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
@@ -118,7 +118,9 @@ describe('保释窗口', () => {
     const p0 = g.order.current()!;
     const p1 = g.players.find((p) => p !== p0)!;
     detain(w, p1, 'Jail', 3);
-    expect(heldAt(w, 'Jail')).toEqual([p1]);
+    // P12 起监狱里还关着四位恶人：接入点上「有人」不再等于「只有 p1」
+    expect(heldAt(w, 'Jail')).toContain(p1);
+    expect(heldAt(w, 'Jail')).toHaveLength(5);
 
     landAtJunction(g);
     expect(w.res(PendingDecision).active()).toEqual([p0, { kind: 'Bail', place: 'Jail' }]);
@@ -128,6 +130,8 @@ describe('保释窗口', () => {
     const g = makeGame();
     const w = g.app.world;
     step(g);
+    // 清空开局就关着的四位恶人，还原「接入点空空如也」这一条前提
+    for (const [v] of w.q1(Villain)) w.remove(v, Detention);
     landAtJunction(g);
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });

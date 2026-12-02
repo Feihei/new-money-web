@@ -1,7 +1,9 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
 import type { ItemKind } from '../core/game/items';
+import type { MagicSpell } from '../core/game/magic';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
+import type { GenderName } from '../core/game/player';
 import { clear, cssColor, el, money } from './dom';
 import { createMinigameLayer, type MinigameView } from './minigame';
 
@@ -15,6 +17,7 @@ export interface CharacterOption {
   name: string;
   color: string;
   quote: string;
+  gender: GenderName;
 }
 
 export interface SetupResult {
@@ -46,6 +49,8 @@ export interface HudPlayer {
   current: boolean;
   bankrupt: boolean;
   ai: boolean;
+  /** 电脑性格（大佬奸/普通人/乖宝宝）；真人或漏挂时为 `null`。 */
+  aiLabel: string | null;
   /** 身上的神：「大财神剩 3 天」；没有神时为 `null`。 */
   god: string | null;
 }
@@ -66,6 +71,8 @@ export interface BankView {
   deposit: number;
   loan: number;
   maxLoan: number;
+  /** 「停止放款」还剩几天（0 = 照常营业）；只挡借，不挡存/取/还。 */
+  lendingHalted: number;
   plots: BankPlotRow[];
 }
 
@@ -144,7 +151,14 @@ export type HudModal =
       chairman: boolean;
       rows: RemoteBuildRow[];
     }
-  | { kind: 'Bail'; place: string; cost: number; points: number; targets: { player: number; name: string }[] }
+  | {
+      kind: 'Bail';
+      place: string;
+      /** 窗口里的最低价（恶人与玩家两个价目）；每一颗按钮自带自己的价。 */
+      cost: number;
+      points: number;
+      targets: { player: number; name: string; cost: number }[];
+    }
   | { kind: 'Lottery'; pot: number; lastDraw: number | null; price: number; cash: number; rows: LotteryCell[] }
   | { kind: 'Card'; text: string }
   | {
@@ -154,6 +168,35 @@ export type HudModal =
       card: string | null;
       amount: number;
       targets: { player: number; name: string }[];
+    }
+  | {
+      kind: 'Auction';
+      land: string;
+      opening: number;
+      step: number;
+      high: number;
+      leader: string | null;
+      /** 「谁开的槌」那一句；清算场没有开槌的人。 */
+      by: string;
+      /** 原来在谁手里；`null` = 无主地（破产变卖）。 */
+      seller: string | null;
+      /** 还留在名单上的人（按座位序）。 */
+      fighting: string[];
+      /** 已经退出的人。 */
+      out: string[];
+      /** 队列里还排着几块。 */
+      queued: number;
+      /** 下一档要多少。 */
+      needed: number;
+      cash: number;
+      /** 加不了价的原因（按钮灰着时念它）。 */
+      why: string | null;
+    }
+  | {
+      kind: 'Magic';
+      /** 女巫摇出来的那一条条件（玩家看得见条件，看不见名单）。 */
+      condition: string;
+      spells: { spell: MagicSpell; label: string; desc: string }[];
     };
 
 /** 号码阵里的一格：`why` 非 null 即灰着（自己买过的也灰，但带 ✓）。 */
@@ -208,6 +251,8 @@ export interface HudCallbacks {
   onPlaceItem(kind: ItemKind, tile: number): void;
   onRemoteDice(steps: number): void;
   onPassive(move: PassiveMove): void;
+  onAuction(move: 'Raise' | 'Withdraw'): void;
+  onMagic(spell: MagicSpell): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
   onRestart(): void;
   onMenu(): void;
@@ -608,7 +653,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       const cash = el('span', 'player-cash', money(p.cash));
       const meta = el('span', 'player-meta', '');
       chip.append(dot, name, cash, meta);
-      if (p.ai) chip.appendChild(el('span', 'ai-tag', 'AI'));
+      if (p.ai) chip.appendChild(el('span', 'ai-tag', p.aiLabel ? `电脑·${p.aiLabel}` : 'AI'));
       playerRow.appendChild(chip);
       playerChips.set(p.id, { root: chip, name, cash, meta, dot });
     }
@@ -698,16 +743,60 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       pass.addEventListener('click', () => cb.onPassive({ kind: 'Decline' }));
       actions.appendChild(pass);
       cardEl.appendChild(actions);
+    } else if (modal.kind === 'Auction') {
+      cardEl.appendChild(el('div', 'modal-title', `拍卖 · ${modal.land}`));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('来路', modal.by));
+      if (modal.seller !== null) rows.appendChild(row('原主', modal.seller));
+      rows.appendChild(row('起拍', money(modal.opening)));
+      rows.appendChild(row('当前价', modal.leader === null ? '还没人出价' : money(modal.high)));
+      rows.appendChild(
+        row('领先', modal.leader === null ? '—' : modal.leader),
+      );
+      rows.appendChild(row('还在争', modal.fighting.join('、') || '—'));
+      if (modal.out.length > 0) rows.appendChild(row('已放弃', modal.out.join('、')));
+      if (modal.queued > 0) rows.appendChild(row('后面还排着', `${modal.queued} 块`));
+      rows.appendChild(row('你的现金', money(modal.cash)));
+      cardEl.appendChild(rows);
+      const actions = el('div', 'modal-actions');
+      const raise = el('button', 'btn primary', `加到 ${money(modal.needed)}`);
+      raise.disabled = modal.why !== null;
+      if (modal.why !== null) raise.title = modal.why;
+      raise.addEventListener('click', () => cb.onAuction('Raise'));
+      const pass = el('button', 'btn', '放弃');
+      pass.addEventListener('click', () => cb.onAuction('Withdraw'));
+      actions.append(raise, pass);
+      cardEl.appendChild(actions);
+    } else if (modal.kind === 'Magic') {
+      cardEl.appendChild(el('div', 'modal-title', '魔法屋'));
+      cardEl.appendChild(el('div', 'modal-sub', `女巫摇出的条件：「${modal.condition}」`));
+      const rows = el('div', 'modal-rows');
+      for (const spell of modal.spells) {
+        const line = el('div', 'modal-row');
+        const btn = el('button', 'btn small magic-spell', spell.label);
+        btn.title = spell.desc;
+        btn.addEventListener('click', () => cb.onMagic(spell.spell));
+        line.appendChild(btn);
+        line.appendChild(el('span', 'row-label', spell.desc));
+        rows.appendChild(line);
+      }
+      cardEl.appendChild(rows);
+      cardEl.appendChild(el('div', 'modal-sub', '她没说筛出了谁 —— 名单里也可能有你自己'));
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '离开');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
     } else if (modal.kind === 'Bail') {
       cardEl.appendChild(el('div', 'modal-title', `保释 · ${modal.place}`));
       const rows = el('div', 'modal-rows');
-      rows.appendChild(row('保释费', `${modal.cost} 点券`));
+      rows.appendChild(row('保释费', `${modal.cost} 点券起`));
       rows.appendChild(row('你的点券', String(modal.points)));
       cardEl.appendChild(rows);
       const targets = el('div', 'modal-ops');
       for (const t of modal.targets) {
-        const btn = el('button', 'btn small', `保释 ${t.name}`);
-        btn.disabled = modal.points < modal.cost;
+        const btn = el('button', 'btn small', `保释 ${t.name}（${t.cost} 点）`);
+        btn.disabled = modal.points < t.cost;
         if (btn.disabled) btn.title = '点券不够';
         btn.addEventListener('click', () => cb.onBail(t.player));
         targets.appendChild(btn);
@@ -750,7 +839,14 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       rows.appendChild(row('你的现金', money(bank.cash)));
       rows.appendChild(row('存款', money(bank.deposit)));
       rows.appendChild(row('贷款', money(bank.loan)));
-      rows.appendChild(row('还可借', money(Math.max(bank.maxLoan - bank.loan, 0))));
+      rows.appendChild(
+        row(
+          bank.lendingHalted > 0 ? '停止放款' : '还可借',
+          bank.lendingHalted > 0
+            ? `停止放款（剩 ${bank.lendingHalted} 天）`
+            : money(Math.max(bank.maxLoan - bank.loan, 0)),
+        ),
+      );
       cardEl.appendChild(rows);
       const amountRow = el('div', 'modal-amount');
       amountRow.appendChild(el('span', 'row-label', '金额'));
@@ -777,7 +873,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         const n = amountOf(input);
         ops[0]!.disabled = n <= 0 || n > bank.cash;
         ops[1]!.disabled = n <= 0 || n > bank.deposit;
-        ops[2]!.disabled = n <= 0 || bank.loan + n > bank.maxLoan;
+        ops[2]!.disabled = bank.lendingHalted > 0 || n <= 0 || bank.loan + n > bank.maxLoan;
+        ops[2]!.title = bank.lendingHalted > 0 ? `停止放款（剩 ${bank.lendingHalted} 天）` : '';
         ops[3]!.disabled = n <= 0 || bank.loan <= 0 || n > bank.cash;
       };
       input.addEventListener('input', () => {

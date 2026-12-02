@@ -5,10 +5,13 @@ import type { LandId, Mount as MountName, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
 import type { God, GodExit } from './gods';
 import type { HaltCause } from './occupancy';
-import type { DetentionPlace } from './player';
+import type { DetentionPlace, VillainKind } from './player';
 import type { PassiveEvent } from './passive';
 import type { ItemKind } from './items';
 import type { MinigameKind } from './rules';
+import type { NewsScope } from './news';
+import type { Institution } from './session';
+import type { MagicSpell } from './magic';
 
 export interface TurnStarted {
   player: Entity;
@@ -420,6 +423,57 @@ export interface LotteryWon {
   amount: number;
 }
 
+// ===== 拍卖（P9）=====
+
+/** 一次拍卖里的两个动作。金额不在请求里：`Lot.nextAmount()` 是面板与规则层共用的那一句。 */
+export type BidMove = 'Raise' | 'Withdraw';
+
+/** 有人对正在进行的那一场做了一个动作：意图，不是结果（与 `RequestStay` 同一条纪律）。 */
+export interface AuctionMove {
+  player: Entity;
+  what: BidMove;
+}
+
+/** 开场那一句。`by === null` 说「这是破产变卖，没有开槌的人，所得归银行」。 */
+export interface AuctionStarted {
+  land: LandId;
+  by: Entity | null;
+  seller: Entity | null;
+  opening: number;
+  step: number;
+  bidders: number;
+}
+
+/** 有人喊了一个价：`amount` 是他这一刻认下的数。 */
+export interface BidPlaced {
+  player: Entity;
+  land: LandId;
+  amount: number;
+}
+
+/** 有人退出了这一场（不再被问，面板上念成「已放弃」）。 */
+export interface BidWithdrawn {
+  player: Entity;
+  land: LandId;
+}
+
+/** 落槌。`by === null` 时钱进了银行；`seller` 是「从谁手里拍走」。 */
+export interface AuctionWon {
+  player: Entity;
+  land: LandId;
+  price: number;
+  by: Entity | null;
+  seller: Entity | null;
+}
+
+/** 流标：没人出价，或领先者落槌时付不出 —— 两种都不转手，`price` 供播报。 */
+export interface AuctionFailed {
+  land: LandId;
+  by: Entity | null;
+  seller: Entity | null;
+  price: number;
+}
+
 // ===== 小游戏（P7）=====
 
 /** 表现层报上来的一局成绩（单位由那一款自己定；定价由规则层那张表算）。 */
@@ -544,8 +598,113 @@ export interface StockVisited {
   player: Entity;
 }
 
-export const Msg = {
-  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
+// ===== 新闻（P11）=====
+
+/** 一条新闻真的落到了哪里：人档、地档、机构档各一种读数。 */
+export type NewsAudience =
+  | { kind: 'People'; players: Entity[] }
+  | { kind: 'Ground'; center: number | null; lands: number[]; hit: number; seized: number }
+  | { kind: 'Institution'; what: Institution; days: number };
+
+/**
+ * 一次广播的凭据。**一次广播一条**：人档的名单会拖过被动门好几十帧，
+ * 逐人发就成了「好几条新闻」，而玩家看见的明明是一条。
+ */
+export interface NewsFired {
+  broadcaster: Entity;
+  news: {
+    id: string;
+    title: string;
+    desc: string;
+    scope: NewsScope;
+    audience: NewsAudience;
+  };
+}
+
+// ===== 四大恶人（P12）=====
+
+/** 一位恶人被保释、当场替雇主办事。出场行为由 `villain.ts` 的 `on_hired` 分派。 */
+export interface VillainHired {
+  villain: Entity;
+  employer: Entity;
+  kind: VillainKind;
+}
+
+/** 强盗出场扫存款：总额与挨刀人数（含雇主）。 */
+export interface DepositsRobbed {
+  villain: Entity;
+  employer: Entity;
+  total: number;
+  victims: Entity[];
+}
+
+/** 小偷偷点券给雇主：总额与受害人数（0 点券的人不算）。 */
+export interface PointsStolen {
+  villain: Entity;
+  employer: Entity;
+  total: number;
+  victims: Entity[];
+}
+
+/** 强盗擦肩抢卡：受害者的卡进雇主手里。 */
+export interface CardSnatched {
+  robber: Entity;
+  victim: Entity;
+  employer: Entity;
+  card: CardBrief;
+}
+
+/** 流氓路过别人的地，勒索地价等额（钱归流氓自己，世界外消失）。 */
+export interface TollExtorted {
+  hoodlum: Entity;
+  land: LandId;
+  owner: Entity;
+  amount: number;
+}
+
+/** 小偷从路上/箱子里搬走一件东西（给谁由 `thief_deliver` 凭 `Hired` 回答）。 */
+export interface ItemThieved {
+  thief: Entity;
+  item: ItemKind;
+  tile: TileIndex;
+}
+
+/** 间谍把这笔租改付给雇主：收据上的收款人已经是雇主，这一条回答「为什么」。 */
+export interface RentRerouted {
+  spy: Entity;
+  employer: Entity;
+  land: LandId;
+  amount: number;
+}
+
+// ===== 魔法屋（P13）=====
+
+/** 踩到魔法屋：条件已经摇完、名单进了草稿，窗口直接是「法术」那一屏。 */
+export interface MagicOffered {
+  player: Entity;
+}
+
+/** 玩家点了那一屏上的一道法术；只认窗口主语。 */
+export interface MagicSpellPicked {
+  player: Entity;
+  spell: MagicSpell;
+}
+
+/** 一道法事办完的凭据；`targets` 为空 = 落空，也要发（坑 38）。 */
+export interface MagicCast {
+  player: Entity;
+  spell: MagicSpell;
+  targets: Entity[];
+}
+
+/** 谁用手里的卡把这一道挡住了（今天只有免罪卡挡坐牢/住院两条）。 */
+export interface MagicBlocked {
+  player: Entity;
+  spell: MagicSpell;
+  victim: Entity;
+}
+
+export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   TurnEnded: defineMessage<TurnEnded>('TurnEnded'),
   RequestRoll: defineMessage<RequestRoll>('RequestRoll'),
   RequestStay: defineMessage<RequestStay>('RequestStay'),
@@ -602,6 +761,12 @@ export const Msg = {
   JackpotChanged: defineMessage<JackpotChanged>('JackpotChanged'),
   LotteryDrawn: defineMessage<LotteryDrawn>('LotteryDrawn'),
   LotteryWon: defineMessage<LotteryWon>('LotteryWon'),
+  AuctionMove: defineMessage<AuctionMove>('AuctionMove'),
+  AuctionStarted: defineMessage<AuctionStarted>('AuctionStarted'),
+  BidPlaced: defineMessage<BidPlaced>('BidPlaced'),
+  BidWithdrawn: defineMessage<BidWithdrawn>('BidWithdrawn'),
+  AuctionWon: defineMessage<AuctionWon>('AuctionWon'),
+  AuctionFailed: defineMessage<AuctionFailed>('AuctionFailed'),
   MinigameResult: defineMessage<MinigameResult>('MinigameResult'),
   MinigameScore: defineMessage<MinigameScore>('MinigameScore'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
@@ -617,4 +782,16 @@ export const Msg = {
   StockTraded: defineMessage<StockTraded>('StockTraded'),
   StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),
   StockVisited: defineMessage<StockVisited>('StockVisited'),
+  NewsFired: defineMessage<NewsFired>('NewsFired'),
+  VillainHired: defineMessage<VillainHired>('VillainHired'),
+  DepositsRobbed: defineMessage<DepositsRobbed>('DepositsRobbed'),
+  PointsStolen: defineMessage<PointsStolen>('PointsStolen'),
+  CardSnatched: defineMessage<CardSnatched>('CardSnatched'),
+  TollExtorted: defineMessage<TollExtorted>('TollExtorted'),
+  ItemThieved: defineMessage<ItemThieved>('ItemThieved'),
+  RentRerouted: defineMessage<RentRerouted>('RentRerouted'),
+  MagicOffered: defineMessage<MagicOffered>('MagicOffered'),
+  MagicSpellPicked: defineMessage<MagicSpellPicked>('MagicSpellPicked'),
+  MagicCast: defineMessage<MagicCast>('MagicCast'),
+  MagicBlocked: defineMessage<MagicBlocked>('MagicBlocked'),
 } as const;

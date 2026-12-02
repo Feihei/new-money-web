@@ -9,6 +9,7 @@ import { BOMB_STEPS, Occupancy, triggerOf, WalkHalt, type HaltCause } from './oc
 import { setPhase } from './phase';
 import { Detention, Heading, Mount, TokenPosition, Walker, WalkQueue } from './player';
 import { GameRules } from './rules';
+import { isThief } from './villain';
 
 /** 行走时钟：本段行走累计的秒数（同一时刻至多一人在走）。 */
 export class WalkClock {
@@ -83,6 +84,7 @@ export const walkStepSystem: SysFn = (w) => {
   for (const [e, queue, pos] of w.q3(WalkQueue, TokenPosition, Walker)) {
     if (queue.path.length === 0) continue;
     const mount = w.get(e, Mount) ?? new Mount();
+    const thief = isThief(w, e);
     const due = stepsDue(clock.elapsed, rules.walkStepInterval, queue.total());
     let stopped = false;
     while (queue.done < due && queue.path.length > 0) {
@@ -108,7 +110,11 @@ export const walkStepSystem: SysFn = (w) => {
             bomb = oe;
             break;
           case 'Roadblock':
-            // 掷骰入队时已经截断；走到这里只可能是路径被别的东西改了，不中断也不消耗
+            // 掷骰入队时已经截断；小偷是唯一能穿过去的人 —— 他顺手把路障搬走
+            if (thief) {
+              w.cmd.despawn(oe);
+              w.send(Msg.ItemThieved, { thief: e, item: 'Roadblock', tile });
+            }
             break;
           case 'Chest':
             break;
@@ -151,8 +157,15 @@ export const walkStepSystem: SysFn = (w) => {
         }
       }
 
-      // 地雷：走进去就炸、消耗。恶犬：有车撞飞它，步行被咬。
-      if (mine !== undefined) w.cmd.despawn(mine);
+      // 地雷：走进去就炸、消耗。小偷先下手拆走它，脚步不停（P12）。
+      if (mine !== undefined) {
+        w.cmd.despawn(mine);
+        if (thief) {
+          w.send(Msg.ItemThieved, { thief: e, item: 'Mine', tile });
+          mine = undefined;
+        }
+      }
+      // 恶犬：有车撞飞它，步行被咬。
       if (dog !== undefined && mount.value !== 'Foot') w.cmd.despawn(dog);
 
       const cause: HaltCause | undefined = exploded

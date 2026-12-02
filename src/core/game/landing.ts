@@ -2,6 +2,7 @@
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
+import { Auction } from './auction';
 import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
 import { canUpgrade } from './economy';
@@ -10,13 +11,15 @@ import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
-import { Detention, Mount, type DetentionPlace, TokenPosition, Walker } from './player';
+import { Detention, Mount, TokenPosition, Villain, Walker, type DetentionPlace } from './player';
 import { GameRules } from './rules';
 import { assess, protoOf, sidesOf, type FeePrototype } from './service';
 import { Ledger } from './settle';
 import { LastRoll } from './turn';
 import { Rng } from '../rng';
 import { BeatClock } from './walk';
+import { RentLedger } from './land';
+import { rentReroutedTo } from './villain';
 
 export type LandingDomain =
   | 'Property'
@@ -32,6 +35,7 @@ export type LandingDomain =
   | 'News'
   | 'Magic'
   | 'Nothing'
+  | 'Villain'
   | 'Unimplemented';
 
 /** 「这格归谁结算」的唯一一张表：新增 `TileKind` 而不表态会在这里编译失败。 */
@@ -89,7 +93,7 @@ export const classifyLandingSystem: SysFn = (w) => {
     player,
     tile: pos.tile,
     kind: tile.kind,
-    domain: DOMAIN_OF[tile.kind],
+    domain: w.has(player, Villain) ? 'Villain' : DOMAIN_OF[tile.kind],
     land: tile.landId,
   };
 };
@@ -134,15 +138,20 @@ export const settlePropertyLanding: SysFn = (w) => {
   if (ownerEntity === undefined) return;
   const rent = ledger.rentOf(landing.land);
   if (rent <= 0) return;
+  // 间谍：这块地**有人交过费**才算探到；收款人从结算那一刻就换成雇主，不做两段账
+  const landEntity = ledger.landEntity(landing.land);
+  const everPaid = landEntity !== undefined && (w.get(landEntity, RentLedger)?.times ?? 0) > 0;
+  const spy = everPaid ? rentReroutedTo(w, landing.player, ownerEntity) : undefined;
+  const payee = spy ?? ownerEntity;
   // 过路费交给门：能不能免、要不要嫁祸由 `passive.ts` 答；结清与凭据在尾巴里
   submitJob(
     w,
     newJob(
       landing.player,
-      [{ kind: 'Bill', charge: new Charge({ kind: 'Rent', land: landing.land }, landing.player, ownerEntity, rent) }],
+      [{ kind: 'Bill', charge: new Charge({ kind: 'Rent', land: landing.land }, landing.player, payee, rent) }],
       defLand.name,
       null,
-      { kind: 'Rent', land: landing.land, payee: ownerEntity },
+      { kind: 'Rent', land: landing.land, payee, reroutedFrom: spy ? ownerEntity : undefined, spy },
     ),
   );
 };
@@ -206,7 +215,11 @@ export function billService(
 
 /** 流水线最后一段：有人等回答（含门还押着）就停在 `WaitDecision`，否则收摊。 */
 export const closeLandingSystem: SysFn = (w) => {
-  const held = w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn();
+  // 拍卖台还占着时也停在这一格：清算的第一块地排在队列里，收尾写早了它就没人来拍。
+  const auction = w.tryRes(Auction);
+  const parked = auction?.holdsTurn() === true;
+  if (parked) auction!.parkedForLanding = true;
+  const held = w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn() || parked;
   setPhase(w, held ? 'WaitDecision' : 'TurnEnd');
 };
 
@@ -241,6 +254,8 @@ export const decisionSystem: SysFn = (w, rt) => {
   const fromLanding = pending.fromLanding;
   // 门的窗口归门：认了任何一条回答都会把窗口清掉，而门还在等下一问
   if (about.kind === 'Passive') return;
+  // 拍卖台不认三种回答：出价与放弃走 `Msg.AuctionMove` 那条路
+  if (about.kind === 'Auction') return;
   let placed = false;
   switch (about.kind) {
     case 'Buy': {
@@ -267,6 +282,11 @@ export const decisionSystem: SysFn = (w, rt) => {
     }
     case 'RentNotice':
     case 'Card':
+      break;
+    case 'MagicSpell':
+      // 魔法屋那一屏只认「离开」：法术由 `Msg.MagicSpellPicked` 走施法系统，
+      // 别的 `Decision` 不关窗（免得一个 Accept 把女巫的名单白白清掉）
+      if (answer !== 'Acknowledge') return;
       break;
     case 'BankTeller':
     case 'RemoteBuild':

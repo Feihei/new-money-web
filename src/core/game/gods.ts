@@ -15,6 +15,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { fourDigits, Rng } from '../rng';
 import { ActiveBoard } from './active';
+import { Auction } from './auction';
 import type { BoardDef } from './board';
 import { briefOf, type CardBrief, ItemCards } from './cards';
 import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correction, type Scope } from './charge';
@@ -23,7 +24,7 @@ import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile } from './occupancy';
 import { PassiveGate } from './passive';
-import { TokenPosition, Heading } from './player';
+import { TokenPosition, Heading, Villain } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 
@@ -671,7 +672,11 @@ export const markGodLandingSystem: SysFn = (w) => {
   if (land === undefined) return;
   const view = w.res(Ledger).view(land);
   if (!view || view.status === 'Sealed') return;
-  if (w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn()) {
+  if (
+    w.res(PendingDecision).active() !== undefined ||
+    w.res(PassiveGate).holdsTurn() ||
+    (w.tryRes(Auction)?.holdsTurn() ?? false)
+  ) {
     queued.value = [landing.player, land, god];
     return;
   }
@@ -814,6 +819,8 @@ export function agePossession(w: World, player: Entity): God | undefined {
 /** 踩到路上的神 → 上身；路上的实体就此消失，那一格的槽位同时空出来。 */
 export const settleGodLandingSystem: SysFn = (w, rt) => {
   for (const arrival of rt.read(Msg.PlayerArrived)) {
+    // 恶人身上没有神位：他踩到神不是「附身」，是「踩过去」
+    if (w.has(arrival.player, Villain)) continue;
     const found = godOnTile(w, arrival.to);
     if (!found) continue;
     const god = found[1].god;

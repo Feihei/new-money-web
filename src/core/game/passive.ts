@@ -11,15 +11,17 @@
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
-import { briefOf, ItemCards, type CardBrief, type CardEffect, type CardPassive } from './cards';
+import { Auction, type Gavel } from './auction';
+import { briefOf, CardSet, ItemCards, type CardBrief, type CardEffect, type CardPassive } from './cards';
 import { Charge, Corrections, scale, stage, type ChargeKind } from './charge';
 import { recordCompanyEntry } from './company_ledger';
 import { Hand } from './hand';
-import { areaOfLands } from './land';
+import { areaOfLands, RentLedger } from './land';
 import { Msg, type CardAim, type PassiveMove } from './msgs';
 import { PendingDecision } from './pending';
 import { phase, setPhase } from './phase';
-import { Heading, MoveCap, StaySentence, type DetentionPlace } from './player';
+import { Detention, Heading, MoveCap, StaySentence, TokenPosition, type DetentionPlace } from './player';
+import type { NewsDef } from './news';
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { Ledger } from './settle';
@@ -28,6 +30,9 @@ import type { LandStatus } from './economy';
 import { detain } from './afflict';
 import { attach, banishable, detach, doomDays, heldGod, nearestGod, resistingGod } from './gods';
 import { carriedBomb } from './occupancy';
+import { Rng } from '../rng';
+import { Decks } from './deck';
+import { MAGIC_DAYS, MAGIC_SPELL_LABEL, castStep, finishWitch, stepsOf, type MagicSpell } from './magic';
 
 // ===== 事件表 =====
 
@@ -218,28 +223,63 @@ export function askLabel(ask: Ask, card: CardPassive | null): string {
 /** 门里的一步「接下来要办的事」。 */
 export type Step =
   | { kind: 'Effect'; effect: CardEffect }
+  /** 女巫的一道法术（十二道里八道走这一格；坐牢/住院/停留/转向在 `affairOf` 里截成「事」）。 */
+  | { kind: 'Spell'; spell: MagicSpell }
+  /** 从命运牌堆再抽一张并当场办它（女巫「抽命运 3 张」的每一张）。 */
+  | { kind: 'FateDraw' }
   | { kind: 'Bill'; charge: Charge }
   | { kind: 'Trip'; row: PassiveEvent; place: DetentionPlace; turns: number };
 
-/** 门上正挂着的那一件：一件事或一笔账。 */
+/** 门上正挂着的那一件：一件事、一笔账，或一道落到头上的法术（日式「事」）。 */
 export type Affair =
   | { kind: 'Event'; row: PassiveEvent; victim: Entity; place: DetentionPlace; turns: number }
-  | { kind: 'Bill'; charge: Charge };
+  | { kind: 'Bill'; charge: Charge }
+  /**
+   * 女巫的坐牢/住院/停留/转向：它们照旧过门（免罪卡挡坐牢/住院、嫁祸可转），
+   * 但**不读神明** —— 大福神豁免的是厄运，女巫的法术不是厄运。
+   */
+  | { kind: 'Ritual'; spell: MagicSpell; victim: Entity };
 
 export function affairRow(aff: Affair): PassiveEvent {
-  return aff.kind === 'Event' ? aff.row : rowOfCharge(aff.charge.kind);
+  if (aff.kind === 'Event') return aff.row;
+  if (aff.kind === 'Bill') return rowOfCharge(aff.charge.kind);
+  switch (aff.spell) {
+    case 'Jail':
+      return 'JailTrip';
+    case 'Hospital':
+      return 'HospitalTrip';
+    case 'Stay':
+    case 'TurnBack':
+      // 「落到头上的事」但不可免也不可转；与 `offsetCardOf`/`shiftable` 的 Hold 那一格同源
+      return 'Hold';
+    case 'GainCard':
+    case 'BuildHere':
+    case 'BankCash':
+    case 'DrawFate':
+    case 'SellCards':
+    case 'SellItems':
+    case 'Demolish':
+    case 'AuctionHere':
+      throw new Error(`不是「事」的法术走进了门：${aff.spell}`);
+    default: {
+      const never: never = aff.spell;
+      throw new Error(`不是「事」的法术走进了门：${String(never)}`);
+    }
+  }
 }
 
 /** 此刻该挨它／付它的那位（嫁祸改的就是这一格）。 */
 export function affairBearer(aff: Affair): Entity | undefined {
-  return aff.kind === 'Event' ? aff.victim : (aff.charge.payer ?? undefined);
+  if (aff.kind === 'Event') return aff.victim;
+  if (aff.kind === 'Ritual') return aff.victim;
+  return aff.charge.payer ?? undefined;
 }
 
 /** 办完之后凭据交给谁（五格＝五条来路，穷尽表）。 */
 export type Tail =
   | { kind: 'Drawn'; card: CardBrief; player: Entity }
   | { kind: 'Played'; card: CardBrief; player: Entity }
-  | { kind: 'Rent'; land: number; payee: Entity }
+  | { kind: 'Rent'; land: number; payee: Entity; reroutedFrom?: Entity; spy?: Entity }
   | {
       kind: 'Service';
       label: string;
@@ -248,7 +288,24 @@ export type Tail =
       roll: number;
       stayDays: number;
     }
-  | { kind: 'Quiet' };
+  | { kind: 'Quiet' }
+  /** 女巫的一道法术：`waiting` 里那几个还没落（一次法事可能筛出一批人）。 */
+  | {
+      kind: 'Witch';
+      caster: Entity;
+      spell: MagicSpell;
+      hit: Entity[];
+      blocked: Entity[];
+      waiting: Entity[];
+    }
+  /** 新闻的人档：一次广播一条凭据，由名单**最后一位**落完时收尾。 */
+  | {
+      kind: 'News';
+      broadcaster: Entity;
+      def: NewsDef;
+      hits: Entity[];
+      waiting: { victim: Entity; steps: Step[] }[];
+    };
 
 /** 门挂着的一份办事调用。 */
 export interface Job {
@@ -269,6 +326,12 @@ export interface Job {
   landedOn: Entity | null;
   /** 正挂着等人回答吗 —— 「问出去了、还没答」的唯一记录。 */
   parked: boolean;
+  /** 这一趟真的改变了世界吗（法事的名单按它算，不按「落到头上了」算）。 */
+  effected: boolean;
+  /** 被一张抵消卡挡下来了吗（法事的 `blocked` 名单按它算）。 */
+  blockedByCard: boolean;
+  /** 这一趟许下的那一槌（拍卖卡用；其余调用不读它）。 */
+  gavel: Gavel;
 }
 
 export function newJob(
@@ -277,6 +340,7 @@ export function newJob(
   source: string,
   aim: CardAim,
   tail: Tail,
+  gavel: Gavel = { kind: 'Card', founder: victim },
 ): Job {
   return {
     victim,
@@ -290,6 +354,9 @@ export function newJob(
     shifted: false,
     landedOn: null,
     parked: false,
+    effected: false,
+    blockedByCard: false,
+    gavel,
   };
 }
 
@@ -381,12 +448,22 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
           return { kind: 'Bill', charge: new Charge({ kind: 'Bonus' }, null, victim, e.amount) };
         case 'detain':
           return { kind: 'Event', row: tripOf(e.place), victim, place: e.place, turns: e.turns };
+        case 'levy': {
+          // 基数从世界里**现读**（现金或名下地价），再乘百分比；税额不随物价二次缩放
+          const basis =
+            e.basis === 'cash' ? w.res(Ledger).balance(victim) : w.res(Ledger).landValueOf(victim);
+          const amount = Math.floor((basis * e.percent) / 100);
+          return { kind: 'Bill', charge: new Charge({ kind: 'Levy' }, victim, null, amount) };
+        }
         case 'reverse':
         case 'stay':
         case 'move_cap':
         case 'buy_land':
         case 'land_status':
+        case 'damage':
         case 'auction':
+        case 'release':
+        case 'suspend':
         case 'summon_god':
         case 'banish_god':
           return null;
@@ -396,6 +473,31 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
         }
       }
     }
+    case 'Spell': {
+      // 只有四条构造「事」过门；其余八道根本不进这条路 —— 「十二条里两条挡得住」由类型说
+      switch (step.spell) {
+        case 'Jail':
+        case 'Hospital':
+        case 'Stay':
+        case 'TurnBack':
+          return { kind: 'Ritual', spell: step.spell, victim };
+        case 'GainCard':
+        case 'BuildHere':
+        case 'BankCash':
+        case 'DrawFate':
+        case 'SellCards':
+        case 'SellItems':
+        case 'Demolish':
+        case 'AuctionHere':
+          return null;
+        default: {
+          const never: never = step.spell;
+          throw new Error(`unknown magic spell ${String(never)}`);
+        }
+      }
+    }
+    case 'FateDraw':
+      return null;
     case 'Bill':
       return { kind: 'Bill', charge: step.charge };
     case 'Trip':
@@ -407,11 +509,51 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
   }
 }
 
-/** 卡面的两种状态与规则层那张表的唯一翻译点。 */
-const LAND_STATUS_OF: Record<'price_hike' | 'sealed', LandStatus> = {
+/** 卡面的三种状态与规则层那张表的唯一翻译点。 */
+const LAND_STATUS_OF: Record<'price_hike' | 'price_drop' | 'sealed', LandStatus> = {
   price_hike: 'PriceHike',
+  price_drop: 'PriceDrop',
   sealed: 'Sealed',
 };
+
+/**
+ * 地块类动词的唯一执行者：卡面与新闻共用（新闻还要收一份「拆了几块／收回几块」）。
+ * 走到这里的只可能是 `Ground` 那一族；其余动词在 `applyOne` 里各自落地。
+ */
+export function applyGroundEffect(
+  w: World,
+  effect: CardEffect,
+  center: number,
+  gavel: Gavel,
+): { hit: number; seized: number } {
+  const ledger = w.res(Ledger);
+  switch (effect.action) {
+    case 'land_status': {
+      const lands = areaOfLands(w.res(ActiveBoard).def, center, effect.area);
+      for (const land of lands) setLandStatus(w, land, LAND_STATUS_OF[effect.status], effect.days);
+      return { hit: 0, seized: 0 };
+    }
+    case 'damage': {
+      const lands = areaOfLands(w.res(ActiveBoard).def, center, effect.area);
+      return ledger.damageLands(lands, effect.depth);
+    }
+    case 'auction': {
+      const auction = w.res(Auction);
+      if (gavel.kind === 'Public') {
+        // 公有地挂牌：只拍范围内无主的那几块，一块拍完才轮到下一块
+        const lands = ledger.publicLands(center, effect.area);
+        if (lands.length === 0) return { hit: 0, seized: 0 };
+        for (const land of lands.slice(1)) auction.standby.push({ land, gavel });
+        auction.requested = { land: lands[0]!, gavel };
+        return { hit: 0, seized: 0 };
+      }
+      auction.requested = { land: center, gavel };
+      return { hit: 0, seized: 0 };
+    }
+    default:
+      throw new Error(`不是地块类动词：${JSON.stringify(effect)}`);
+  }
+}
 
 /** 不用问人的那几步（地块、处境、置产）在这里直接落到世界上。 */
 function applyOne(w: World, effect: CardEffect, job: Job): void {
@@ -456,8 +598,32 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
     }
     case 'land_status': {
       if (job.aim?.kind !== 'Land') return;
-      const lands = areaOfLands(w.res(ActiveBoard).def, job.aim.land, effect.area);
-      for (const land of lands) setLandStatus(w, land, LAND_STATUS_OF[effect.status], effect.days);
+      applyGroundEffect(w, effect, job.aim.land, job.gavel);
+      return;
+    }
+    case 'damage': {
+      if (job.aim?.kind !== 'Land') return;
+      applyGroundEffect(w, effect, job.aim.land, job.gavel);
+      return;
+    }
+    case 'levy':
+      // 在 `affairOf` 里已经截成账，走不到这里
+      return;
+    case 'release': {
+      const held = w.get(job.victim, Detention);
+      if (!held || held.place !== effect.place) return;
+      const pos = w.get(job.victim, TokenPosition);
+      w.remove(job.victim, Detention);
+      // 与期满同一个出口：死胡同格上的棋子回哪一格只有一份答案
+      w.send(Msg.DetentionLifted, {
+        player: job.victim,
+        place: held.place,
+        junction: pos?.tile ?? 0,
+      });
+      return;
+    }
+    case 'suspend': {
+      w.res(GameSession).suspensions.suspend(effect.what, effect.days);
       return;
     }
     case 'summon_god': {
@@ -482,7 +648,9 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       return;
     }
     case 'auction':
-      // `playDeny` 已经把「没接上」的卡挡在门外
+      if (job.aim?.kind !== 'Land') return;
+      // 只许愿，不建场：起拍价、名单与次序都由拍卖台在它自己的那一帧算（同一处实现）。
+      applyGroundEffect(w, effect, job.aim.land, job.gavel);
       return;
     default: {
       const never: never = effect;
@@ -536,6 +704,43 @@ function landNow(w: World, job: Job): void {
   if (!aff) return;
   job.front = null;
   job.ask = 'Offset';
+  if (aff.kind === 'Ritual') {
+    // 女巫的「事」：坐牢/住院写自己的 3 天（不读 doomDays），停留字面 1 回合，转向翻方向。
+    // 神明那一半不接 —— 大福神豁免的是厄运，女巫的法术不是厄运。
+    switch (aff.spell) {
+      case 'Jail':
+      case 'Hospital':
+        detain(w, aff.victim, aff.spell === 'Jail' ? 'Jail' : 'Hospital', MAGIC_DAYS);
+        break;
+      case 'Stay': {
+        const held = w.get(aff.victim, StaySentence);
+        if (held) held.turnsLeft = Math.max(held.turnsLeft, 1);
+        else w.set(aff.victim, new StaySentence(1));
+        break;
+      }
+      case 'TurnBack': {
+        const heading = w.get(aff.victim, Heading);
+        if (heading) heading.value = heading.value === 'Forward' ? 'Backward' : 'Forward';
+        break;
+      }
+      case 'GainCard':
+      case 'BuildHere':
+      case 'BankCash':
+      case 'DrawFate':
+      case 'SellCards':
+      case 'SellItems':
+      case 'Demolish':
+      case 'AuctionHere':
+        throw new Error(`不是「事」的法术落进了门：${aff.spell}`);
+      default: {
+        const never: never = aff.spell;
+        throw new Error(`不是「事」的法术落进了门：${String(never)}`);
+      }
+    }
+    job.effected = true;
+    job.landedOn = aff.victim;
+    return;
+  }
   if (aff.kind === 'Event') {
     // 厄运天数过那位神那一格：拘留／停留／乌龟三处共用同一句乘法
     detain(w, aff.victim, aff.place, doomDays(heldGod(w, aff.victim), aff.turns));
@@ -547,6 +752,12 @@ function landNow(w: World, job: Job): void {
     // 付不起：破产已宣告，人都离场了，剩下的条目不必再办
     job.todo = [];
     return;
+  }
+  // 「交过费」是这块地的历史：只在真的收过租（amount > 0）时累加，被白嫖的不留案底
+  if (done.kind.kind === 'Rent' && done.amount > 0) {
+    const e = w.res(Ledger).landEntity(done.kind.land);
+    const ledger = e === undefined ? undefined : w.get(e, RentLedger);
+    if (ledger) ledger.times += 1;
   }
   job.paid = done;
   job.landedOn = done.payer ?? done.payee ?? null;
@@ -571,9 +782,31 @@ function one(w: World, job: Job): Out {
     job.ask = 'Offset';
     return nextQuestion(w, job) ? 'Waiting' : 'Running';
   }
-  if (step.kind !== 'Effect') throw new Error(`uncounted ${step.kind}`);
-  applyOne(w, step.effect, job);
-  return 'Running';
+  if (step.kind === 'Effect') {
+    applyOne(w, step.effect, job);
+    return 'Running';
+  }
+  if (step.kind === 'Spell') {
+    if (castStep(w, step.spell, job.victim, job.gavel)) job.effected = true;
+    return 'Running';
+  }
+  if (step.kind === 'FateDraw') {
+    // 女巫的「抽命运 3 张」：每一张都照常过门（所以神明的修正吃得到）。
+    // 抽到就算这道法术**办成了事**，即使那张牌后来被挡掉 —— 名单数的是「法术落到谁头上」。
+    const decks = w.tryRes(Decks);
+    if (!decks) return 'Running';
+    const index = decks.fate.draw(w.res(Rng));
+    if (index === undefined) return 'Running';
+    const def = w.res(CardSet).card(index);
+    if (!def) return 'Running';
+    job.effected = true;
+    w.send(Msg.CardDrawn, { player: job.victim, card: briefOf(def) });
+    const injected: Step[] = def.effects.map((effect) => ({ kind: 'Effect', effect }));
+    job.todo.unshift(...injected);
+    return 'Running';
+  }
+  // 账与送人只会从 `affairOf` 那一格进来；走到这里是两张表分叉了
+  throw new Error(`uncounted ${step.kind}`);
 }
 
 /** 一直办到「需要问人」或者队列空。 */
@@ -614,6 +847,14 @@ function finish(w: World, job: Job): void {
     case 'Rent': {
       // 付不起 → 破产已宣告，既不发收据也不弹窗口（与 ③ 之前那句 `if let Ok(done)` 同口径）
       if (!paid) return;
+      if (job.tail.reroutedFrom !== undefined && job.tail.spy !== undefined) {
+        w.send(Msg.RentRerouted, {
+          spy: job.tail.spy,
+          employer: job.tail.payee,
+          land: job.tail.land,
+          amount: paid.amount,
+        });
+      }
       w.send(Msg.RentDue, {
         payer: paid.payer ?? job.victim,
         owner: job.tail.payee,
@@ -657,6 +898,50 @@ function finish(w: World, job: Job): void {
     }
     case 'Quiet':
       return;
+    case 'Witch': {
+      const tail = job.tail;
+      if (job.effected) tail.hit.push(landedOf(job));
+      else if (job.blockedByCard) tail.blocked.push(job.victim);
+      const next = tail.waiting.shift();
+      if (next !== undefined) {
+        // 名单还没走完：把下一位交给门，尾巴原样带过去（一次法事一条凭据）
+        submitJob(
+          w,
+          newJob(
+            next,
+            stepsOf(tail.spell),
+            `女巫「${MAGIC_SPELL_LABEL[tail.spell]}」`,
+            null,
+            tail,
+            { kind: 'Card', founder: tail.caster },
+          ),
+        );
+        return;
+      }
+      finishWitch(w, tail.caster, tail.spell, tail.hit, tail.blocked);
+      return;
+    }
+    case 'News': {
+      const tail = job.tail;
+      tail.hits.push(landedOf(job));
+      const next = tail.waiting.shift();
+      if (next) {
+        // 名单还没走完：把下一位交给门，尾巴原样带过去（一次广播只发一条凭据）
+        submitJob(w, newJob(next.victim, next.steps, tail.def.id, null, tail, { kind: 'Public' }));
+        return;
+      }
+      w.send(Msg.NewsFired, {
+        broadcaster: tail.broadcaster,
+        news: {
+          id: tail.def.id,
+          title: tail.def.title,
+          desc: tail.def.desc,
+          scope: tail.def.scope,
+          audience: { kind: 'People', players: [...tail.hits] },
+        },
+      });
+      return;
+    }
     default: {
       const never: never = job.tail;
       throw new Error(`unknown tail ${String(never)}`);
@@ -699,8 +984,9 @@ function answerMoves(w: World, job: Job, move: PassiveMove, asked: Entity): bool
     }
     const saved = aff.kind === 'Bill' ? stagedAmount(w, aff.charge) : 0;
     w.send(Msg.PassiveUsed, { player: from, card: brief, event: affairRow(aff), movedTo: null, saved });
-    if (aff.kind === 'Event') {
+    if (aff.kind === 'Event' || aff.kind === 'Ritual') {
       job.front = null;
+      job.blockedByCard = true;
     } else {
       // 账照样落地，只是落成一笔 0 元的账：收据要弹、上面写着 0
       job.front = {
@@ -731,10 +1017,12 @@ function answerMoves(w: World, job: Job, move: PassiveMove, asked: Entity): bool
     job.front =
       aff.kind === 'Event'
         ? { ...aff, victim: to }
-        : {
-            kind: 'Bill',
-            charge: new Charge(aff.charge.kind, to, aff.charge.payee, aff.charge.base),
-          };
+        : aff.kind === 'Ritual'
+          ? { kind: 'Ritual', spell: aff.spell, victim: to }
+          : {
+              kind: 'Bill',
+              charge: new Charge(aff.charge.kind, to, aff.charge.payee, aff.charge.base),
+            };
     job.shifted = true;
     // 新主语先问抵消那一问；他「往下转」的那一问被 `shifted` 挡掉 —— 链最长两跳
     job.ask = 'Offset';

@@ -10,6 +10,7 @@ import { Inventory } from './items';
 import { offerOwnLand, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { roadblockTiles } from './occupancy';
+import { isThief, villainRotation } from './villain';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase, phase } from './phase';
 import {
@@ -166,7 +167,8 @@ export const rollDiceSystem: SysFn = (w, rt) => {
     st.heading.value,
     rolled,
     cap?.turnsLeft,
-    roadblockTiles(w),
+    // 小偷是唯一不把路障当墙的人：路径照常穿过，走步循环里再把它搬走
+    isThief(w, current) ? undefined : roadblockTiles(w),
   );
   w.res(LastRoll).value = { player: current, steps: plan.rolled };
   applyPlan(
@@ -210,7 +212,8 @@ export const remoteDiceSystem: SysFn = (w, rt) => {
     st.heading.value,
     chosen,
     cap?.turnsLeft,
-    roadblockTiles(w),
+    // 小偷是唯一不把路障当墙的人：路径照常穿过，走步循环里再把它搬走
+    isThief(w, current) ? undefined : roadblockTiles(w),
   );
   w.send(Msg.RemoteDiceUsed, { player: current, steps: chosen });
   w.res(LastRoll).value = { player: current, steps: plan.rolled };
@@ -249,6 +252,8 @@ export const endTurnSystem: SysFn = (w) => {
     return;
   }
   order.advanceToActive((e) => isActiveMover(w, e));
+  // 游标已经离开刚收尾的这一位：现在摘笼中恶人/遣返失主恶人才不会与 advance 叠加
+  villainRotation(w);
   setPhase(w, 'TurnStart');
 };
 

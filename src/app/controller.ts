@@ -1,10 +1,12 @@
 /** 对局控制器：把 core 的 ECS 世界、three.js 场景与 DOM HUD 接在同一帧里。 */
 import { App } from '../core/ecs/app';
 import type { Entity, World } from '../core/ecs/world';
-import { AtmAccess } from '../core/game/bank';
+import { AtmAccess, bankLendingHalted } from '../core/game/bank';
+import { Auction, BID_DENY_LABEL, OPEN_DENY_LABEL, bidAllowed, canOpen } from '../core/game/auction';
 import { parseBoard, type BoardDef } from '../core/game/board';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
+import { NewsSet } from '../core/game/news';
 import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
 import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
@@ -19,9 +21,17 @@ import {
 } from '../core/game/lottery';
 import { haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
-import { Msg, type BankOp, type CardAim, type Decision, type MortgageOp, type PassiveMove, type TradeSide } from '../core/game/msgs';
+import { Msg, type BankOp, type BidMove, type CardAim, type Decision, type MortgageOp, type NewsFired, type PassiveMove, type TradeSide, type VillainHired, type DepositsRobbed, type PointsStolen, type CardSnatched, type TollExtorted, type ItemThieved, type RentRerouted } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { occupancyOnTile, OCCUPANCY_LABEL, Occupancy, PLACE_DENY_LABEL, placeDenied, somebodyOnTile } from '../core/game/occupancy';
+import {
+  MAGIC_FILTER_LABEL,
+  MAGIC_SPELLS,
+  MAGIC_SPELL_DESC,
+  MAGIC_SPELL_LABEL,
+  MagicRitual,
+  type MagicSpell,
+} from '../core/game/magic';
 import {
   affairRow,
   askLabel,
@@ -33,7 +43,9 @@ import {
   stagedAmount,
   shiftCandidates,
 } from '../core/game/passive';
+import { AiCadence, AI_PROFILES, AI_STYLE_LABEL, Controller } from '../core/game/ai';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
+import { GameSession } from '../core/game/session';
 import {
   Bankrupt,
   Heading,
@@ -43,6 +55,8 @@ import {
   PlayerTag,
   Points,
   TokenPosition,
+  Villain,
+  VILLAIN_LABEL,
   Wallet,
   type DetentionPlace,
   type GameSetup,
@@ -80,6 +94,7 @@ interface RawCharacter {
   name: string;
   color: number[];
   quote?: string;
+  gender?: 'Male' | 'Female';
 }
 
 interface Tracked {
@@ -198,11 +213,7 @@ export class GameController {
   private stockSet: StockSet | undefined;
   private holidaySet: HolidaySet | undefined;
   private fateCards: CardSet | undefined;
-  private itemCards: CardSet | undefined;
-
-  private aiKey = '';
-  private aiTimer = 0;
-  private aiFired = false;
+  private newsSet: NewsSet | undefined;  private itemCards: CardSet | undefined;
 
   private readonly tracked: Tracked[] = [];
 
@@ -271,6 +282,7 @@ export class GameController {
           name: c.name,
           color: cssColor(c.color.map((v) => v / 255)),
           quote: c.quote ?? '',
+          gender: c.gender === 'Male' ? 'Male' : 'Female',
         }));
         this.charactersLoaded = true;
       } catch (err) {
@@ -322,6 +334,13 @@ export class GameController {
       if (errs.length > 0) throw new Error(`道具卡校验失败：${errs.slice(0, 3).join('；')}`);
       this.itemCards = set;
     }
+    if (this.newsSet === undefined) {
+      const raw = await fetchJson<unknown>('/assets/data/news/news_items.json');
+      const set = NewsSet.fromJson(raw);
+      const errs = set.validate();
+      if (errs.length > 0) throw new Error(`新闻池校验失败：${errs.slice(0, 3).join('；')}`);
+      this.newsSet = set;
+    }
   }
 
   private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
@@ -349,10 +368,13 @@ export class GameController {
         holidays: this.holidaySet,
         fateCards: this.fateCards,
         itemCards: this.itemCards,
+        news: this.newsSet,
       });
 
       this.app = app;
       this.world = app.world;
+      // AI 的墙钟节奏只在这里给：core 默认 0（无头测试即时）
+      app.world.setRes(new AiCadence(0.6, 1.4));
       this.board = board;
       this.handles = handles;
       this.human = handles.players[0];
@@ -378,6 +400,8 @@ export class GameController {
         onPlaceItem: (kind, tile) => this.placeItem(kind, tile),
         onRemoteDice: (steps) => this.remoteDice(steps),
         onPassive: (move) => this.passiveAnswer(move),
+        onAuction: (move) => this.auction(move),
+        onMagic: (spell) => this.magicSpell(spell),
         onTrade: (stock, side, shares) => this.trade(stock, side, shares),
         onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
         onMenu: () => this.showMenu(),
@@ -415,7 +439,6 @@ export class GameController {
     const app = this.app;
     const world = this.world;
     if (app && world) {
-      this.tickAi(dt);
       app.update(dt);
       this.collectMessages();
       this.scene.sync(this.landStates(), this.playerStates(), Math.min(dt, 0.05));
@@ -424,74 +447,6 @@ export class GameController {
       if (hud) hud.update(this.hudState());
     }
     this.scene.render();
-  }
-
-  private tickAi(dt: number): void {
-    const world = this.world;
-    const handles = this.handles;
-    if (!world || !handles || this.human === undefined) return;
-    const ph = phase(world);
-    const current = handles.order.current();
-    let key = '';
-    let delay = 0.7;
-    let action: (() => void) | null = null;
-
-    if (ph === 'WaitRoll' && current !== undefined && current !== this.human) {
-      key = `roll:${handles.session.turnCount}:${current}`;
-      action = () => world.send(Msg.RequestRoll, { player: current, dice: 0 });
-    } else if (ph === 'WaitDecision') {
-      const pending = world.res(PendingDecision).active();
-      if (pending && pending[0] !== this.human) {
-        const [asked, about] = pending;
-        key = `dec:${handles.session.turnCount}:${asked}:${about.kind}`;
-        delay = 0.55;
-        const ledger = world.res(Ledger);
-        if (about.kind === 'Passive') {
-          // 电脑的手牌永远「能挡就挡」；嫁祸要挑人，它没这份判断力，算了
-          const asking = world.res(PassiveGate).asking();
-          if (asking) {
-            const [, ask, row] = asking;
-            key = `pas:${handles.session.turnCount}:${asked}:${ask}:${row}`;
-            action = () =>
-              world.send(Msg.PassiveAnswered, {
-                player: asked,
-                move: ask === 'Offset' ? { kind: 'Use' } : { kind: 'Decline' },
-              });
-          }
-        } else if (about.kind === 'Buy') {
-          const buy = ledger.buyPrice(asked, about.land);
-          action = () => world.send(Msg.DecisionChosen, { player: asked, action: buy === undefined ? 'Decline' : 'Accept' });
-        } else if (about.kind === 'Upgrade') {
-          const def = this.board?.land(about.land);
-          const cost = def ? ledger.quoted({ kind: 'Upgrade', land: about.land }, asked, def.upgradeCost) : Infinity;
-          const ok = cost <= ledger.balance(asked) * 0.4;
-          action = () => world.send(Msg.DecisionChosen, { player: asked, action: ok ? 'Accept' : 'Decline' });
-        } else if (about.kind === 'Minigame') {
-          // 电脑不真玩：报一个「打一半」的成绩（与 Bevy 版 autopilot 同一口径）
-          const half = Math.floor(world.res(GameRules).payoutOf(about.game).perfect / 2);
-          action = () => world.send(Msg.MinigameResult, { player: asked, game: about.game, score: half, awarded: true });
-        } else {
-          action = () => world.send(Msg.DecisionChosen, { player: asked, action: 'Acknowledge' });
-        }
-      }
-    }
-
-    if (!action) {
-      this.aiKey = '';
-      this.aiTimer = 0;
-      this.aiFired = false;
-      return;
-    }
-    if (this.aiKey !== key) {
-      this.aiKey = key;
-      this.aiTimer = 0;
-      this.aiFired = false;
-    }
-    this.aiTimer += dt;
-    if (!this.aiFired && this.aiTimer >= delay) {
-      this.aiFired = true;
-      action();
-    }
   }
 
   private requestRoll(): void {
@@ -508,6 +463,24 @@ export class GameController {
     const [asked] = active;
     if (asked !== this.human) return;
     world.send(Msg.DecisionChosen, { player: asked, action });
+  }
+
+  /** 真人在拍卖台的一次动作：加价与放弃都走同一条意图消息（金额由规则层算）。 */
+  private auction(move: BidMove): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human || active[1].kind !== 'Auction') return;
+    world.send(Msg.AuctionMove, { player: this.human, what: move });
+  }
+
+  /** 真人在魔法屋点了一道法术：只发意图，名单在规则层的草稿里（面板看不见）。 */
+  private magicSpell(spell: MagicSpell): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human || active[1].kind !== 'MagicSpell') return;
+    world.send(Msg.MagicSpellPicked, { player: this.human, spell });
   }
 
   private bankOp(op: BankOp, amount: number): void {
@@ -656,15 +629,28 @@ export class GameController {
     const handles = this.handles;
     if (!world || !handles) return [];
     const current = handles.order.current();
-    return handles.players.map((p) => {
-      const color = world.get(p, PlayerColor);
-      return {
-        id: p,
-        tile: this.visualTiles.get(p) ?? world.get(p, TokenPosition)?.tile ?? 0,
-        color: color ? cssColor(color.rgb) : '#ffffff',
-        current: p === current,
-      };
-    });
+    return handles.players
+      .map((p) => {
+        const color = world.get(p, PlayerColor);
+        return {
+          id: p,
+          tile: this.visualTiles.get(p) ?? world.get(p, TokenPosition)?.tile ?? 0,
+          color: color ? cssColor(color.rgb) : '#ffffff',
+          current: p === current,
+        };
+      })
+      .concat(
+        // 恶人是环上的第二种棋子：笼里也看得见，保释后才移动
+        world.q1(Villain).map(([p]) => {
+          const color = world.get(p, PlayerColor);
+          return {
+            id: p,
+            tile: world.get(p, TokenPosition)?.tile ?? 0,
+            color: color ? cssColor(color.rgb) : '#cccccc',
+            current: p === current,
+          };
+        }),
+      );
   }
 
   /** 路面放置物（三维盘上的小图标）；宝箱拾取后自然消失。 */
@@ -697,6 +683,7 @@ export class GameController {
       const id = tag?.id ?? -1;
       const color = world.get(p, PlayerColor);
       const held = world.get(p, Possession);
+      const controller = world.get(p, Controller);
       return {
         id,
         name: world.get(p, PlayerName)?.name ?? `玩家 ${id}`,
@@ -706,16 +693,19 @@ export class GameController {
         lands: board.lands.filter((l) => ledger.view(l.id)?.owner === id).length,
         current: p === current,
         bankrupt: world.has(p, Bankrupt),
-        ai: p !== this.human,
+        ai: controller?.isAi() ?? false,
+        aiLabel: controller?.profile ? AI_STYLE_LABEL[controller.profile.who] : null,
         god: held ? `${GOD_LABEL[held.god]}剩${held.daysLeft}天` : null,
       };
     });
 
     let hint = PHASE_HINT[ph];
     if (ph === 'WaitRoll') {
-      hint = humanTurn ? '轮到你了：点「掷骰」' : `${nameOfEntity(current, world)} 正在行动…`;
+      hint = humanTurn ? '轮到你了：点「掷骰」' : `${nameOfEntity(current, world)}（电脑）正在行动…`;
     } else if (ph === 'WaitDecision' && !humanTurn) {
-      hint = '等待电脑决策…';
+      const controller = current === undefined ? undefined : world.get(current, Controller);
+      const label = controller?.profile ? AI_STYLE_LABEL[controller.profile.who] : '电脑';
+      hint = `${nameOfEntity(current, world)}（电脑·${label}）正在想…`;
     } else if (ph === 'WaitDecision' && humanTurn) {
       hint = '请作出选择';
     }
@@ -791,7 +781,14 @@ export class GameController {
         why: deny === undefined ? null : mortgageDenyLabel(deny),
       };
     });
-    return { cash: ledger.balance(player), deposit: bank.deposit, loan: bank.loan, maxLoan, plots };
+    return {
+      cash: ledger.balance(player),
+      deposit: bank.deposit,
+      loan: bank.loan,
+      maxLoan,
+      lendingHalted: bankLendingHalted(world.res(GameSession)),
+      plots,
+    };
   }
 
   /** 真人的手牌浮层：每张卡一行，按钮上的目标烤进去（与规则层读同一句判据）。 */
@@ -821,7 +818,16 @@ export class GameController {
 
     const whyOf = (card: string, aim: CardAim): string | null => {
       const deny = playDeny(world, human, card, aim);
-      return deny === undefined ? null : PLAY_DENY_LABEL[deny];
+      if (deny === undefined) return null;
+      // 拍卖卡灰着时念具体原因（无主 / 抵押 / 查封 / 没有别人），比「开不了拍卖」有用
+      if (deny === 'AuctionDenied' && aim?.kind === 'Land') {
+        const def = set.find(card);
+        if (def?.effects.some((e) => e.action === 'auction')) {
+          const denied = canOpen(ledger, aim.land, { kind: 'Card', founder: human });
+          if (denied !== undefined) return OPEN_DENY_LABEL[denied];
+        }
+      }
+      return PLAY_DENY_LABEL[deny];
     };
 
     const held = heldGod(world, human);
@@ -990,6 +996,62 @@ export class GameController {
     const ledger = world.res(Ledger);
     const cash = ledger.balance(asked);
 
+    if (about.kind === 'MagicSpell') {
+      return {
+        kind: 'Magic',
+        condition: MAGIC_FILTER_LABEL[about.filter],
+        spells: MAGIC_SPELLS.map((spell) => ({
+          spell,
+          label: MAGIC_SPELL_LABEL[spell],
+          desc: MAGIC_SPELL_DESC[spell],
+        })),
+      };
+    }
+
+    if (about.kind === 'Auction') {
+      const auction = world.res(Auction);
+      const lot = auction.lot;
+      if (!lot) return null;
+      const by = lot.by();
+      const needed = lot.nextAmount();
+      const why = bidAllowed({
+        atLot: true,
+        yours: lot.bidder() === asked,
+        deniedByGod: ledger.deniedGod(asked) !== undefined,
+        cash,
+        needed,
+      });
+      // 「已放弃」= 开局有资格、现在不在名单上的人（大衰神那位仍留在名单里，面板不该把他算成放弃）
+      const out: string[] = [];
+      for (const p of this.handles?.players ?? []) {
+        if (world.has(p, Bankrupt) || ledger.detained(p)) continue;
+        if (by !== undefined && p === by) continue;
+        if (lot.pool.includes(p)) continue;
+        out.push(this.nameOf(p));
+      }
+      return {
+        kind: 'Auction',
+        land: this.landName(lot.land),
+        opening: lot.opening,
+        step: lot.step,
+        high: lot.high,
+        leader: lot.leader === null ? null : this.nameOf(lot.leader),
+        by:
+          by !== undefined
+            ? `${this.nameOf(by)} 开槌`
+            : lot.gavel.kind === 'Liquidation'
+              ? '破产变卖（所得归银行）'
+              : '政府挂牌（所得归银行）',
+        seller: lot.seller === undefined ? null : this.nameOf(lot.seller),
+        fighting: lot.pool.map((p) => this.nameOf(p)),
+        out,
+        queued: auction.standby.length + auction.liquidation.length + (auction.requested ? 1 : 0),
+        needed,
+        cash,
+        why: why === undefined ? null : BID_DENY_LABEL[why],
+      };
+    }
+
     if (about.kind === 'Buy') {
       const view = ledger.view(about.land);
       const land = board.land(about.land);
@@ -1078,13 +1140,16 @@ export class GameController {
     if (about.kind === 'Bail') {
       const points = ledger.points(asked);
       return {
-        kind: 'Bail',
+        kind: 'Bail' as const,
         place: PLACE_LABEL[about.place],
-        cost: world.res(GameRules).bailPoints,
+        cost: Math.min(world.res(GameRules).bailPoints, world.res(GameRules).villainBailPoints),
         points,
         targets: heldAt(world, about.place).map((target) => ({
           player: target,
           name: this.nameOf(target),
+          cost: world.has(target, Villain)
+            ? world.res(GameRules).villainBailPoints
+            : world.res(GameRules).bailPoints,
         })),
       };
     }
@@ -1282,6 +1347,55 @@ export class GameController {
       ),
     );
     add(
+      Msg.AuctionStarted,
+      (m: { land: number; by: Entity | null; opening: number; bidders: number }) =>
+        this.pushLog(
+          `${m.by === null ? '破产变卖' : `${this.nameOf(m.by)} 开槌`}「${this.landName(m.land)}」：起拍 ${money(m.opening)} · ${m.bidders} 人竞价`,
+        ),
+    );
+    add(Msg.BidPlaced, (m: { player: Entity; land: number; amount: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 出价 ${money(m.amount)}「${this.landName(m.land)}」`),
+    );
+    add(Msg.BidWithdrawn, (m: { player: Entity; land: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 放弃「${this.landName(m.land)}」`),
+    );
+    add(
+      Msg.AuctionWon,
+      (m: { player: Entity; land: number; price: number; by: Entity | null }) =>
+        this.pushLog(
+          `${this.nameOf(m.player)} 以 ${money(m.price)} 拍得「${this.landName(m.land)}」${m.by === null ? '（款项归银行）' : `（款项归 ${this.nameOf(m.by)}）`}`,
+        ),
+    );
+    add(Msg.AuctionFailed, (m: { land: number; price: number }) =>
+      this.pushLog(`「${this.landName(m.land)}」流标（起拍 ${money(m.price)}）`),
+    );
+    add(
+      Msg.MagicOffered,
+      (m: { player: Entity }) => {
+        // 条件在草稿里；这一刻窗口刚挂上，清单与窗口同生同灭
+        const filter = this.world?.res(MagicRitual).draft?.[0];
+        this.pushLog(
+          `${this.nameOf(m.player)} 走进魔法屋${filter ? `：女巫摇出的条件「${MAGIC_FILTER_LABEL[filter]}」` : ''}`,
+        );
+      },
+    );
+    add(
+      Msg.MagicCast,
+      (m: { player: Entity; spell: MagicSpell; targets: Entity[] }) =>
+        this.pushLog(
+          m.targets.length === 0
+            ? `女巫的「${MAGIC_SPELL_LABEL[m.spell]}」落了空`
+            : `女巫的「${MAGIC_SPELL_LABEL[m.spell]}」落到 ${m.targets.map((e) => this.nameOf(e)).join('、')}`,
+        ),
+    );
+    add(
+      Msg.MagicBlocked,
+      (m: { player: Entity; spell: MagicSpell; victim: Entity }) =>
+        this.pushLog(
+          `${this.nameOf(m.victim)} 用卡挡住了女巫的「${MAGIC_SPELL_LABEL[m.spell]}」`,
+        ),
+    );
+    add(
       Msg.PassiveUsed,
       (m: { player: Entity; card: { title: string }; event: keyof typeof PASSIVE_ROW_LABEL; saved: number }) =>
         this.pushLog(
@@ -1303,6 +1417,69 @@ export class GameController {
         `${this.nameOf(m.by)} 花 ${m.points} 点券从${PLACE_LABEL[m.place]}保释了 ${this.nameOf(m.player)}`,
       ),
     );
+    add(Msg.NewsFired, (m: NewsFired) => this.pushLog(this.newsHeadline(m)));
+
+    add(Msg.VillainHired, (m: VillainHired) =>
+      this.pushLog(
+        `${this.nameOf(m.employer)} 保释了「${VILLAIN_LABEL[m.kind]}」，他从此跟着走`,
+      ),
+    );
+    add(Msg.DepositsRobbed, (m: DepositsRobbed) =>
+      this.pushLog(`「强盗」扫走全场存款 ${money(m.total)}（${m.victims.length} 人）`),
+    );
+    add(Msg.PointsStolen, (m: PointsStolen) =>
+      this.pushLog(
+        `「小偷」偷走 ${m.victims.length} 人的 ${m.total} 点券，全数交给 ${this.nameOf(m.employer)}`,
+      ),
+    );
+    add(Msg.CardSnatched, (m: CardSnatched) =>
+      this.pushLog(
+        `「强盗」擦过 ${this.nameOf(m.victim)}，抢走「${m.card.title}」交给 ${this.nameOf(m.employer)}`,
+      ),
+    );
+    add(Msg.TollExtorted, (m: TollExtorted) =>
+      this.pushLog(
+        `「流氓」向 ${this.nameOf(m.owner)} 勒索「${this.landName(m.land)}」地价 ${money(m.amount)}`,
+      ),
+    );
+    add(Msg.ItemThieved, (m: ItemThieved) =>
+      this.pushLog(`「小偷」在 ${m.tile} 格搬走了「${ITEM_LABEL[m.item]}」`),
+    );
+    add(Msg.RentRerouted, (m: RentRerouted) =>
+      this.pushLog(
+        `「间谍」把这笔租改付给 ${this.nameOf(m.employer)}（「${this.landName(m.land)}」${money(m.amount)}）`,
+      ),
+    );
+  }
+
+  /** 一条新闻的招牌话：0 人 / 1 人 / 全场 / 地块 / 机构五种形状。 */
+  private newsHeadline(m: NewsFired): string {
+    const title = m.news.title;
+    const aud = m.news.audience;
+    switch (aud.kind) {
+      case 'People': {
+        const names = aud.players.map((p) => this.nameOf(p));
+        if (names.length === 0) return `号外「${title}」：场上没有可点名的人`;
+        if (names.length === 1) return `号外「${title}」：点到 1 个人（${names[0]}）`;
+        return `号外「${title}」：全场 ${names.length} 人各挨了一下 —— ${names.join('、')}`;
+      }
+      case 'Ground': {
+        const at = aud.center === null ? null : this.landName(aud.center);
+        if (at === null) return `号外「${title}」：这一带没有地可打`;
+        if (aud.lands.length === 0) return `号外「${title}」：${at} 一带没有地`;
+        const lands = aud.lands.map((l) => this.landName(l)).join('、');
+        return `号外「${title}」：${at} 一带 ${aud.lands.length} 块 —— ${lands} 夷为平地 ${aud.hit} 块（土地收回 ${aud.seized} 块）`;
+      }
+      case 'Institution': {
+        const label = aud.what === 'Bank' ? '银行' : '股市';
+        const verb = aud.what === 'Bank' ? '停止放款' : '停牌';
+        return `号外「${title}」：${label} ${verb} ${aud.days} 天`;
+      }
+      default: {
+        const never: never = aud;
+        throw new Error(`unknown news audience ${JSON.stringify(never)}`);
+      }
+    }
   }
 
   private collectMessages(): void {
@@ -1340,8 +1517,15 @@ function pickPlayers(characters: readonly CharacterOption[], count: number): Gam
   const picks = characters.length > 0 ? characters.slice(0, Math.min(count, characters.length)) : [];
   const out: GameSetup['players'] = [];
   for (let i = 0; i < count; i++) {
-    const c = picks[i % Math.max(1, picks.length)] ?? { name: `玩家 ${i + 1}`, color: '#ffffff' };
-    out.push({ name: c.name, color: parseCss(c.color), ai: i > 0 });
+    const c = picks[i % Math.max(1, picks.length)] ?? { name: `玩家 ${i + 1}`, color: '#ffffff', gender: 'Male' as const };
+    // 第一位真人；其余按大佬奸 → 普通人 → 乖宝宝领档（三档不够分时循环）
+    const profile = i === 0 ? null : AI_PROFILES.THREE[(i - 1) % AI_PROFILES.THREE.length]!;
+    out.push({
+      name: c.name,
+      color: parseCss(c.color),
+      gender: c.gender ?? 'Male',
+      controller: profile === null ? Controller.human() : Controller.ai(profile),
+    });
   }
   return out;
 }

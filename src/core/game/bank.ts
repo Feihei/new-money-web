@@ -38,6 +38,14 @@ export function bankOpAllowed(op: BankOp, atm: boolean, counter: boolean): boole
   }
 }
 
+/**
+ * 「停止放款」还剩几天（0 = 照常营业）。灰按钮与规则层读同一句：
+ * 停摆只挡借 —— 存、取、还三颗照旧，否则就是凭空给欠债的人多记一笔逾期。
+ */
+export function bankLendingHalted(session: GameSession): number {
+  return session.suspensions.daysLeft('Bank');
+}
+
 function isBank(w: World, tile: number): boolean {
   return w.res(ActiveBoard).def.tile(tile)?.kind === 'bank';
 }
@@ -75,9 +83,12 @@ export const bankOpSystem: SysFn = (w, rt) => {
   const atm = w.res(AtmAccess);
   const pending = w.res(PendingDecision);
   const ledger = w.res(Ledger);
+  const lendingHalted = bankLendingHalted(w.res(GameSession));
   for (const r of rt.read(Msg.BankOpRequested)) {
     const behindCounter = pending.player === r.player && pending.about?.kind === 'BankTeller';
     if (!bankOpAllowed(r.op, atm.allows(r.player), behindCounter)) continue;
+    // 新闻停贷期间不受理新贷款；还款不受影响
+    if (r.op === 'Borrow' && lendingHalted > 0) continue;
     let moved = false;
     switch (r.op) {
       case 'Deposit':
