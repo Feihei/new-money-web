@@ -37,6 +37,11 @@ export class Suspensions {
     return this.days[what];
   }
 
+  /** 读档用：直接钉到快照上的天数（不经过「更久的那张赢」）。 */
+  set(what: Institution, days: number): void {
+    this.days[what] = Math.max(0, days);
+  }
+
   /** 回合末减一天，减到 0 为止。 */
   age(): void {
     for (const what of Object.keys(this.days) as Institution[]) {

@@ -5,8 +5,8 @@
  * - **只存真相，不存影子**：视图、租金/地价、董事长、当月净额都是现算，不进快照。
  * - **实体不进存档**：`Entity` 是本次装配的句柄，跨读档没有意义；需要指人的地方
  *   一律换成 `SeatRef`（玩家按 `PlayerTag`、恶人按 `Villain.kind`），由读档侧翻译。
- * - **顺序是格式的一部分**：玩家/地块/股票/占位物都按稳定键排序，账页与牌堆保留
- *   录入顺序 —— 同一帧捕获两次、存→读→再存都必须逐字节一致。
+ * - **顺序是格式的一部分**：玩家/地块/股票按稳定键排序，牌堆与账页保留录入顺序，
+ *   占位物按实体创建顺序（神明并行游走读它）—— 同一帧捕获两次、存→读→再存都必须逐字节一致。
  *
  * P15a 只做捕获与可存点判据；读档装配与文件落盘是 P15b。
  */
@@ -460,6 +460,8 @@ function captureDecks(w: World): DeckSnapshot[] {
 }
 
 function captureOccupancy(w: World): OccupancySnapshot[] {
+  // 实体创建顺序是玩法状态的一部分：神明并行游走时按它决定谁先摇那一条流。
+  // 读档按同一顺序重建，后续才与没读档的那一局走同一条轨迹（见 P15b 用例）。
   const out: OccupancySnapshot[] = [];
   for (const [, occ] of w.q1(Occupancy)) {
     out.push({
@@ -471,7 +473,7 @@ function captureOccupancy(w: World): OccupancySnapshot[] {
       god: occ.god ?? null,
     });
   }
-  return out.sort((a, b) => compareKeys(occupancyKey(a), occupancyKey(b)));
+  return out;
 }
 
 function captureCorrections(w: World): CorrectionSnapshot[] {
@@ -606,26 +608,6 @@ function seatOf(w: World, e: Entity): SeatRef {
   const villain = w.get(e, Villain);
   if (villain) return { kind: 'Villain', villain: villain.kind };
   throw new Error(`快照遇到不认识的动作者：实体 ${e}`);
-}
-
-function occupancyKey(o: OccupancySnapshot): string {
-  const at =
-    o.at.kind === 'OnTile'
-      ? `t${pad(o.at.tile)}`
-      : `c${seatKey(o.at.by)}:${pad(o.at.stepsLeft)}`;
-  return `${o.kind}|${at}|${o.god ?? ''}`;
-}
-
-function seatKey(s: SeatRef): string {
-  return s.kind === 'Player' ? `P${pad(s.id)}` : `V${s.villain}`;
-}
-
-function pad(n: number): string {
-  return String(n).padStart(10, '0');
-}
-
-function compareKeys(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function must<T>(v: T | undefined, what: string, e: Entity): T {

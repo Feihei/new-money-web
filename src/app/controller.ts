@@ -62,10 +62,13 @@ import {
   type GameSetup,
 } from '../core/game/player';
 import { GameRules } from '../core/game/rules';
+import { resumeGame } from '../core/game/resume';
 import { Ledger } from '../core/game/settle';
+import { canSave, captureSnapshot, SAVE_DENY_LABEL } from '../core/game/snapshot';
 import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
 import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
+import { readSave, writeSave } from './save';
 import { BoardScene } from '../render/board-scene';
 import { clear, cssColor, el, money } from '../ui/dom';
 import type { MinigameView } from '../ui/minigame';
@@ -261,18 +264,81 @@ export class GameController {
     gainCard(world, human, id);
   }
 
-  showMenu(): void {
+  showMenu(notice?: string): void {
     this.stopGame();
-    this.mount(createMenu(() => void this.showSetup()));
+    const saved = readSave();
+    this.mount(
+      createMenu(
+        () => void this.showSetup(),
+        () => void this.loadGame(),
+        saved.why,
+        notice,
+      ),
+    );
+  }
+
+  private mountLoading(text: string): void {
+    const loading = el('div', 'screen menu');
+    const card = el('div', 'menu-card');
+    card.appendChild(el('div', 'menu-title', text));
+    loading.appendChild(card);
+    this.mount(loading);
+  }
+
+  private async loadBoard(boardId: string): Promise<BoardDef> {
+    const raw = await fetchJson<unknown>(`/assets/data/boards/${boardId}.json`);
+    const board = parseBoard(JSON.stringify(raw));
+    const errors = board.validate();
+    if (errors.length > 0) throw new Error(errors.slice(0, 3).join('；'));
+    return board;
+  }
+
+  /** 菜单「继续游戏」：整条读档失败都回到主菜单，并把原因写在那儿。 */
+  private async loadGame(): Promise<void> {
+    const saved = readSave();
+    if (!saved.file) {
+      this.showMenu(saved.why);
+      return;
+    }
+    const file = saved.file;
+    const label = BOARD_OPTIONS.find((b) => b.id === file.boardId)?.label ?? file.boardId;
+    this.mountLoading(`读档 · ${label}…`);
+    try {
+      const board = await this.loadBoard(file.boardId);
+      await this.loadMarketData();
+      this.stopGame();
+      const app = new App();
+      installCore(app);
+      const handles = resumeGame(
+        app.world,
+        {
+          board,
+          stocks: this.stockSet,
+          holidays: this.holidaySet,
+          fateCards: this.fateCards,
+          itemCards: this.itemCards,
+          news: this.newsSet,
+        },
+        file.snapshot,
+      );
+      this.enterGame(
+        app,
+        board,
+        file.boardId,
+        file.playerCount,
+        handles,
+        `读取存档「${label}」· 第 ${file.snapshot.session.turnCount + 1} 回合`,
+      );
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      console.error(err);
+      this.showMenu(`读档失败：${text}`);
+    }
   }
 
   private async showSetup(): Promise<void> {
     this.stopGame();
-    const loading = el('div', 'screen menu');
-    const card = el('div', 'menu-card');
-    card.appendChild(el('div', 'menu-title', '载入数据…'));
-    loading.appendChild(card);
-    this.mount(loading);
+    this.mountLoading('载入数据…');
 
     let error = '';
     if (!this.charactersLoaded) {
@@ -347,10 +413,7 @@ export class GameController {
     const ui = setupUi ?? this.activeSetup;
     ui?.setBusy(true);
     try {
-      const raw = await fetchJson<unknown>(`/assets/data/boards/${boardId}.json`);
-      const board = parseBoard(JSON.stringify(raw));
-      const errors = board.validate();
-      if (errors.length > 0) throw new Error(errors.slice(0, 3).join('；'));
+      const board = await this.loadBoard(boardId);
       if (this.characters.length === 0) throw new Error('没有可用角色');
       await this.loadMarketData();
 
@@ -371,50 +434,87 @@ export class GameController {
         news: this.newsSet,
       });
 
-      this.app = app;
-      this.world = app.world;
-      // AI 的墙钟节奏只在这里给：core 默认 0（无头测试即时）
-      app.world.setRes(new AiCadence(0.6, 1.4));
-      this.board = board;
-      this.handles = handles;
-      this.human = handles.players[0];
-      this.lastBoardId = boardId;
-      this.lastCount = playerCount;
-      this.visualTiles = new Map(handles.players.map((p) => [p, app.world.get(p, TokenPosition)?.tile ?? 0]));
       const label = BOARD_OPTIONS.find((b) => b.id === boardId)?.label ?? board.name;
-      this.log = [`进入「${label}」· ${playerCount} 人对局`];
-      this.lastDice = null;
-      this.winner = undefined;
-
-      this.scene.build(board);
-      const hud = createHud({
-        onRoll: () => this.requestRoll(),
-        onAnswer: (action) => this.answer(action),
-        onBankOp: (op, amount) => this.bankOp(op, amount),
-        onMortgage: (land, op) => this.mortgage(land, op),
-        onBail: (target) => this.bail(target),
-        onBuyTicket: (number) => this.buyTicket(number),
-        onRemoteUpgrade: (land) => this.remoteUpgrade(land),
-        onMinigameResult: (score) => this.finishMinigame(score),
-        onPlayCard: (card, aim) => this.playCard(card, aim),
-        onPlaceItem: (kind, tile) => this.placeItem(kind, tile),
-        onRemoteDice: (steps) => this.remoteDice(steps),
-        onPassive: (move) => this.passiveAnswer(move),
-        onAuction: (move) => this.auction(move),
-        onMagic: (spell) => this.magicSpell(spell),
-        onTrade: (stock, side, shares) => this.trade(stock, side, shares),
-        onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
-        onMenu: () => this.showMenu(),
-      });
-      this.hud = hud;
-      this.mount(hud.root);
-      this.activeSetup = undefined;
+      this.enterGame(app, board, boardId, playerCount, handles, `进入「${label}」· ${playerCount} 人对局`);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       ui?.setError(`开局失败：${text}`);
       console.error(err);
     } finally {
       ui?.setBusy(false);
+    }
+  }
+
+  /** 新局与读档共用的一段：接好场景、HUD 与控制器指针。 */
+  private enterGame(
+    app: App,
+    board: BoardDef,
+    boardId: string,
+    playerCount: number,
+    handles: GameHandles,
+    firstLine: string,
+  ): void {
+    this.app = app;
+    this.world = app.world;
+    // AI 的墙钟节奏只在这里给：core 默认 0（无头测试即时）
+    app.world.setRes(new AiCadence(0.6, 1.4));
+    this.board = board;
+    this.handles = handles;
+    this.human = handles.players[0];
+    this.lastBoardId = boardId;
+    this.lastCount = playerCount;
+    this.visualTiles = new Map(handles.players.map((p) => [p, app.world.get(p, TokenPosition)?.tile ?? 0]));
+    this.log = [firstLine];
+    this.lastDice = null;
+    this.winner = undefined;
+
+    this.scene.build(board);
+    const hud = createHud({
+      onRoll: () => this.requestRoll(),
+      onAnswer: (action) => this.answer(action),
+      onBankOp: (op, amount) => this.bankOp(op, amount),
+      onMortgage: (land, op) => this.mortgage(land, op),
+      onBail: (target) => this.bail(target),
+      onBuyTicket: (number) => this.buyTicket(number),
+      onRemoteUpgrade: (land) => this.remoteUpgrade(land),
+      onMinigameResult: (score) => this.finishMinigame(score),
+      onPlayCard: (card, aim) => this.playCard(card, aim),
+      onPlaceItem: (kind, tile) => this.placeItem(kind, tile),
+      onRemoteDice: (steps) => this.remoteDice(steps),
+      onPassive: (move) => this.passiveAnswer(move),
+      onAuction: (move) => this.auction(move),
+      onMagic: (spell) => this.magicSpell(spell),
+      onTrade: (stock, side, shares) => this.trade(stock, side, shares),
+      onSave: () => this.saveNow(),
+      onRestart: () => void this.startGame(this.lastBoardId, this.lastCount),
+      onMenu: () => this.showMenu(),
+    });
+    this.hud = hud;
+    this.mount(hud.root);
+    this.activeSetup = undefined;
+  }
+
+  /** 顶栏「保存」：只在 `canSave` 放行时写盘；成功也只是一条流水，不做模态。 */
+  private saveNow(): void {
+    const world = this.world;
+    if (!world) return;
+    const deny = canSave(world);
+    if (deny !== undefined) {
+      this.pushLog(`现在不能存：${SAVE_DENY_LABEL[deny]}`);
+      return;
+    }
+    try {
+      const snapshot = captureSnapshot(world);
+      writeSave({
+        version: snapshot.version,
+        boardId: this.lastBoardId,
+        playerCount: this.lastCount,
+        snapshot,
+      });
+      this.pushLog(`已保存 · 第 ${snapshot.session.turnCount + 1} 回合`);
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      this.pushLog(`保存失败：${text}`);
     }
   }
 
@@ -711,6 +811,7 @@ export class GameController {
     }
 
     const modal = this.buildModal();
+    const saveDeny = canSave(world);
     return {
       turn: handles.session.turnCount,
       phase: ph,
@@ -727,6 +828,7 @@ export class GameController {
       hand: this.handView(),
       items: this.itemView(),
       arcade: this.arcadeView(),
+      saveWhy: saveDeny === undefined ? null : SAVE_DENY_LABEL[saveDeny],
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
     };
   }

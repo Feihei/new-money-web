@@ -63,6 +63,12 @@ export class Deck {
     return { draw: [...this.drawPile], discard: [...this.discardPile] };
   }
 
+  /** 读档用：把两摞牌原样换回去；不重新洗、不读随机流。 */
+  restore(state: DeckState): void {
+    this.drawPile = [...state.draw];
+    this.discardPile = [...state.discard];
+  }
+
   /** 发满 `n` 张；开局装配与抽穿重发走同一条。`Fixed` 倒序入堆，弹出时才是正序。 */
   private deal(n: number, rng: Rng): void {
     this.discardPile = [];

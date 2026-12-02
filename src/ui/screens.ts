@@ -235,6 +235,8 @@ export interface HudState {
   items: ItemView | null;
   /** 真人踩到游乐场、轮到他玩时的整屏小游戏；其余时候 `null`。 */
   arcade: MinigameView | null;
+  /** 此刻存不了的那句为什么；`null` = 存档按钮亮着。 */
+  saveWhy: string | null;
   over: { winner: string | null } | null;
 }
 
@@ -254,23 +256,31 @@ export interface HudCallbacks {
   onAuction(move: 'Raise' | 'Withdraw'): void;
   onMagic(spell: MagicSpell): void;
   onTrade(stock: string, side: TradeSide, shares: number): void;
+  onSave(): void;
   onRestart(): void;
   onMenu(): void;
 }
 
-export function createMenu(onNew: () => void): HTMLElement {
+export function createMenu(
+  onNew: () => void,
+  onContinue?: () => void,
+  continueWhy?: string,
+  notice?: string,
+): HTMLElement {
   const root = el('div', 'screen menu');
   const card = el('div', 'menu-card');
   card.appendChild(el('div', 'menu-title', '暴富'));
   card.appendChild(el('div', 'menu-sub', 'Web 移植版 · 垂直切片'));
+  if (notice) card.appendChild(el('div', 'menu-note', notice));
 
   const start = el('button', 'btn primary big', '新游戏');
   start.addEventListener('click', onNew);
   card.appendChild(start);
 
   const cont = el('button', 'btn big', '继续游戏');
-  cont.disabled = true;
-  cont.title = '存档尚未接入';
+  if (onContinue && !continueWhy) cont.addEventListener('click', onContinue);
+  else cont.disabled = true;
+  cont.title = continueWhy ?? '从本机存档继续';
   card.appendChild(cont);
 
   card.appendChild(el('div', 'menu-foot', '规则层 TypeScript · 表现层 three.js · 数据与 Bevy 版同源'));
@@ -378,7 +388,9 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   const marketChip = el('button', 'chip chip-action', '股市');
   const handChip = el('button', 'chip chip-action', '手牌');
   const itemChip = el('button', 'chip chip-action', '道具');
-  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip, itemChip);
+  const saveChip = el('button', 'chip chip-action', '保存');
+  saveChip.addEventListener('click', () => cb.onSave());
+  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip, itemChip, saveChip);
   const playerRow = el('div', 'player-row');
   topbar.appendChild(playerRow);
   root.appendChild(topbar);
@@ -962,6 +974,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     turnChip.textContent = `第 ${state.turn + 1} 回合`;
     phaseChip.textContent = PHASE_LABEL[state.phase] ?? state.phase;
     indexChip.textContent = `物价 ${state.priceIndex.toFixed(3)}`;
+    saveChip.disabled = state.saveWhy !== null;
+    saveChip.title = state.saveWhy ?? '保存到本机（单槽位）';
 
     const sig = state.players
       .map((p) => `${p.id}:${p.name}:${p.cash}:${p.points}:${p.lands}:${p.current}:${p.bankrupt}:${p.ai}`)

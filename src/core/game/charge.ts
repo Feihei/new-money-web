@@ -148,6 +148,11 @@ export class Corrections {
     return this.items;
   }
 
+  /** 读档用：登记处整批换掉（寿命仍由各来源自己管）。 */
+  clear(): void {
+    this.items = [];
+  }
+
   len(): number {
     return this.items.length;
   }

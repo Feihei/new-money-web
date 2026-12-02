@@ -1,6 +1,6 @@
 /** 公司当月损益账（company.rs 的账本一半）：分红按它摊，门面收费往它里记。 */
 import type { World } from '../ecs/world';
-import { dateOf, type GameDate } from './calendar';
+import { dateOf, GameDate } from './calendar';
 import { GameSession } from './session';
 import { MarketClock } from './stock';
 
@@ -60,6 +60,29 @@ export class CompanyLedgers {
   /** 快照用：按股票 id 排序的全部账页（`Map` 的插入序不是真相）。 */
   entries(): [string, MonthLedger][] {
     return [...this.pages.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
+
+  /** 读档用：整本换掉；日期从快照的普通对象重建。 */
+  restore(
+    pages: readonly {
+      stock: string;
+      year: number;
+      month: number;
+      entries: readonly { date: { year: number; month: number; day: number }; amount: number; why: string }[];
+    }[],
+  ): void {
+    this.pages.clear();
+    for (const raw of pages) {
+      const page = new MonthLedger();
+      page.year = raw.year;
+      page.month = raw.month;
+      page.entries = raw.entries.map((e) => ({
+        date: new GameDate(e.date.year, e.date.month, e.date.day),
+        amount: e.amount,
+        why: e.why,
+      }));
+      this.pages.set(raw.stock, page);
+    }
   }
 }
 
