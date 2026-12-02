@@ -56,6 +56,11 @@ export class CompanyLedgers {
     page.entries = [];
     return { year, month, net };
   }
+
+  /** 快照用：按股票 id 排序的全部账页（`Map` 的插入序不是真相）。 */
+  entries(): [string, MonthLedger][] {
+    return [...this.pages.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
 }
 
 /** 记一笔公司账；0 元的账不记 —— 免单不是收入，记它只会让分红日多算一笔空账。 */

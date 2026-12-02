@@ -9,6 +9,12 @@ export type CardKind = 'fate' | 'item';
 
 export type DeckOrder = 'Fixed' | 'Shuffled';
 
+/** 牌堆的持久状态：堆里还剩哪些、这一轮已抽出哪些（两边都按下标存）。 */
+export interface DeckState {
+  draw: number[];
+  discard: number[];
+}
+
 /** 每种牌怎么发。穷尽表：新增一副池必须当场决定它的发法。 */
 export function orderOf(kind: CardKind): DeckOrder {
   switch (kind) {
@@ -50,6 +56,11 @@ export class Deck {
   /** 这一轮已抽出的下标，按抽出顺序（抽穿重发时清空）。 */
   drawn(): readonly number[] {
     return this.discardPile;
+  }
+
+  /** 快照用：堆与弃牌两边的下标原样抄一份（顺序就是真相）。 */
+  state(): DeckState {
+    return { draw: [...this.drawPile], discard: [...this.discardPile] };
   }
 
   /** 发满 `n` 张；开局装配与抽穿重发走同一条。`Fixed` 倒序入堆，弹出时才是正序。 */
