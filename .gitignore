@@ -3,3 +3,4 @@ dist/
 *.log
 .tmp/
 tools/oracle-rng/target/
+.trae-html-share-packages/
