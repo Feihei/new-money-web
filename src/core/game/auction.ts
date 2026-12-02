@@ -9,8 +9,8 @@
  * - **闸门只有 `canOpen` 一处**：拍卖卡、破产清算、将来新闻的公有地都问它；灰按钮与
  *   规则层因此不可能分叉。
  * - **`nextAmount` 是「按钮上那个数」与「规则层扣的那个数」同一个表达式**。
- * - **散场后回哪一阶段只写一次**（`resume`），由 `auctionHoldSystem` 交回；加价/放弃
- *   本身不动回合状态。
+ * - **拿了回合就得交回去**：落槌时写 `resume`，整条队列都开不成时也写 —— 由
+ *   `auctionHoldSystem` 统一交回；加价/放弃本身不动回合状态。
  */
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
@@ -96,6 +96,12 @@ export interface Close {
   price: number;
 }
 
+/** 这一条来路拍完之后，回合该回哪一阶段。来路决定归还地址，只写这一处。 */
+function resumeOf(gavel: Gavel): 'WaitRoll' | 'TurnEnd' {
+  // 拍卖卡是掷骰前打的，拍完他还要接着走；清算与新闻都发生在落格结算里，拍完这一回合就该收尾
+  return gavel.kind === 'Card' ? 'WaitRoll' : 'TurnEnd';
+}
+
 /** 拍卖机本身。`requested` 是「许下的那一槌」，`standby` 是排着队的，`liquidation` 是还没抽签的。 */
 export class Auction {
   lot: Lot | null = null;
@@ -103,14 +109,6 @@ export class Auction {
   liquidation: LiquidationPlan[] = [];
   requested: Listing | null = null;
   resume: 'WaitRoll' | 'TurnEnd' | null = null;
-  /**
-   * 这一格 `WaitDecision` 是**落脚流水线因为拍卖台还占着而停下的**。
-   *
-   * 队列可能被「开不成的地」掏空：一块都没落槌，`resume` 就没人写，回合会永远停在
-   * `WaitDecision`。这个标记把「该由机器收尾」与「别人本来就要停在 WaitDecision」
-   * （练习局、还没回答的窗口）分开 —— 不能只看「没有窗口」就收摊。
-   */
-  parkedForLanding = false;
 
   constructor(readonly ledger: Ledger) {}
 
@@ -377,8 +375,13 @@ function settleAuction(w: World, lot: Lot, close: Close): void {
   }
   // 只有这台机器**彻底空了**才写归还地址：还排着下一块时不写，
   // `auctionHoldSystem` 同一帧就会把下一场挂上，中间插一次「回合收尾」会让那块地没人来拍。
-  if (auction.standby.length === 0 && auction.liquidation.length === 0) {
-    auction.resume = lot.gavel.kind === 'Card' ? 'WaitRoll' : 'TurnEnd';
+  // `requested` 也是队列的一部分：拍卖卡许下的那一槌还排着，就不算空。
+  if (
+    auction.standby.length === 0 &&
+    auction.liquidation.length === 0 &&
+    auction.requested === null
+  ) {
+    auction.resume = resumeOf(lot.gavel);
   }
   auction.lot = null;
 }
@@ -417,17 +420,7 @@ export const auctionHoldSystem: SysFn = (w) => {
   if (active !== undefined && active[1].kind === 'Auction') pending.clear();
   const resume = auction.resume;
   auction.resume = null;
-  if (resume !== null) {
-    auction.parkedForLanding = false;
-    setPhase(w, resume);
-    return;
-  }
-  // 队列被「开不成的地」掏空时没人落槌，也就没人写归还地址：落脚流水线因拍卖台而停下的
-  // 那一格，由机器自己收尾。只认这个标记，免得把练习局/还没人回答的窗口提前关掉。
-  if (auction.parkedForLanding) {
-    auction.parkedForLanding = false;
-    if (active === undefined) setPhase(w, 'TurnEnd');
-  }
+  if (resume !== null) setPhase(w, resume);
 };
 
 /**
@@ -436,16 +429,22 @@ export const auctionHoldSystem: SysFn = (w) => {
  *
  * 开不成就跳过这一块而不是卡住整台机器 —— 「一块押着的地把一场清算永久停住」比它要防的
  * 那个错误难查得多。
+ *
+ * 但跳过不等于**一声不响地走掉**：整条队列都开不成时，没有人落槌，也就没人写 `resume`，
+ * 回合会永远停在 `WaitDecision`。所以这里记下最后一块被跳过的来路，由它决定归还地址 ——
+ * 机器拿了回合，就得自己交回去。
  */
 function nextLot(w: World): Lot | undefined {
   const auction = w.res(Auction);
   const rules = w.res(GameRules);
   const order = w.res(TurnOrder);
+  let dropped: Gavel | undefined;
   if (auction.requested !== null) {
     const listing = auction.requested;
     auction.requested = null;
     const opened = openLot(auction.ledger, order, rules, listing);
-    return 'lot' in opened ? opened.lot : undefined;
+    if ('lot' in opened) return opened.lot;
+    dropped = listing.gavel;
   }
   // 死者留下的整处清算：现选几块排进队（一次一处，两处破产先拍完这一处）
   if (auction.standby.length === 0 && auction.liquidation.length > 0) {
@@ -458,7 +457,9 @@ function nextLot(w: World): Lot | undefined {
     const listing = auction.standby.shift()!;
     const opened = openLot(auction.ledger, order, rules, listing);
     if ('lot' in opened) return opened.lot;
+    dropped = listing.gavel;
   }
+  if (dropped !== undefined) auction.resume = resumeOf(dropped);
   return undefined;
 }
 

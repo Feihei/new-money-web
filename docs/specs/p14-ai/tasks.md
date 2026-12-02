@@ -43,7 +43,7 @@
 
 - [x] `tests/ai.test.ts` 十一条（规格九条 + 保释门槛 + 停留句两条，见落地记录）
 - [x] `npx tsc --noEmit` 通过
-- [x] `npx vitest run` 全量绿（**460** 条：P1–P13 的 449 不回归 + P14 的 11）
+- [x] `npx vitest run` 全量绿（**462** 条：P1–P13 的 449 不回归 + P14 的 11 + 拍卖队列的 2 条回归）
 - [x] `npm run build` 通过
 - [x] red-check 四条逐条做完并恢复
 - [x] 浏览器开局冒烟：1 人类 + 3 AI，「电脑·大佬奸/普通人/乖宝宝」角标，AI 自动掷骰并推进到第 4 回合
@@ -65,9 +65,12 @@
 
 1. **拍卖台空转留下的 `WaitDecision`**：`closeLandingSystem` 因为 `auction.holdsTurn()` 把回合
    停在 `WaitDecision`，而队列被「开不成的地」掏空时没人落槌、`auction.resume` 也就没人写 →
-   回合永远停住。修法是在 `Auction` 上记一个 `parkedForLanding`：只有「落脚流水线为拍卖台停下」
-   的那一格才由机器收尾，练习局那种故意停在 `WaitDecision` 的状态不受影响
-   （`tests/minigame.test.ts` 的练习局用例守住了这一条）。
+   回合永远停住。修法是**让机器自己把回合交回去**：`nextLot` 记下最后一块被跳过的来路，
+   落槌与整队开不成这两条出口都写 `resume`（`Card → WaitRoll`，`Liquidation/Public → TurnEnd`）；
+   `settleAuction` 的「彻底空了」也把 `requested` 算进队列。`closeLandingSystem` 因此只保留
+   「别抢在拍卖台前面收摊」这一句，不再持 `parkedForLanding` 标记 —— 练习局那种故意停在
+   `WaitDecision` 的状态本来就不经过这条出口（`tests/minigame.test.ts` 守着），
+   `tests/auction.test.ts` 新增的两条用例守着「整队开不成也交回回合」。
 2. **反向走 + 恶犬蹲在医院路口 = 无限咬回去**。长跑里 `土地公` 期满会接位成恶犬，玩家被咬进
    医院、从同一路口放出来、又被咬 —— 39,000 回合不结束。那是 P5/P12 的平衡题，P14 不改它；
    `tests/ai.test.ts` 的长跑夹具把恶人与狗清掉，只留人与地作为 AI 的读数对象。**这一条要带回
@@ -86,7 +89,7 @@
 ### 验收
 
 - `npx tsc --noEmit`：通过
-- `npx vitest run`：25 个文件、**460 条**全绿
+- `npx vitest run`：25 个文件、**462 条**全绿
 - `npm run build`：通过（755 kB chunk，只有既有的体积警告）
 - 浏览器：`npm run dev` 后 4 人对局，姬百年（真人）+ 莱息（电脑·大佬奸）+ 玛租（电脑·普通人）+
   贺兰山（电脑·乖宝宝）；真人掷骰后不再点任何按钮，AI 依次自动掷骰，10 秒推进到第 4 回合。

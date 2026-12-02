@@ -213,13 +213,15 @@ export function billService(
   );
 }
 
-/** 流水线最后一段：有人等回答（含门还押着）就停在 `WaitDecision`，否则收摊。 */
+/** 流水线最后一段：有人等回答（含门/拍卖台还押着）就停在 `WaitDecision`，否则收摊。 */
 export const closeLandingSystem: SysFn = (w) => {
   // 拍卖台还占着时也停在这一格：清算的第一块地排在队列里，收尾写早了它就没人来拍。
+  // 台子自己会交回回合（哪怕整条队列都开不成），这里只负责别抢在它前面收摊。
   const auction = w.tryRes(Auction);
-  const parked = auction?.holdsTurn() === true;
-  if (parked) auction!.parkedForLanding = true;
-  const held = w.res(PendingDecision).active() !== undefined || w.res(PassiveGate).holdsTurn() || parked;
+  const held =
+    w.res(PendingDecision).active() !== undefined ||
+    w.res(PassiveGate).holdsTurn() ||
+    (auction?.holdsTurn() ?? false);
   setPhase(w, held ? 'WaitDecision' : 'TurnEnd');
 };
 

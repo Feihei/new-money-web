@@ -5,12 +5,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { App } from '../src/core/ecs/app';
+import { App, SystemRuntime } from '../src/core/ecs/app';
 import type { Entity } from '../src/core/ecs/world';
 import { ActiveBoard } from '../src/core/game/active';
 import {
   Auction,
   OPEN_DENY_LABEL,
+  auctionHoldSystem,
   bidAllowed,
   canOpen,
   closeIfDone,
@@ -26,7 +27,7 @@ import { gainCard } from '../src/core/game/hand';
 import { BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
 import { Msg } from '../src/core/game/msgs';
 import { Detention, Wallet } from '../src/core/game/player';
-import { phase } from '../src/core/game/phase';
+import { TurnPhase, phase, setPhase } from '../src/core/game/phase';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
 import { Ledger } from '../src/core/game/settle';
@@ -334,6 +335,41 @@ describe('拍卖台：破产变卖', () => {
     step(g);
     expect(auctionOf(g).liquidation).toEqual([]);
     expect(auctionOf(g).lot).toBeNull();
+  });
+});
+
+describe('拍卖台：整条队列开不成', () => {
+  it('许下的那一槌开不成：回合交回掷骰前，不留在 WaitDecision', () => {
+    const g = makeGame();
+    atWaitRoll(g);
+    const p1 = g.players[1]!;
+    own(g, 0, playerId(g, p1));
+    const auction = auctionOf(g);
+    // 许下时还是别人的地，开槌前转到了开槌人手里 —— 这一刻「自己的地」拍不成
+    auction.requested = { land: 0, gavel: { kind: 'Card', founder: p1 } };
+    setPhase(g.app.world, 'WaitDecision');
+
+    auctionHoldSystem(g.app.world, new SystemRuntime(g.app.world));
+
+    expect(auction.lot).toBeNull();
+    expect(auction.requested).toBeNull();
+    expect(g.app.world.state(TurnPhase).pending).toBe('WaitRoll');
+  });
+
+  it('清算整队都没人可出价：回合交到收尾，不留在 WaitDecision', () => {
+    const g = makeGame();
+    atWaitRoll(g);
+    // 全场都被关着 → 没有第二个人可以出价，清算的每一块都开不成
+    for (const p of g.players) g.app.world.set(p, new Detention('Jail', { kind: 'Turns', n: 2 }));
+    const auction = auctionOf(g);
+    auction.standby.push({ land: 0, gavel: { kind: 'Liquidation', dead: g.players[0]! } });
+    setPhase(g.app.world, 'WaitDecision');
+
+    auctionHoldSystem(g.app.world, new SystemRuntime(g.app.world));
+
+    expect(auction.lot).toBeNull();
+    expect(auction.standby).toHaveLength(0);
+    expect(g.app.world.state(TurnPhase).pending).toBe('TurnEnd');
   });
 });
 
