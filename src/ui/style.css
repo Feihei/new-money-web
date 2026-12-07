@@ -1005,3 +1005,191 @@ body {
   font-size: 26px;
   font-weight: 700;
 }
+
+/* ---------- 美术素材：菜单 / 选人 / 卡面 / 地点底图 ---------- */
+
+.screen.menu {
+  background-image:
+    linear-gradient(180deg, rgba(10, 12, 15, 0.62), rgba(10, 12, 15, 0.92)),
+    url('/assets/ui/bg_title.png');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.menu-logo {
+  width: min(400px, 68vw);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 8px 26px rgba(0, 0, 0, 0.55));
+}
+
+.menu-title.art-hidden {
+  display: none;
+}
+
+.setup-map {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  margin: 10px 0 4px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 50% 40%, #24303a, #141a20);
+}
+
+.setup-map-img {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  opacity: 0.92;
+}
+
+.setup-pins {
+  position: absolute;
+  inset: 0;
+}
+
+.map-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.42;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  pointer-events: none;
+}
+
+.map-pin.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.map-pin-name {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(12, 16, 20, 0.78);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 2px solid var(--line);
+  background-color: #232a33;
+  background-repeat: no-repeat;
+  display: inline-block;
+  flex: none;
+}
+
+.roster-chip .avatar {
+  width: 26px;
+  height: 26px;
+}
+
+.hand-row {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hand-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.card-thumb {
+  width: 54px;
+  height: 72px;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  flex: none;
+}
+
+.card-modal {
+  max-width: 440px;
+}
+
+.card-face {
+  display: block;
+  margin: 0 auto 12px;
+  max-height: 320px;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+
+.modal-layer.open[data-scene='bank'],
+.modal-layer.open[data-scene='jail'],
+.modal-layer.open[data-scene='hospital'],
+.modal-layer.open[data-scene='travel'],
+.modal-layer.open[data-scene='shop'] {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.modal-layer.open[data-scene='bank'] {
+  background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_bank.png');
+}
+
+.modal-layer.open[data-scene='jail'] {
+  background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_jail.png');
+}
+
+.modal-layer.open[data-scene='hospital'] {
+  background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_hospital.png');
+}
+
+.modal-layer.open[data-scene='travel'] {
+  background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_travel.png');
+}
+
+.modal-layer.open[data-scene='shop'] {
+  background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_shop.png');
+}
+
+/* 角色语音的字幕条（dialogue.json 的那一句） */
+.caption-box {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  max-width: min(620px, 70vw);
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(14, 18, 23, 0.9);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+
+.caption-box.hidden {
+  display: none;
+}
+
+.caption-name {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.caption-line {
+  color: var(--text);
+}

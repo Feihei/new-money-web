@@ -1,4 +1,5 @@
-/** P15c 玩家设置：行走速度与调试面板，单键落在 localStorage。 */
+/** P15c 玩家设置：行走速度、调试面板与三条音量总线，单键落在 localStorage。 */
+import { DEFAULT_VOLUMES, isVolumeLevel, normalizeVolumes, type Volumes } from '../audio/volumes';
 import { browserStorage, type SaveStorage } from './save';
 
 export const SETTINGS_KEY = 'new-money-web/settings/v1';
@@ -15,9 +16,14 @@ export const SPEED_STEPS: readonly { seconds: number; label: string }[] = [
 export interface Settings {
   walkStepInterval: number;
   debugPanel: boolean;
+  volumes: Volumes;
 }
 
-export const DEFAULT_SETTINGS: Settings = { walkStepInterval: 0.18, debugPanel: false };
+export const DEFAULT_SETTINGS: Settings = {
+  walkStepInterval: 0.18,
+  debugPanel: false,
+  volumes: { ...DEFAULT_VOLUMES },
+};
 
 /** 只认识的键：缺一格用默认值，坏值也只用默认值填那一格。 */
 export function normalizeSettings(raw: unknown): Settings {
@@ -26,7 +32,7 @@ export function normalizeSettings(raw: unknown): Settings {
     ? (obj.walkStepInterval as number)
     : DEFAULT_SETTINGS.walkStepInterval;
   const debug = typeof obj.debugPanel === 'boolean' ? obj.debugPanel : DEFAULT_SETTINGS.debugPanel;
-  return { walkStepInterval: speed, debugPanel: debug };
+  return { walkStepInterval: speed, debugPanel: debug, volumes: normalizeVolumes(obj.volumes) };
 }
 
 export function loadSettings(storage: SaveStorage | null = browserStorage() ?? null): Settings {
@@ -72,6 +78,19 @@ export function applyQuerySettings(settings: Settings, search: string): Settings
     const parsed = Number(rawSpeed);
     if (SPEED_STEPS.some((step) => step.seconds === parsed)) next.walkStepInterval = parsed;
   }
+
+  const volumes = { ...next.volumes };
+  let touched = false;
+  for (const bus of ['bgm', 'sfx', 'voice'] as const) {
+    const raw = params.get(bus);
+    if (raw === null) continue;
+    const parsed = Number(raw);
+    if (isVolumeLevel(parsed)) {
+      volumes[bus] = parsed;
+      touched = true;
+    }
+  }
+  if (touched) next.volumes = volumes;
   return next;
 }
 

@@ -1,9 +1,11 @@
-/** P15c 设置面板：五档行走速度与调试面板开关。 */
+/** P15c 设置面板：五档行走速度、三条音量总线与调试面板开关。 */
 import { SPEED_STEPS, type Settings } from '../app/settings';
+import { VOLUME_LABELS, type VolumeBus } from '../audio/volumes';
 import { el } from './dom';
 
 export interface SettingsCallbacks {
   onSpeed(seconds: number): void;
+  onVolume(bus: VolumeBus, level: number): void;
   onToggleDebug(): void;
   onClose(): void;
 }
@@ -43,6 +45,24 @@ export function createSettings(
         : `每格 ${settings.walkStepInterval.toFixed(2)} 秒 · 下一局开局起生效`,
     ),
   );
+
+  const volumeRows: readonly { bus: VolumeBus; label: string }[] = [
+    { bus: 'bgm', label: '背景音乐' },
+    { bus: 'sfx', label: '音效' },
+    { bus: 'voice', label: '语音' },
+  ];
+  for (const row of volumeRows) {
+    panel.appendChild(el('div', 'field-label', row.label));
+    const volumeRow = el('div', 'count-row speed-row');
+    VOLUME_LABELS.forEach((label, level) => {
+      const current = settings.volumes[row.bus] === level;
+      const btn = el('button', 'count-option', current ? `● ${label}` : label);
+      if (current) btn.classList.add('selected');
+      btn.addEventListener('click', () => cb.onVolume(row.bus, level));
+      volumeRow.appendChild(btn);
+    });
+    panel.appendChild(volumeRow);
+  }
 
   panel.appendChild(el('div', 'field-label', '调试面板（只读）'));
   const debugRow = el('div', 'settings-row');

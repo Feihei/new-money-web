@@ -1,4 +1,5 @@
 /** 对局控制器：把 core 的 ECS 世界、three.js 场景与 DOM HUD 接在同一帧里。 */
+import { AudioEngine, type BgmScene, type VoiceEvent } from '../audio/engine';
 import { App } from '../core/ecs/app';
 import type { Entity, World } from '../core/ecs/world';
 import { AtmAccess, bankLendingHalted } from '../core/game/bank';
@@ -73,6 +74,8 @@ import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { readSave, writeSave } from './save';
 import { applyQuerySettings, applyWalkSpeed, loadSettings, saveSettings, type Settings } from './settings';
 import { BoardScene } from '../render/board-scene';
+import { loadActors, loadBoardArt, spriteKeyOf, spriteUrl } from '../render/assets';
+import { loadBuildingModels } from '../render/buildings';
 import { clear, cssColor, el, money } from '../ui/dom';
 import type { MinigameView } from '../ui/minigame';
 import {
@@ -92,6 +95,7 @@ import {
   type ItemRow,
   type ItemView,
   type LotteryCell,
+  type MapPin,
   type MarketView,
 } from '../ui/screens';
 import { createSettings } from '../ui/settings';
@@ -201,6 +205,13 @@ const SAMPLE_CARDS = [
   'item_shift',
 ];
 
+const CARD_VOICE: Readonly<Partial<Record<string, VoiceEvent>>> = {
+  item_frame: 'item_frame',
+  item_turn: 'item_turn',
+  item_stay: 'item_stay',
+  item_turtle: 'item_turtle',
+};
+
 export class GameController {
   private app: App | undefined;
   private world: World | undefined;
@@ -217,12 +228,19 @@ export class GameController {
   private lastCount = 2;
   private characters: CharacterOption[] = [];
   private charactersLoaded = false;
+  private mapPins: readonly MapPin[] = [];
+  private dialogue: Record<string, Record<string, string>> = {};
+  private caption: { name: string; line: string; until: number } | null = null;
   private stockSet: StockSet | undefined;
   private holidaySet: HolidaySet | undefined;
   private fateCards: CardSet | undefined;
   private newsSet: NewsSet | undefined;  private itemCards: CardSet | undefined;
   private settings: Settings;
   private settingsNote: { text: string; failed: boolean } | null = null;
+
+  private readonly audio = new AudioEngine();
+  private readonly voicedEnter = new Set<Entity>();
+  private readonly lastCashVoice = new Map<Entity, number>();
 
   private readonly tracked: Tracked[] = [];
 
@@ -235,6 +253,25 @@ export class GameController {
     document.body.appendChild(this.tooltip);
     const search = typeof location === 'undefined' ? '' : location.search;
     this.settings = applyQuerySettings(loadSettings(), search);
+    this.audio.setLevels(this.settings.volumes);
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+    window.addEventListener('pointerover', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest?.('button') as HTMLButtonElement | null;
+      if (btn && !btn.disabled) this.audio.playSfx('ui_hover');
+    });
+    document.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest?.('button') as HTMLButtonElement | null;
+      if (!btn) return;
+      if (this.audio.voiceBusy) this.audio.skipVoice();
+      const text = btn.textContent ?? '';
+      if (/取消|返回|放弃|关闭/.test(text)) this.audio.playSfx('ui_cancel');
+      else if (btn.classList.contains('primary') || /确认|买|开始|收下|^是$/.test(text)) {
+        this.audio.playSfx('ui_confirm');
+      } else this.audio.playSfx('ui_click');
+    });
+    document.addEventListener('visibilitychange', () => this.audio.setHidden(document.hidden));
     canvas.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
     canvas.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'));
     canvas.addEventListener('click', () => this.onCanvasClick());
@@ -315,6 +352,12 @@ export class GameController {
           this.persistSettings();
           this.renderSettings();
         },
+        onVolume: (bus, level) => {
+          this.settings = { ...this.settings, volumes: { ...this.settings.volumes, [bus]: level } };
+          this.audio.setLevels(this.settings.volumes);
+          this.persistSettings();
+          this.renderSettings();
+        },
         onToggleDebug: () => {
           this.settings = { ...this.settings, debugPanel: !this.settings.debugPanel };
           this.persistSettings();
@@ -366,7 +409,7 @@ export class GameController {
         },
         file.snapshot,
       );
-      this.enterGame(
+      await this.enterGame(
         app,
         board,
         file.boardId,
@@ -390,10 +433,12 @@ export class GameController {
       try {
         const raw = await fetchJson<RawCharacter[]>('/assets/data/characters.json');
         this.characters = raw.map((c) => ({
+          id: c.id,
           name: c.name,
           color: cssColor(c.color.map((v) => v / 255)),
           quote: c.quote ?? '',
           gender: c.gender === 'Male' ? 'Male' : 'Female',
+          avatar: spriteKeyOf(c.name) ? spriteUrl(spriteKeyOf(c.name)!) : null,
         }));
         this.charactersLoaded = true;
       } catch (err) {
@@ -402,11 +447,21 @@ export class GameController {
       }
     }
 
+    if (!this.mapPins.length) {
+      try {
+        const raw = await fetchJson<{ pins: MapPin[] }>('/assets/data/world_map_pins.json');
+        this.mapPins = raw.pins;
+      } catch {
+        this.mapPins = [];
+      }
+    }
+
     const setup = createSetup(
       BOARD_OPTIONS,
       this.characters,
       (result) => void this.startGame(result.boardId, result.playerCount, setup),
       () => this.showMenu(),
+      this.mapPins,
     );
     if (error) setup.setError(error);
     this.mount(setup.root);
@@ -452,6 +507,15 @@ export class GameController {
       if (errs.length > 0) throw new Error(`新闻池校验失败：${errs.slice(0, 3).join('；')}`);
       this.newsSet = set;
     }
+    if (Object.keys(this.dialogue).length === 0) {
+      try {
+        this.dialogue = await fetchJson<Record<string, Record<string, string>>>(
+          '/assets/data/dialogue.json',
+        );
+      } catch {
+        this.dialogue = {};
+      }
+    }
   }
 
   private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
@@ -480,7 +544,7 @@ export class GameController {
       });
 
       const label = BOARD_OPTIONS.find((b) => b.id === boardId)?.label ?? board.name;
-      this.enterGame(app, board, boardId, playerCount, handles, `进入「${label}」· ${playerCount} 人对局`);
+      await this.enterGame(app, board, boardId, playerCount, handles, `进入「${label}」· ${playerCount} 人对局`);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
       ui?.setError(`开局失败：${text}`);
@@ -491,14 +555,14 @@ export class GameController {
   }
 
   /** 新局与读档共用的一段：接好场景、HUD 与控制器指针。 */
-  private enterGame(
+  private async enterGame(
     app: App,
     board: BoardDef,
     boardId: string,
     playerCount: number,
     handles: GameHandles,
     firstLine: string,
-  ): void {
+  ): Promise<void> {
     this.app = app;
     this.world = app.world;
     // AI 的墙钟节奏只在这里给：core 默认 0（无头测试即时）
@@ -512,8 +576,16 @@ export class GameController {
     this.log = [firstLine];
     this.lastDice = null;
     this.winner = undefined;
+    this.voicedEnter.clear();
+    this.lastCashVoice.clear();
 
-    this.scene.build(board);
+    const names = handles.players.map((p) => app.world.get(p, PlayerName)?.name ?? '');
+    const [art, , buildings] = await Promise.all([
+      loadBoardArt(),
+      loadActors(names),
+      loadBuildingModels(),
+    ]);
+    this.scene.build(board, art, buildings);
     const hud = createHud({
       onRoll: () => this.requestRoll(),
       onAnswer: (action) => this.answer(action),
@@ -570,6 +642,7 @@ export class GameController {
     this.handles = undefined;
     this.hud = undefined;
     this.human = undefined;
+    this.caption = null;
     this.visualTiles.clear();
     this.scene.clearBoard();
     this.tooltip.classList.add('hidden');
@@ -593,7 +666,44 @@ export class GameController {
       const hud = this.hud;
       if (hud) hud.update(this.hudState());
     }
+    this.audio.setScene(this.audioScene());
     this.scene.render();
+  }
+
+  private audioScene(): BgmScene {
+    const world = this.world;
+    if (!world) return { kind: 'menu' };
+    if (this.winner !== undefined) return { kind: 'win' };
+    const kind = world.res(PendingDecision).active()?.[1].kind;
+    switch (kind) {
+      case 'BankTeller':
+        return { kind: 'event', track: 'market' };
+      case 'Lottery':
+        return { kind: 'event', track: 'fortune' };
+      case 'Minigame':
+        return { kind: 'event', track: 'fiesta' };
+      case 'Auction':
+        return { kind: 'event', track: 'chase' };
+      case 'MagicSpell':
+        return { kind: 'event', track: 'night' };
+      default:
+        return { kind: 'world' };
+    }
+  }
+
+  private voiceIdOf(e: Entity | undefined): string | null {
+    if (e === undefined) return null;
+    const name = this.nameOf(e);
+    return this.characters.find((c) => c.name === name)?.id ?? null;
+  }
+
+  private voiceOfPlayer(e: Entity | undefined, event: VoiceEvent): void {
+    const id = this.voiceIdOf(e);
+    this.audio.say(id, event);
+    const line = id === null ? undefined : this.dialogue[id]?.[event];
+    if (line !== undefined && e !== undefined) {
+      this.caption = { name: this.nameOf(e), line, until: performance.now() + 4200 };
+    }
   }
 
   private requestRoll(): void {
@@ -705,6 +815,7 @@ export class GameController {
   }
 
   private onCanvasClick(): void {
+    if (this.audio.voiceBusy) this.audio.skipVoice();
     const world = this.world;
     const handles = this.handles;
     if (!world || !handles) return;
@@ -754,7 +865,7 @@ export class GameController {
     this.tooltip.style.top = `${y}px`;
   }
 
-  private landStates(): { id: number; ownerColor: string | null; level: number; landType: string }[] {
+  private landStates(): { id: number; ownerColor: string | null; level: number; landType: string; propKey: string | null }[] {
     const world = this.world;
     const board = this.board;
     if (!world || !board) return [];
@@ -762,16 +873,19 @@ export class GameController {
     return board.lands.map((land) => {
       const view = ledger.view(land.id);
       const owner = view?.owner ?? null;
+      const holder = owner === null ? undefined : ledger.holder(owner);
+      const ownerName = holder === undefined ? '' : (world.get(holder, PlayerName)?.name ?? '');
       return {
         id: land.id,
-        ownerColor: owner === null ? null : playerCssColor(world, ledger.holder(owner)),
+        ownerColor: holder === undefined ? null : playerCssColor(world, holder),
         level: view?.level ?? 0,
         landType: land.landType,
+        propKey: owner === null ? null : spriteKeyOf(ownerName),
       };
     });
   }
 
-  private playerStates(): { id: number; tile: number; color: string; current: boolean }[] {
+  private playerStates(): { id: number; tile: number; color: string; current: boolean; name: string }[] {
     const world = this.world;
     const handles = this.handles;
     if (!world || !handles) return [];
@@ -784,6 +898,7 @@ export class GameController {
           tile: this.visualTiles.get(p) ?? world.get(p, TokenPosition)?.tile ?? 0,
           color: color ? cssColor(color.rgb) : '#ffffff',
           current: p === current,
+          name: world.get(p, PlayerName)?.name ?? '',
         };
       })
       .concat(
@@ -795,6 +910,7 @@ export class GameController {
             tile: world.get(p, TokenPosition)?.tile ?? 0,
             color: color ? cssColor(color.rgb) : '#cccccc',
             current: p === current,
+            name: world.get(p, PlayerName)?.name ?? '',
           };
         }),
       );
@@ -912,6 +1028,10 @@ export class GameController {
       saveWhy: saveDeny === undefined ? null : SAVE_DENY_LABEL[saveDeny],
       debug: this.settings.debugPanel ? this.debugLines(world, handles) : null,
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
+      caption:
+        this.caption !== null && performance.now() < this.caption.until
+          ? { name: this.caption.name, line: this.caption.line }
+          : null,
     };
   }
 
@@ -1359,9 +1479,9 @@ export class GameController {
     // 游乐场由整屏小游戏接管（`arcadeView`），不弹模态
     if (about.kind === 'Minigame') return null;
     if (about.kind === 'Card' && about.card) {
-      return { kind: 'Card', text: `${about.card.title}：${about.card.desc}` };
+      return { kind: 'Card', text: `${about.card.title}：${about.card.desc}`, card: about.card.id };
     }
-    return { kind: 'Card', text: '落格结算完成' };
+    return { kind: 'Card', text: '落格结算完成', card: null };
   }
 
   private winnerName(): string | null {
@@ -1373,19 +1493,40 @@ export class GameController {
     const add = <T>(type: { name: string }, fn: (msg: T) => void): void => {
       this.tracked.push({ type: type as { name: string }, cursor: 0, fn: fn as (msg: unknown) => void });
     };
-    add(Msg.TurnStarted, (m: { player: Entity }) => this.pushLog(`轮到 ${this.nameOf(m.player)}`));
+    add(Msg.TurnStarted, (m: { player: Entity }) => {
+      this.pushLog(`轮到 ${this.nameOf(m.player)}`);
+      if (!this.voicedEnter.has(m.player)) {
+        this.voicedEnter.add(m.player);
+        this.voiceOfPlayer(m.player, 'enter');
+      }
+    });
     add(Msg.DiceRolled, (m: { player: Entity; dice: number; faces: number[]; steps: number }) => {
       this.lastDice = { faces: m.faces.slice(0, m.dice), steps: m.steps };
       this.pushLog(`${this.nameOf(m.player)} 掷出 ${m.faces.slice(0, m.dice).join(' + ')} = ${m.steps}`);
+      this.audio.playSfx('dice_roll');
+    });
+    add(Msg.CashChanged, (m: { player: Entity; delta: number; balance: number }) => {
+      if (m.delta > 0) this.audio.playSfx('coin_gain');
+      else if (m.delta < 0) this.audio.playSfx('coin_loss');
+      const price = this.world?.tryRes(GameSession)?.priceIndex ?? 1;
+      const about = this.world?.res(PendingDecision).active()?.[1].kind;
+      if (about === 'Buy' || about === 'Upgrade') return;
+      if (Math.abs(m.delta) < 2000 * price) return;
+      const now = Date.now();
+      if (now - (this.lastCashVoice.get(m.player) ?? 0) < 6000) return;
+      this.lastCashVoice.set(m.player, now);
+      this.voiceOfPlayer(m.player, m.delta > 0 ? 'cash_big_gain' : 'cash_big_loss');
     });
     add(Msg.TileStepped, (m: { player: Entity; tile: number }) => this.visualTiles.set(m.player, m.tile));
     add(Msg.PlayerArrived, (m: { player: Entity; to: number }) => this.visualTiles.set(m.player, m.to));
-    add(Msg.LandBought, (m: { player: Entity; land: number; price: number }) =>
-      this.pushLog(`${this.nameOf(m.player)} 买下「${this.landName(m.land)}」${money(m.price)}`),
-    );
-    add(Msg.LandUpgraded, (m: { player: Entity; land: number; newLevel: number }) =>
-      this.pushLog(`${this.nameOf(m.player)} 加盖「${this.landName(m.land)}」→ ${levelLabel(m.newLevel)}`),
-    );
+    add(Msg.LandBought, (m: { player: Entity; land: number; price: number }) => {
+      this.pushLog(`${this.nameOf(m.player)} 买下「${this.landName(m.land)}」${money(m.price)}`);
+      this.audio.playSfx('land_place');
+    });
+    add(Msg.LandUpgraded, (m: { player: Entity; land: number; newLevel: number }) => {
+      this.pushLog(`${this.nameOf(m.player)} 加盖「${this.landName(m.land)}」→ ${levelLabel(m.newLevel)}`);
+      this.audio.playSfx('land_place');
+    });
     add(Msg.RentDue, (m: { payer: Entity; owner: Entity; land: number; amount: number }) =>
       this.pushLog(`${this.nameOf(m.payer)} 付给 ${this.nameOf(m.owner)} 租金 ${money(m.amount)}`),
     );
@@ -1440,10 +1581,15 @@ export class GameController {
     add(Msg.RemoteBuildOffered, (m: { player: Entity; label: string }) =>
       this.pushLog(`${this.nameOf(m.player)} 走进「${m.label}」的升级柜台`),
     );
-    add(Msg.PlayerBankrupt, (m: { player: Entity }) => this.pushLog(`${this.nameOf(m.player)} 破产出局`));
+    add(Msg.PlayerBankrupt, (m: { player: Entity }) => {
+      this.pushLog(`${this.nameOf(m.player)} 破产出局`);
+      this.audio.playSfx('bankrupt');
+      this.voiceOfPlayer(m.player, 'bankrupt');
+    });
     add(Msg.GameOver, (m: { winner: Entity | null }) => {
       this.winner = m.winner;
       this.pushLog(`对局结束：${m.winner === null ? '无人' : this.nameOf(m.winner)} 获胜`);
+      if (m.winner !== null) this.voiceOfPlayer(m.winner, 'win');
     });
     add(Msg.StaySkipped, (m: { player: Entity; turnsLeft: number }) =>
       this.pushLog(`${this.nameOf(m.player)} 停留（剩 ${m.turnsLeft} 回合）`),
@@ -1512,9 +1658,10 @@ export class GameController {
         `${this.nameOf(m.player)} 点券 ${m.delta >= 0 ? '+' : ''}${m.delta}（共 ${m.balance}）`,
       ),
     );
-    add(Msg.CardDrawn, (m: { player: Entity; card: { id: string; title: string; desc: string } }) =>
-      this.pushLog(`${this.nameOf(m.player)} 抽到「${m.card.title}」— ${m.card.desc}`),
-    );
+    add(Msg.CardDrawn, (m: { player: Entity; card: { id: string; title: string; desc: string } }) => {
+      this.pushLog(`${this.nameOf(m.player)} 抽到「${m.card.title}」— ${m.card.desc}`);
+      this.audio.playSfx('fate');
+    });
     add(Msg.CardGained, (m: { player: Entity; card: { title: string }; pushedOut: { title: string } | null }) =>
       this.pushLog(
         `${this.nameOf(m.player)} 拿到「${m.card.title}」${m.pushedOut ? `（挤掉「${m.pushedOut.title}」）` : ''}`,
@@ -1523,13 +1670,23 @@ export class GameController {
     add(Msg.CardLost, (m: { player: Entity; card: { title: string }; by: keyof typeof GOD_LABEL }) =>
       this.pushLog(`${GOD_LABEL[m.by]}弄走了 ${this.nameOf(m.player)} 的「${m.card.title}」`),
     );
-    add(Msg.CardPlayed, (m: { player: Entity; victim: Entity; card: { title: string } }) =>
+    add(Msg.CardPlayed, (m: { player: Entity; victim: Entity; card: { id: string; title: string } }) => {
       this.pushLog(
         m.player === m.victim
           ? `${this.nameOf(m.player)} 使用了「${m.card.title}」`
           : `${this.nameOf(m.player)} 对 ${this.nameOf(m.victim)} 使用了「${m.card.title}」`,
-      ),
-    );
+      );
+      this.audio.playSfx('card_play');
+      const event = CARD_VOICE[m.card.id];
+      if (event) this.voiceOfPlayer(m.player, event);
+      if (m.card.id === 'item_frame' && m.victim !== m.player) {
+        this.voiceOfPlayer(m.victim, 'framed');
+      }
+    });
+    add(Msg.ItemPlaced, (m: { player: Entity; item: ItemKind; tile: number }) => {
+      this.audio.playSfx('item_place');
+      if (m.item === 'Mine') this.voiceOfPlayer(m.player, 'mine');
+    });
     add(
       Msg.AuctionStarted,
       (m: { land: number; by: Entity | null; opening: number; bidders: number }) =>
@@ -1593,9 +1750,11 @@ export class GameController {
           `${this.nameOf(m.from)} 把「${PASSIVE_ROW_LABEL[m.event]}」嫁祸给 ${this.nameOf(m.to)}`,
         ),
     );
-    add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) =>
-      this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`),
-    );
+    add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) => {
+      this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`);
+      this.audio.playSfx('jail');
+      this.voiceOfPlayer(m.player, 'detained');
+    });
     add(Msg.PlayerBailed, (m: { player: Entity; by: Entity; place: DetentionPlace; points: number }) =>
       this.pushLog(
         `${this.nameOf(m.by)} 花 ${m.points} 点券从${PLACE_LABEL[m.place]}保释了 ${this.nameOf(m.player)}`,

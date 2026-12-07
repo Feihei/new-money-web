@@ -14,10 +14,19 @@ export interface BoardOption {
 }
 
 export interface CharacterOption {
+  id: string;
   name: string;
   color: string;
   quote: string;
   gender: GenderName;
+  /** 待机横条（8 格）的地址；没有脸的角色为 `null`。 */
+  avatar: string | null;
+}
+
+/** 世界地图上的一个落点：`chip` 是头像徽标在图上的像素坐标（1536×768）。 */
+export interface MapPin {
+  id: string;
+  chip: [number, number];
 }
 
 export interface SetupResult {
@@ -160,7 +169,7 @@ export type HudModal =
       targets: { player: number; name: string; cost: number }[];
     }
   | { kind: 'Lottery'; pot: number; lastDraw: number | null; price: number; cash: number; rows: LotteryCell[] }
-  | { kind: 'Card'; text: string }
+  | { kind: 'Card'; text: string; card: string | null }
   | {
       kind: 'Passive';
       title: string;
@@ -240,6 +249,8 @@ export interface HudState {
   /** 调试面板的只读行；`null` = 关着。 */
   debug: string[] | null;
   over: { winner: string | null } | null;
+  /** 正在说的那句台词（角色语音的字幕）；没有就是 `null`。 */
+  caption: { name: string; line: string } | null;
 }
 
 export interface HudCallbacks {
@@ -272,7 +283,13 @@ export function createMenu(
 ): HTMLElement {
   const root = el('div', 'screen menu');
   const card = el('div', 'menu-card');
-  card.appendChild(el('div', 'menu-title', '暴富'));
+  const logo = el('img', 'menu-logo');
+  logo.src = '/assets/ui/logo_title.png';
+  logo.alt = '暴富';
+  const title = el('div', 'menu-title', '暴富');
+  logo.addEventListener('load', () => title.classList.add('art-hidden'));
+  logo.addEventListener('error', () => logo.remove());
+  card.append(logo, title);
   card.appendChild(el('div', 'menu-sub', 'Web 移植版 · 垂直切片'));
   if (notice) card.appendChild(el('div', 'menu-note', notice));
 
@@ -301,6 +318,7 @@ export function createSetup(
   characters: readonly CharacterOption[],
   onStart: (result: SetupResult) => void,
   onBack: () => void,
+  pins: readonly MapPin[] = [],
 ): { root: HTMLElement; setBusy(busy: boolean): void; setError(text: string): void } {
   let boardId = boards[0]?.id ?? 'prototype';
   let playerCount = 2;
@@ -308,6 +326,16 @@ export function createSetup(
   const root = el('div', 'screen setup');
   const panel = el('div', 'setup-panel');
   panel.appendChild(el('div', 'panel-title', '对局设置'));
+
+  const map = el('div', 'setup-map');
+  const mapImg = el('img', 'setup-map-img');
+  mapImg.src = '/assets/ui/world_map.png';
+  mapImg.alt = '';
+  mapImg.addEventListener('error', () => mapImg.remove());
+  map.appendChild(mapImg);
+  const pinLayer = el('div', 'setup-pins');
+  map.appendChild(pinLayer);
+  panel.appendChild(map);
 
   const boardLabel = el('div', 'field-label', '地图');
   panel.appendChild(boardLabel);
@@ -356,9 +384,26 @@ export function createSetup(
   function refresh(): void {
     for (const { btn, id } of boardButtons) btn.classList.toggle('selected', id === boardId);
     for (const { btn, n } of countButtons) btn.classList.toggle('selected', n === playerCount);
+
+    const picked = new Set(characters.slice(0, playerCount).map((c) => c.id));
+    clear(pinLayer);
+    for (const c of characters) {
+      const pin = pins.find((p) => p.id === c.id);
+      if (!pin) continue;
+      const chip = el('div', picked.has(c.id) ? 'map-pin on' : 'map-pin');
+      chip.style.left = `${(pin.chip[0] / 1536) * 100}%`;
+      chip.style.top = `${(pin.chip[1] / 768) * 100}%`;
+      chip.style.borderColor = c.color;
+      chip.appendChild(avatarNode(c));
+      chip.appendChild(el('span', 'map-pin-name', c.name));
+      chip.title = `${c.name} · ${c.quote}`;
+      pinLayer.appendChild(chip);
+    }
+
     clear(roster);
     characters.slice(0, playerCount).forEach((c, i) => {
       const chip = el('div', 'roster-chip');
+      chip.appendChild(avatarNode(c));
       const dot = el('span', 'dot');
       dot.style.background = c.color;
       chip.appendChild(dot);
@@ -417,6 +462,12 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   rollBtn.addEventListener('click', () => cb.onRoll());
   toolbar.append(diceBox, rollBtn, hint);
   root.appendChild(toolbar);
+
+  const captionBox = el('div', 'caption-box hidden');
+  const captionName = el('span', 'caption-name');
+  const captionLine = el('span', 'caption-line');
+  captionBox.append(captionName, captionLine);
+  root.appendChild(captionBox);
 
   // ---- 证券（常驻浮层）----
   let marketOpen = true;
@@ -524,11 +575,16 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     clear(handRows);
     for (const row of view.rows) {
       const box = el('div', 'hand-row');
+      const face = el('img', 'card-thumb');
+      face.src = `/assets/cards/${row.id}.png`;
+      face.alt = '';
+      face.addEventListener('error', () => face.remove());
+      const body = el('div', 'hand-body');
       const head = el('div', 'hand-title-row');
       head.appendChild(el('span', 'hand-title', row.title));
       head.appendChild(el('span', 'hand-aim', row.aim));
-      box.appendChild(head);
-      box.appendChild(el('div', 'hand-desc', row.desc));
+      body.appendChild(head);
+      body.appendChild(el('div', 'hand-desc', row.desc));
       const ops = el('div', 'hand-ops');
       for (const b of row.buttons) {
         const btn = el('button', 'btn tiny', b.label);
@@ -538,7 +594,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         ops.appendChild(btn);
         if (b.hint) ops.appendChild(el('span', 'hand-hint', b.hint));
       }
-      box.appendChild(ops);
+      body.appendChild(ops);
+      box.append(face, body);
       handRows.appendChild(box);
     }
     handNote.textContent = view.note;
@@ -697,6 +754,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   function renderModal(modal: HudModal | null): void {
     clear(modalLayer);
     modalLayer.classList.toggle('open', modal !== null);
+    modalLayer.dataset.scene = modal === null ? '' : sceneOf(modal);
     if (!modal) return;
     const cardEl = el('div', 'modal-card');
     if (modal.kind === 'Buy') {
@@ -954,6 +1012,14 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       actions.appendChild(done);
       cardEl.appendChild(actions);
     } else {
+      cardEl.classList.add('card-modal');
+      if (modal.card) {
+        const face = el('img', 'card-face');
+        face.src = `/assets/cards/${modal.card}.png`;
+        face.alt = '';
+        face.addEventListener('error', () => face.remove());
+        cardEl.appendChild(face);
+      }
       cardEl.appendChild(el('div', 'modal-title', '通知'));
       cardEl.appendChild(el('div', 'modal-land', modal.text));
       const actions = el('div', 'modal-actions');
@@ -1014,6 +1080,13 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     rollBtn.textContent = state.rollLabel;
     hint.textContent = state.hint;
 
+    const cap = state.caption;
+    captionBox.classList.toggle('hidden', cap === null);
+    if (cap) {
+      captionName.textContent = cap.name;
+      captionLine.textContent = cap.line;
+    }
+
     const msig = state.modal ? JSON.stringify(state.modal) : '';
     if (msig !== modalSig) {
       modalSig = msig;
@@ -1053,8 +1126,35 @@ function row(label: string, value: string): HTMLElement {
   return r;
 }
 
+/** 模态背后的地点底图键；没有对应素材的模态返回空串（保持素色遮罩）。 */
+function sceneOf(modal: HudModal): string {
+  switch (modal.kind) {
+    case 'Bank':
+      return 'bank';
+    case 'Lottery':
+    case 'Auction':
+      return 'shop';
+    case 'Bail':
+      return modal.place === '医院' ? 'hospital' : modal.place === '国外' ? 'travel' : 'jail';
+    default:
+      return '';
+  }
+}
+
 function nz(text: string | null, fallback: string): string {
   return text ?? fallback;
+}
+
+/** 头像：待机横条的第一格（8 格铺满一条，按背景缩放取最左一格）。 */
+function avatarNode(c: CharacterOption): HTMLElement {
+  const node = el('span', 'avatar');
+  node.style.borderColor = c.color;
+  if (c.avatar) {
+    node.style.backgroundImage = `url("${c.avatar}")`;
+    node.style.backgroundSize = '800% 100%';
+    node.style.backgroundPosition = '0% 0%';
+  }
+  return node;
 }
 
 /** 金额输入框读一个正整数；空、NaN、非正一律当 0（按钮随之灰掉）。 */

@@ -4,3 +4,9 @@ dist/
 .tmp/
 tools/oracle-rng/target/
 .trae-html-share-packages/
+.screenshots/
+
+*.png
+*.webp
+*.ogg
+*.glb

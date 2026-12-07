@@ -7,6 +7,10 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error('index.html 缺少 #
 if (!root) throw new Error('index.html 缺少 #ui-root');
 
 const scene = new BoardScene(canvas);
+if (import.meta.env.DEV) {
+  // 开发用只读把手：核对场景里到底挂上了哪些素材（构建产物里没有这一段）。
+  (window as unknown as Record<string, unknown>).__nmScene = scene;
+}
 const controller = new GameController(scene, root, canvas);
 controller.showMenu();
 

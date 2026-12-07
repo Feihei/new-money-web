@@ -2,6 +2,16 @@
 import * as THREE from 'three';
 import type { BoardDef, TileDef, TileKind } from '../core/game/board';
 import type { BuildingKind } from '../core/game/board';
+import {
+  actorArtOfKey,
+  sheetFrame,
+  spriteKeyOf,
+  SPRITE_FRAMES,
+  type ActorArt,
+  type BoardArt,
+} from './assets';
+import { markShared, setForLand, type BuildingModels, type BuildingSet } from './buildings';
+import { chalkFrameTexture, grassTexture, iconTexture, roadTexture } from './procedural';
 
 const TILE_COLORS: Record<TileKind, number> = {
   property: 0x46584a,
@@ -53,11 +63,16 @@ const FACILITY_LABEL: Record<BuildingKind, string> = {
   park: '公园',
 };
 
+const TOKEN_SPRITE_H = 1.5;
+const TOKEN_FEET_Y = 0.16;
+
 export interface SceneLandState {
   id: number;
   ownerColor: string | null;
   level: number;
   landType: string;
+  /** 空地归属标志物的素材键；`null` = 没主或没有这件道具。 */
+  propKey: string | null;
 }
 
 export interface ScenePlayerState {
@@ -65,6 +80,8 @@ export interface ScenePlayerState {
   tile: number;
   color: string;
   current: boolean;
+  /** 角色表里的诨名：决定用哪张待机横条。 */
+  name: string;
 }
 
 /** 路上的一件放置物；`kind` 是规则层的种类名，`label` 是给人看的那两个字。 */
@@ -92,22 +109,58 @@ export interface HoverInfo {
 }
 
 interface TokenView {
-  mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
+  root: THREE.Group;
+  disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+  sprite: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null;
+  body: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null;
   current: THREE.Vector3;
   target: THREE.Vector3;
+  clock: number;
+  frame: number;
+  facing: number;
+}
+
+interface BuildingView {
+  root: THREE.Group;
+  /** 下标 = 等级 − 1；只露当前那一栋。 */
+  variants: THREE.Group[];
 }
 
 interface LandView {
   base: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
   tower: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  roof: THREE.Mesh<THREE.ConeGeometry, THREE.MeshStandardMaterial>;
   baseColor: number;
   baseHeight: number;
   towerWidth: number;
+  prop: THREE.Group | null;
+  propKey: string | null;
+  propEdge: THREE.MeshBasicMaterial | null;
+  building: BuildingView | null;
 }
 
 interface OccView {
   root: THREE.Group;
   key: string;
+}
+
+/** 拆掉一棵子树：几何、材质与贴图都放掉（贴图可能是克隆出来的那一份）。 */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    // 建筑模型与 GLTF 材质跨局共享，拆场只拆棋盘自己的东西
+    if (obj.userData.shared === true) return;
+    const mesh = obj as THREE.Mesh;
+    mesh.geometry?.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    const list = Array.isArray(mat) ? mat : mat ? [mat] : [];
+    for (const m of list) {
+      const map = (m as THREE.MeshBasicMaterial).map;
+      map?.dispose();
+      m.dispose();
+    }
+    const sprite = obj as THREE.Sprite;
+    if (sprite.isSprite) sprite.material.map?.dispose();
+  });
 }
 
 function labelSprite(text: string): THREE.Sprite {
@@ -153,6 +206,8 @@ export class BoardScene {
   private readonly pickTargets: THREE.Object3D[] = [];
   private readonly ring: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   private board: BoardDef | undefined;
+  private art: BoardArt | null = null;
+  private models: BuildingModels | null = null;
   private span = 20;
   private hovered: THREE.Object3D | null = null;
   private hoverInfo: HoverInfo | null = null;
@@ -182,7 +237,7 @@ export class BoardScene {
     this.scene.add(sun);
 
     this.ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.46, 0.06, 10, 32),
+      new THREE.TorusGeometry(0.4, 0.045, 10, 32),
       new THREE.MeshBasicMaterial({ color: 0xf0b429 }),
     );
     this.ring.rotation.x = Math.PI / 2;
@@ -215,15 +270,7 @@ export class BoardScene {
   private clearGroup(): void {
     for (const child of [...this.group.children]) {
       this.group.remove(child);
-      child.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        mesh.geometry?.dispose();
-        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat?.dispose();
-        const sprite = obj as THREE.Sprite;
-        if (sprite.isSprite) sprite.material.map?.dispose();
-      });
+      disposeTree(child);
     }
     this.landViews.clear();
     this.tokenViews.clear();
@@ -235,20 +282,29 @@ export class BoardScene {
     this.ring.visible = false;
   }
 
-  build(board: BoardDef): void {
+  build(board: BoardDef, art: BoardArt | null = null, models: BuildingModels | null = null): void {
     this.clearGroup();
     this.board = board;
+    this.art = art;
+    this.models = models;
     this.span = this.spanOf(board);
     const cell = board.cellSize;
 
+    const grass = art?.grass ? art.grass.clone() : grassTexture();
+    grass.wrapS = THREE.RepeatWrapping;
+    grass.wrapT = THREE.RepeatWrapping;
+    grass.repeat.set(board.gridCols, board.gridRows);
+    grass.needsUpdate = true;
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(board.gridCols * cell + 2, board.gridRows * cell + 2),
-      new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.95 }),
+      new THREE.MeshStandardMaterial({ map: grass, color: 0xffffff, roughness: 0.95 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(((board.gridCols - 1) * cell) / 2, -0.12, ((board.gridRows - 1) * cell) / 2);
     ground.receiveShadow = true;
     this.group.add(ground);
+
+    this.addRoadNetwork(board, cell);
 
     const slabGeo = new THREE.BoxGeometry(cell * 0.92, 0.14, cell * 0.92);
     for (const tile of board.tiles) {
@@ -258,7 +314,13 @@ export class BoardScene {
 
     for (const land of board.lands) {
       const w = land.size * cell * 0.94;
-      const baseColor = land.landType === 'commercial' ? 0x3d5a5a : 0x4a5c3f;
+      const baseColor = this.art
+        ? land.landType === 'commercial'
+          ? 0xcfd3c4
+          : 0xd6d2bc
+        : land.landType === 'commercial'
+          ? 0x3d5a5a
+          : 0x4a5c3f;
       const base = new THREE.Mesh(
         new THREE.BoxGeometry(w, 0.16, w),
         new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.9 }),
@@ -271,6 +333,24 @@ export class BoardScene {
       base.userData = { landId: land.id };
       this.group.add(base);
       this.pickTargets.push(base);
+
+      if (this.art?.plate) {
+        const sheet = new THREE.Mesh(
+          new THREE.PlaneGeometry(w * 0.99, w * 0.99),
+          new THREE.MeshBasicMaterial({
+            map: this.art.plate,
+            transparent: true,
+            depthWrite: false,
+            toneMapped: false,
+          }),
+        );
+        sheet.rotation.x = -Math.PI / 2;
+        sheet.position.set(cx, 0.082, cz);
+        sheet.renderOrder = 0;
+        this.group.add(sheet);
+      }
+
+      this.addChalkFrame(cx, cz, w, land.size);
 
       const baseHeight = 0.5;
       const towerWidth = w * 0.62;
@@ -285,7 +365,31 @@ export class BoardScene {
       this.group.add(tower);
       this.pickTargets.push(tower);
 
-      this.landViews.set(land.id, { base, tower, baseColor, baseHeight, towerWidth });
+      const roof = new THREE.Mesh(
+        new THREE.ConeGeometry(towerWidth * 0.74, 0.44, 4),
+        new THREE.MeshStandardMaterial({ color: 0x7a4a3a, roughness: 0.85 }),
+      );
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      roof.visible = false;
+      roof.userData = { landId: land.id };
+      this.group.add(roof);
+      this.pickTargets.push(roof);
+
+      const building = this.addBuilding(land, cx, cz);
+
+      this.landViews.set(land.id, {
+        base,
+        tower,
+        roof,
+        baseColor,
+        baseHeight,
+        towerWidth,
+        prop: null,
+        propKey: null,
+        propEdge: null,
+        building,
+      });
     }
 
     const center = new THREE.Vector3(((board.gridCols - 1) * cell) / 2, 0, ((board.gridRows - 1) * cell) / 2);
@@ -293,14 +397,133 @@ export class BoardScene {
     this.camera.position.copy(center).addScaledVector(dir, Math.max(this.span * 1.6, 24));
     this.camera.lookAt(center);
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
     this.resize();
   }
 
+  /** 地块边框：有美术就用粉笔角片拼外框，没有就退回程序化虚线。 */
+  private addChalkFrame(cx: number, cz: number, w: number, cells: number): void {
+    const art = this.art;
+    if (art?.chalkCorner && cells >= 2) {
+      const q = w * 0.5;
+      const corners = [
+        [-1, -1, 0],
+        [1, -1, -Math.PI / 2],
+        [1, 1, Math.PI],
+        [-1, 1, Math.PI / 2],
+      ] as const;
+      for (const [sx, sz, angle] of corners) {
+        const piece = new THREE.Mesh(
+          new THREE.PlaneGeometry(q, q),
+          new THREE.MeshBasicMaterial({
+            map: art.chalkCorner,
+            color: 0x4a453c,
+            transparent: true,
+            depthWrite: false,
+            toneMapped: false,
+          }),
+        );
+        piece.rotation.set(-Math.PI / 2, 0, angle);
+        piece.position.set(cx + (sx * w) / 4, 0.086, cz + (sz * w) / 4);
+        piece.renderOrder = 1;
+        this.group.add(piece);
+      }
+      return;
+    }
+    const frame = new THREE.Mesh(
+      new THREE.PlaneGeometry(w * 0.99, w * 0.99),
+      new THREE.MeshBasicMaterial({
+        map: art?.chalkFrame ?? chalkFrameTexture(cells),
+        color: art?.chalkFrame ? 0x4a453c : 0xffffff,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    frame.rotation.x = -Math.PI / 2;
+    frame.position.set(cx, 0.084, cz);
+    frame.renderOrder = 1;
+    this.group.add(frame);
+  }
+
+  /** 一块地的真建筑：整套模型都克隆好、只切可见性。 */
+  private addBuilding(
+    land: { landType: string; buildingKind?: BuildingKind },
+    cx: number,
+    cz: number,
+  ): BuildingView | null {
+    const models = this.models;
+    if (!models) return null;
+    const set: BuildingSet | null = setForLand(models, land);
+    if (!set) return null;
+
+    const root = new THREE.Group();
+    root.position.set(cx, 0.09, cz);
+    this.group.add(root);
+
+    const variants: THREE.Group[] = [];
+    for (const proto of set.levels) {
+      const holder = new THREE.Group();
+      holder.rotation.x = -Math.PI / 2;
+      holder.scale.setScalar(set.scale);
+      const body = proto.clone(true);
+      markShared(body);
+      holder.add(body);
+      holder.visible = false;
+      root.add(holder);
+      variants.push(holder);
+    }
+    return { root, variants };
+  }
+
+  /** 主环与分支连成一组沥青带；地块与格子的方砖压在上面，缝里露出路面。 */
+  private addRoadNetwork(board: BoardDef, cell: number): void {
+    const links: [TileDef, TileDef][] = [];
+    for (let i = 0; i < board.tiles.length; i++) {
+      links.push([board.tiles[i]!, board.tile(i + 1)!]);
+    }
+    for (const tile of board.tiles) {
+      const branch = tile.branch;
+      if (!branch || branch.tiles.length === 0) continue;
+      links.push([tile, branch.tiles[0]!]);
+      for (let i = 0; i < branch.tiles.length - 1; i++) {
+        links.push([branch.tiles[i]!, branch.tiles[i + 1]!]);
+      }
+    }
+
+    const plain = this.art?.road
+      ? null
+      : new THREE.MeshStandardMaterial({ map: roadTexture(), color: 0xffffff, roughness: 0.98, metalness: 0 });
+    for (const [a, b] of links) {
+      const dx = (b.col - a.col) * cell;
+      const dz = (b.row - a.row) * cell;
+      const len = Math.hypot(dx, dz);
+      if (len <= 0.001) continue;
+      let material = plain;
+      if (this.art?.road) {
+        const map = this.art.road.clone();
+        map.wrapS = THREE.RepeatWrapping;
+        map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(Math.max(1, Math.round(len / cell)), 1);
+        map.needsUpdate = true;
+        material = new THREE.MeshStandardMaterial({ map, color: 0xffffff, roughness: 0.98, metalness: 0 });
+      }
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(len + cell * 0.3, 0.02, cell * 0.46), material!);
+      strip.position.set(((a.col + b.col) / 2) * cell, -0.105, ((a.row + b.row) / 2) * cell);
+      strip.rotation.y = Math.atan2(-dz, dx);
+      strip.receiveShadow = true;
+      this.group.add(strip);
+    }
+  }
+
   private addTileSlab(tile: TileDef, geo: THREE.BoxGeometry, cell: number): void {
+    const asphalt = tile.kind === 'road';
+    const art = this.art;
     const slab = new THREE.Mesh(
       geo,
       new THREE.MeshStandardMaterial({
-        color: TILE_COLORS[tile.kind],
+        color: asphalt ? (art ? 0x6d747c : 0xffffff) : art ? 0xb9b3a0 : TILE_COLORS[tile.kind],
+        map: asphalt && !art ? roadTexture() : null,
         roughness: 0.85,
         metalness: 0.05,
       }),
@@ -312,8 +535,66 @@ export class BoardScene {
     this.tileMeshes.push(slab);
     this.pickTargets.push(slab);
 
+    if (art?.plate && !asphalt) {
+      const plate = new THREE.Mesh(
+        new THREE.PlaneGeometry(cell * 0.9, cell * 0.9),
+        new THREE.MeshBasicMaterial({
+          map: art.plate,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      plate.rotation.x = -Math.PI / 2;
+      plate.position.set(tile.col * cell, 0.072, tile.row * cell);
+      plate.renderOrder = 1;
+      this.group.add(plate);
+    }
+
+    if (art?.road && asphalt) {
+      const road = new THREE.Mesh(
+        new THREE.PlaneGeometry(cell * 0.94, cell * 0.94),
+        new THREE.MeshBasicMaterial({ map: art.road, toneMapped: false }),
+      );
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(tile.col * cell, 0.071, tile.row * cell);
+      road.renderOrder = 1;
+      this.group.add(road);
+    }
+
+    const disc = art?.discs[tile.kind] ?? null;    if (disc) {
+      const icon = new THREE.Mesh(
+        new THREE.PlaneGeometry(cell * 0.88, cell * 0.88),
+        new THREE.MeshBasicMaterial({
+          map: disc,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      icon.rotation.x = -Math.PI / 2;
+      icon.position.set(tile.col * cell, 0.076, tile.row * cell);
+      icon.renderOrder = 2;
+      this.group.add(icon);
+    } else if (tile.kind !== 'property' && tile.kind !== 'road') {
+      const icon = new THREE.Mesh(
+        new THREE.PlaneGeometry(cell * 0.62, cell * 0.62),
+        new THREE.MeshBasicMaterial({
+          map: iconTexture(tile.kind),
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      icon.rotation.x = -Math.PI / 2;
+      icon.position.set(tile.col * cell, 0.078, tile.row * cell);
+      icon.renderOrder = 2;
+      this.group.add(icon);
+    }
+
     const label = labelSprite(tile.name);
-    label.position.set(tile.col * cell, 1.05, tile.row * cell);
+    label.position.set(tile.col * cell, 2.15, tile.row * cell);
+    label.scale.multiplyScalar(0.9);
     this.group.add(label);
   }
 
@@ -381,15 +662,34 @@ export class BoardScene {
       const view = this.landViews.get(state.id);
       if (!view) continue;
       const owner = state.ownerColor ? new THREE.Color(state.ownerColor) : null;
-      if (owner) view.base.material.color.copy(owner).multiplyScalar(0.5);
+      if (this.art) {
+        view.base.material.color.setHex(view.baseColor);
+        // 有楼的地靠整块地的归属色说话（模型保持原色，与参考实现的描边同一个意思）
+        if (owner) view.base.material.color.lerp(owner, view.building ? 0.35 : 0.18);
+      } else if (owner) view.base.material.color.copy(owner).multiplyScalar(0.5);
       else view.base.material.color.setHex(view.baseColor);
-      view.tower.material.color.copy(owner ?? new THREE.Color(0x707a86));
-      view.tower.visible = state.level > 0 || owner !== null;
-      const height = state.level > 0 ? view.baseHeight + state.level * 0.5 : 0.26;
-      view.tower.scale.y = height / view.baseHeight;
-      view.tower.position.y = 0.08 + height / 2;
+      if (view.building) {
+        // 有真模型：方体与纸屋顶整块收起来，按等级露一栋
+        view.tower.visible = false;
+        view.roof.visible = false;
+        const shown = Math.max(0, Math.min(state.level, view.building.variants.length));
+        view.building.root.visible = shown > 0;
+        for (let i = 0; i < view.building.variants.length; i++) {
+          view.building.variants[i]!.visible = i + 1 === shown;
+        }
+      } else {
+        view.tower.material.color.copy(owner ?? new THREE.Color(this.art ? 0xb9ab8e : 0x707a86));
+        view.tower.visible = state.level > 0 || (!this.art && owner !== null);
+        const height = state.level > 0 ? view.baseHeight + state.level * 0.5 : 0.26;
+        view.tower.scale.y = height / view.baseHeight;
+        view.tower.position.y = 0.08 + height / 2;
+        view.roof.visible = view.tower.visible;
+        view.roof.position.y = 0.08 + height + 0.22;
+      }
+      this.syncProp(view, state, owner);
     }
 
+    const screenRight = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     const perTile = new Map<number, number>();
     for (const p of players) perTile.set(p.tile, (perTile.get(p.tile) ?? 0) + 1);
     const seen = new Set<number>();
@@ -402,27 +702,36 @@ export class BoardScene {
       const base = this.worldOfTile(p.tile);
       if (!base) continue;
       const angle = count > 1 ? (slot / count) * Math.PI * 2 : 0;
-      const radius = count > 1 ? 0.32 : 0;
+      const radius = count > 1 ? 0.52 : 0;
       base.x += Math.cos(angle) * radius;
       base.z += Math.sin(angle) * radius;
-      base.y = 0.42;
 
       let token = this.tokenViews.get(p.id);
       if (!token) {
-        const mesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.3, 0.34, 0.62, 20),
-          new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.45, metalness: 0.1 }),
-        );
-        mesh.castShadow = true;
-        mesh.position.copy(base);
-        this.group.add(mesh);
-        token = { mesh, current: base.clone(), target: base.clone() };
+        token = this.createToken(p, base);
         this.tokenViews.set(p.id, token);
       }
-      token.mesh.material.color.set(p.color);
+      token.disc.material.color.set(p.color);
       token.target.copy(base);
+      const before = token.current.clone();
       token.current.lerp(token.target, Math.min(1, dt * 9));
-      token.mesh.position.copy(token.current);
+      token.root.position.copy(token.current);
+
+      const step = token.current.clone().sub(before);
+      const moving = step.lengthSq() > 1e-6;
+      if (moving && Math.abs(step.dot(screenRight)) > 0.0004) {
+        const want = step.dot(screenRight) >= 0 ? 1 : -1;
+        token.facing += (want - token.facing) * Math.min(1, dt * 12);
+      }
+      if (token.sprite) {
+        token.sprite.scale.x = TOKEN_SPRITE_H * Math.max(0.05, token.facing);
+        token.clock += dt;
+        const frame = Math.floor(token.clock * (moving ? 11 : 5)) % SPRITE_FRAMES;
+        if (frame !== token.frame) {
+          token.frame = frame;
+          token.sprite.material.map!.offset.x = frame / SPRITE_FRAMES;
+        }
+      }
       if (p.current) {
         this.ring.visible = true;
         this.ring.position.set(token.current.x, 0.1, token.current.z);
@@ -431,12 +740,118 @@ export class BoardScene {
     }
     for (const [id, token] of [...this.tokenViews]) {
       if (seen.has(id)) continue;
-      this.group.remove(token.mesh);
-      token.mesh.geometry.dispose();
-      token.mesh.material.dispose();
+      this.group.remove(token.root);
+      disposeTree(token.root);
       this.tokenViews.delete(id);
     }
     if (!players.some((p) => p.current)) this.ring.visible = false;
+  }
+
+  /** 一颗棋子：有横条就是正对镜头的立牌，没有就退回一颗纯色棋子（参考实现的球）。 */
+  private createToken(p: ScenePlayerState, at: THREE.Vector3): TokenView {
+    const root = new THREE.Group();
+    root.position.copy(at);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.32, 24),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(p.color), transparent: true, opacity: 0.9 }),
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.088;
+    disc.renderOrder = 1;
+    root.add(disc);
+
+    const key = spriteKeyOf(p.name);
+    const actor: ActorArt | null = key ? actorArtOfKey(key) : null;
+    let sprite: TokenView['sprite'] = null;
+    let body: TokenView['body'] = null;
+    if (actor) {
+      sprite = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          map: sheetFrame(actor, 0),
+          transparent: true,
+          alphaTest: 0.45,
+          toneMapped: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      sprite.scale.set(TOKEN_SPRITE_H, TOKEN_SPRITE_H, 1);
+      sprite.position.y = TOKEN_FEET_Y + TOKEN_SPRITE_H / 2;
+      sprite.quaternion.copy(this.camera.quaternion);
+      root.add(sprite);
+    } else {
+      body = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 20, 14),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(p.color), roughness: 0.45, metalness: 0.1 }),
+      );
+      body.castShadow = true;
+      body.position.y = 0.4;
+      root.add(body);
+    }
+    this.group.add(root);
+    return {
+      root,
+      disc,
+      sprite,
+      body,
+      current: at.clone(),
+      target: at.clone(),
+      clock: (p.id % SPRITE_FRAMES) / SPRITE_FRAMES,
+      frame: 0,
+      facing: 1,
+    };
+  }
+
+  /** 空地归属标志物：只在 Lv0 出现；一立楼就收起来（楼本身用归属色说话）。 */
+  private syncProp(view: LandView, state: SceneLandState, owner: THREE.Color | null): void {
+    const want = owner && state.level === 0 ? state.propKey : null;
+    if (want === view.propKey) {
+      if (view.propEdge && owner) view.propEdge.color.copy(owner);
+      return;
+    }
+    if (view.prop) {
+      this.group.remove(view.prop);
+      disposeTree(view.prop);
+    }
+    view.prop = null;
+    view.propEdge = null;
+    view.propKey = null;
+    if (!want) return;
+    const art = actorArtOfKey(want);
+    const board = this.board;
+    const land = board?.land(state.id);
+    if (!art?.propBody || !board || !land) return;
+
+    const size = land.size >= 2 ? 1.15 : 0.9;
+    const cx = (land.col + (land.size - 1) / 2) * board.cellSize;
+    const cz = (land.row + (land.size - 1) / 2) * board.cellSize;
+    const root = new THREE.Group();
+    root.position.set(cx, 0, cz);
+    root.quaternion.copy(this.camera.quaternion);
+
+    const layer = (map: THREE.Texture, tint: THREE.Color | null, order: number, z: number) => {
+      const material = new THREE.MeshBasicMaterial({
+        map,
+        transparent: true,
+        alphaTest: 0.4,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      if (tint) material.color.copy(tint);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+      mesh.scale.set(size, size, 1);
+      mesh.position.set(0, 0.1 + size / 2, z);
+      mesh.renderOrder = order;
+      root.add(mesh);
+      return mesh;
+    };
+
+    const edge = art.propEdge ? layer(art.propEdge, owner, 3, 0.012) : null;
+    layer(art.propBody, null, 4, 0);
+    view.propEdge = edge ? (edge.material as THREE.MeshBasicMaterial) : null;
+    this.group.add(root);
+    view.prop = root;
+    view.propKey = want;
   }
 
   /** 路面放置物：一格一件，按 `tile` 增量增删（种类变了就换标记）。 */
