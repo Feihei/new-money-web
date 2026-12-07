@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { TileKind } from '../core/game/board';
+import type { God } from '../core/game/gods';
 
 const ROOT = '/assets';
 
@@ -58,6 +59,36 @@ const DISC_FILE: Record<Exclude<TileKind, 'property' | 'road'>, string> = {
   news: 'news',
   magic: 'magic',
 };
+
+/** 十二位神明与五种道路放置物的立牌（`pieces/`，透明底方图）。 */
+const GOD_FILE: Record<God, string> = {
+  BigRich: 'god_bigrich',
+  SmallRich: 'god_smallrich',
+  BigFortune: 'god_bigfortune',
+  SmallFortune: 'god_smallfortune',
+  BigPoor: 'god_bigpoor',
+  SmallPoor: 'god_smallpoor',
+  BigDoom: 'god_bigdoom',
+  SmallDoom: 'god_smalldoom',
+  Angel: 'god_angel',
+  Devil: 'god_devil',
+  LandDeity: 'god_landdeity',
+  Death: 'god_death',
+};
+
+const OCC_FILE: Record<string, string> = {
+  Roadblock: 'icon_roadblock',
+  Mine: 'icon_mine',
+  TimeBomb: 'icon_timebomb',
+  Dog: 'icon_dog',
+  Chest: 'icon_chest',
+};
+
+/** 放置物的素材键：神明按位，其余按种类；没有素材时返回 `null`（退回程序化几何）。 */
+export function pieceKeyOf(kind: string, god?: God): string | null {
+  if (kind === 'God') return god ? GOD_FILE[god] : null;
+  return OCC_FILE[kind] ?? null;
+}
 
 export function spriteUrl(key: string): string {
   return `${ROOT}/sprite/${key}.png`;
@@ -123,6 +154,8 @@ export interface BoardArt {
   chalkFrame: THREE.Texture | null;
   chalkCorner: THREE.Texture | null;
   discs: Partial<Record<TileKind, THREE.Texture>>;
+  /** 神明与道路放置物立牌，键是 `pieceKeyOf` 的返回值。 */
+  pieces: Map<string, THREE.Texture>;
 }
 
 const GRASS = 'textures/road/grass.png';
@@ -133,6 +166,7 @@ const CHALK_CORNER = 'textures/board/chalk_corner.png';
 
 export async function loadBoardArt(): Promise<BoardArt> {
   const discKinds = Object.keys(DISC_FILE) as Exclude<TileKind, 'property' | 'road'>[];
+  const pieceKeys = [...Object.values(GOD_FILE), ...Object.values(OCC_FILE)];
   await loadImages([
     GRASS,
     PLATE,
@@ -140,11 +174,17 @@ export async function loadBoardArt(): Promise<BoardArt> {
     CHALK_FRAME,
     CHALK_CORNER,
     ...discKinds.map((kind) => `textures/disc/${DISC_FILE[kind]}.png`),
+    ...pieceKeys.map((key) => `pieces/${key}.png`),
   ]);
   const discs: Partial<Record<TileKind, THREE.Texture>> = {};
   for (const kind of discKinds) {
     const tex = textureOf(`textures/disc/${DISC_FILE[kind]}.png`);
     if (tex) discs[kind] = tex;
+  }
+  const pieces = new Map<string, THREE.Texture>();
+  for (const key of pieceKeys) {
+    const tex = textureOf(`pieces/${key}.png`);
+    if (tex) pieces.set(key, tex);
   }
   return {
     grass: textureOf(GRASS),
@@ -153,6 +193,7 @@ export async function loadBoardArt(): Promise<BoardArt> {
     chalkFrame: textureOf(CHALK_FRAME),
     chalkCorner: textureOf(CHALK_CORNER),
     discs,
+    pieces,
   };
 }
 

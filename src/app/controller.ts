@@ -73,7 +73,7 @@ import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { readSave, writeSave } from './save';
 import { applyQuerySettings, applyWalkSpeed, loadSettings, saveSettings, type Settings } from './settings';
-import { BoardScene } from '../render/board-scene';
+import { BoardScene, type SceneOccupancyState } from '../render/board-scene';
 import { loadActors, loadBoardArt, spriteKeyOf, spriteUrl } from '../render/assets';
 import { loadBuildingModels } from '../render/buildings';
 import { clear, cssColor, el, money } from '../ui/dom';
@@ -917,15 +917,17 @@ export class GameController {
   }
 
   /** 路面放置物（三维盘上的小图标）；宝箱拾取后自然消失。 */
-  private occupancyStates(): { tile: number; kind: string; label: string }[] {
+  private occupancyStates(): SceneOccupancyState[] {
     const world = this.world;
     if (!world) return [];
-    const out: { tile: number; kind: string; label: string }[] = [];
+    const out: SceneOccupancyState[] = [];
     for (const [, occ] of world.q1(Occupancy)) {
-      const tile = occ.tile();
-      if (tile === undefined) continue;
       const label = occ.kind === 'God' && occ.god !== undefined ? GOD_LABEL[occ.god] : OCCUPANCY_LABEL[occ.kind];
-      out.push({ tile, kind: occ.kind, label });
+      if (occ.at.kind === 'OnTile') {
+        out.push({ at: { kind: 'tile', tile: occ.at.tile }, kind: occ.kind, god: occ.god, label });
+      } else {
+        out.push({ at: { kind: 'carried', by: occ.at.by }, kind: occ.kind, label });
+      }
     }
     return out;
   }

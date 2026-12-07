@@ -2,8 +2,10 @@
 import * as THREE from 'three';
 import type { BoardDef, TileDef, TileKind } from '../core/game/board';
 import type { BuildingKind } from '../core/game/board';
+import type { God } from '../core/game/gods';
 import {
   actorArtOfKey,
+  pieceKeyOf,
   sheetFrame,
   spriteKeyOf,
   SPRITE_FRAMES,
@@ -66,6 +68,15 @@ const FACILITY_LABEL: Record<BuildingKind, string> = {
 const TOKEN_SPRITE_H = 1.5;
 const TOKEN_FEET_Y = 0.16;
 
+/** 神明立牌：一位神或一枚道具在地面上的高度与落脚点。 */
+const GOD_PIECE_H = 1.55;
+const GOD_FEET_Y = 0.1;
+const ICON_PIECE_H = 0.62;
+const ICON_FEET_Y = 0.16;
+/** 被携带的定时炸弹悬在棋子头顶（参考实现同一条锚点）。 */
+const CARRIED_LIFT = 1.72;
+const CARRIED_LABEL_Y = 0.62;
+
 export interface SceneLandState {
   id: number;
   ownerColor: string | null;
@@ -84,10 +95,16 @@ export interface ScenePlayerState {
   name: string;
 }
 
-/** 路上的一件放置物；`kind` 是规则层的种类名，`label` 是给人看的那两个字。 */
+/** 路上的一件放置物；`kind` 是规则层的种类名，`label` 是给人看的那两个字。
+ *
+ * 位置有两种：落在某一格上，或被某位玩家带着走（定时炸弹）。两者互斥，
+ * 所以 `at` 写成联合而不是两个可空字段。
+ */
 export interface SceneOccupancyState {
-  tile: number;
+  at: { kind: 'tile'; tile: number } | { kind: 'carried'; by: number };
+  /** 规则层的种类名；`God` 时 `god` 说明是哪一位。 */
   kind: string;
+  god?: God;
   label: string;
 }
 
@@ -141,6 +158,7 @@ interface LandView {
 
 interface OccView {
   root: THREE.Group;
+  /** 种类 + 神明 + 文案；变了就整枚重建。 */
   key: string;
 }
 
@@ -154,8 +172,11 @@ function disposeTree(root: THREE.Object3D): void {
     const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
     const list = Array.isArray(mat) ? mat : mat ? [mat] : [];
     for (const m of list) {
-      const map = (m as THREE.MeshBasicMaterial).map;
-      map?.dispose();
+      // 立牌贴图来自棋盘素材缓存（跨局共享），拆场只放材质与几何
+      if (m.userData?.keepMap !== true) {
+        const map = (m as THREE.MeshBasicMaterial).map;
+        map?.dispose();
+      }
       m.dispose();
     }
     const sprite = obj as THREE.Sprite;
@@ -200,7 +221,7 @@ export class BoardScene {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly tokenViews = new Map<number, TokenView>();
-  private readonly occViews = new Map<number, OccView>();
+  private readonly occViews = new Map<string, OccView>();
   private readonly landViews = new Map<number, LandView>();
   private readonly tileMeshes: THREE.Object3D[] = [];
   private readonly pickTargets: THREE.Object3D[] = [];
@@ -854,18 +875,55 @@ export class BoardScene {
     view.propKey = want;
   }
 
-  /** 路面放置物：一格一件，按 `tile` 增量增删（种类变了就换标记）。 */
+  /** 路面放置物：一格一件或被人携带，按锚点增量增删（种类变了就换立牌）。 */
   syncOccupancy(list: readonly SceneOccupancyState[]): void {
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     for (const occ of list) {
-      seen.add(occ.tile);
-      const existing = this.occViews.get(occ.tile);
-      if (existing && existing.key === occ.kind) continue;
-      if (existing) this.dropOcc(occ.tile);
-      const base = this.worldOfTile(occ.tile);
-      if (!base) continue;
+      const slot = occ.at.kind === 'tile' ? `t:${occ.at.tile}` : `c:${occ.at.by}`;
+      seen.add(slot);
+      const key = `${occ.kind}:${occ.god ?? ''}:${occ.label}`;
+      const existing = this.occViews.get(slot);
+      if (existing && existing.key !== key) this.dropOcc(slot);
+      let view = this.occViews.get(slot);
+      if (!view) {
+        const created = this.createOccView(occ, key);
+        if (!created) continue;
+        view = created;
+        this.occViews.set(slot, view);
+      }
+      this.placeOcc(view, occ);
+    }
+    for (const slot of [...this.occViews.keys()]) {
+      if (!seen.has(slot)) this.dropOcc(slot);
+    }
+  }
+
+  /** 落格放置物立在地心；被携带的炸弹每帧跟着棋子走。 */
+  private createOccView(occ: SceneOccupancyState, key: string): OccView | null {
+    const anchor = occ.at;
+    if (anchor.kind === 'tile' && !this.worldOfTile(anchor.tile)) return null;
+    const carried = anchor.kind === 'carried';
+    const root = new THREE.Group();
+    const file = pieceKeyOf(occ.kind, occ.god);
+    const texture = file ? this.art?.pieces.get(file) ?? null : null;
+    const god = occ.kind === 'God' && texture !== null;
+
+    if (texture) {
+      const height = god ? GOD_PIECE_H : ICON_PIECE_H;
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        alphaTest: 0.4,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      material.userData.keepMap = true;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(height, height), material);
+      mesh.position.y = carried ? 0 : (god ? GOD_FEET_Y : ICON_FEET_Y) + height / 2;
+      mesh.quaternion.copy(this.camera.quaternion);
+      root.add(mesh);
+    } else {
       const color = OCC_COLORS[occ.kind] ?? 0xffffff;
-      const root = new THREE.Group();
       const marker = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.18, 0.2, 14),
         new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, roughness: 0.4 }),
@@ -873,33 +931,48 @@ export class BoardScene {
       marker.position.y = 0.14;
       marker.castShadow = true;
       root.add(marker);
-      const sprite = labelSprite(occ.label);
-      sprite.position.y = 0.7;
-      sprite.scale.multiplyScalar(0.6);
-      root.add(sprite);
-      root.position.copy(base);
-      this.group.add(root);
-      this.occViews.set(occ.tile, { root, key: occ.kind });
     }
-    for (const tile of [...this.occViews.keys()]) {
-      if (!seen.has(tile)) this.dropOcc(tile);
-    }
+
+    const sprite = labelSprite(occ.label);
+    sprite.position.y = carried
+      ? CARRIED_LABEL_Y
+      : texture && occ.kind === 'God'
+        ? GOD_FEET_Y + GOD_PIECE_H + 0.24
+        : texture
+          ? ICON_FEET_Y + ICON_PIECE_H + 0.18
+          : 0.7;
+    sprite.scale.multiplyScalar(0.6);
+    root.add(sprite);
+
+    this.group.add(root);
+    return { root, key };
   }
 
-  private dropOcc(tile: number): void {
-    const view = this.occViews.get(tile);
+  private placeOcc(view: OccView, occ: SceneOccupancyState): void {
+    const at = occ.at.kind === 'tile'
+      ? this.worldOfTile(occ.at.tile)
+      : this.carriedAnchor(occ.at.by);
+    if (!at) {
+      view.root.visible = false;
+      return;
+    }
+    view.root.visible = true;
+    view.root.position.copy(at);
+  }
+
+  /** 携带中的炸弹沿用棋子的插值位置：锚点算不出来时先藏起来，不留在上一帧。 */
+  private carriedAnchor(by: number): THREE.Vector3 | undefined {
+    const token = this.tokenViews.get(by);
+    if (!token) return undefined;
+    return token.current.clone().add(new THREE.Vector3(0, CARRIED_LIFT, 0));
+  }
+
+  private dropOcc(slot: string): void {
+    const view = this.occViews.get(slot);
     if (!view) return;
     this.group.remove(view.root);
-    view.root.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      mesh.geometry?.dispose();
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-      else mat?.dispose();
-      const sprite = obj as THREE.Sprite;
-      if (sprite.isSprite) sprite.material.map?.dispose();
-    });
-    this.occViews.delete(tile);
+    disposeTree(view.root);
+    this.occViews.delete(slot);
   }
 
   render(): void {
