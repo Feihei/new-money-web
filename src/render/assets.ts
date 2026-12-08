@@ -9,7 +9,7 @@ import type { God } from '../core/game/gods';
 
 const ROOT = '/assets';
 
-/** 一条待机横条切几帧（1024×128 → 8 格 128×128）。设计常量，不靠图片自述。 */
+/** 一条待机横条切几帧（4096×512 → 8 格 512×512；近景镜头约 1:1 屏幕像素）。设计常量，不靠图片自述。 */
 export const SPRITE_FRAMES = 8;
 
 /**
