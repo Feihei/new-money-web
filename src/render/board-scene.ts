@@ -68,6 +68,11 @@ const FACILITY_LABEL: Record<BuildingKind, string> = {
 const TOKEN_SPRITE_H = 1.5;
 const TOKEN_FEET_Y = 0.16;
 
+/** 跟随取景：纵向可见多少世界单位（棋子约占屏幕的四分之一高）。 */
+const FOLLOW_VIEW_HEIGHT = 4.7;
+/** 焦距跟着当前棋子走的平滑时间常数（参考实现的 CAM_FOLLOW_TAU）。 */
+const FOLLOW_TAU = 0.12;
+
 /** 神明立牌：一位神或一枚道具在地面上的高度与落脚点。 */
 const GOD_PIECE_H = 1.55;
 const GOD_FEET_Y = 0.1;
@@ -230,6 +235,11 @@ export class BoardScene {
   private art: BoardArt | null = null;
   private models: BuildingModels | null = null;
   private span = 20;
+  /** 镜头看的那一点（地面上的 XZ）：当前棋子的插值位置。 */
+  private readonly focus = new THREE.Vector3();
+  private readonly camDir = new THREE.Vector3(1, 1.15, 1).normalize();
+  /** 换局后第一次同步直接对准，不从棋盘中心飞过去。 */
+  private followSnap = true;
   private hovered: THREE.Object3D | null = null;
   private hoverInfo: HoverInfo | null = null;
 
@@ -278,9 +288,10 @@ export class BoardScene {
     const height = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(width, height, false);
     const aspect = width / height;
-    const half = Math.max(this.span * 0.53, 6);
-    const halfW = Math.max(half * aspect, this.span * 0.5);
-    const halfH = Math.max(half, this.span * 0.5 / aspect);
+    // 正交取景只由这一组数决定：高度钉死，宽度随窗口比例走。棋盘再大也一样，
+    // 反正镜头只跟着当前棋子看它周围几格。
+    const halfH = FOLLOW_VIEW_HEIGHT / 2;
+    const halfW = halfH * aspect;
     this.camera.left = -halfW;
     this.camera.right = halfW;
     this.camera.top = halfH;
@@ -414,12 +425,23 @@ export class BoardScene {
     }
 
     const center = new THREE.Vector3(((board.gridCols - 1) * cell) / 2, 0, ((board.gridRows - 1) * cell) / 2);
-    const dir = new THREE.Vector3(1, 1.15, 1).normalize();
-    this.camera.position.copy(center).addScaledVector(dir, Math.max(this.span * 1.6, 24));
-    this.camera.lookAt(center);
+    this.focus.copy(center);
+    this.followSnap = true;
+    this.placeCamera();
     this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
     this.resize();
+  }
+
+  /** 把相机摆到 `focus` 正上方的固定方向；只平移，不转向（立牌朝向因此也恒定）。 */
+  private placeCamera(): void {
+    const dist = Math.max(this.span * 1.6, 24);
+    this.camera.position.set(
+      this.focus.x + this.camDir.x * dist,
+      this.camDir.y * dist,
+      this.focus.z + this.camDir.z * dist,
+    );
+    this.camera.lookAt(this.focus.x, 0, this.focus.z);
+    this.camera.updateMatrixWorld();
   }
 
   /** 地块边框：有美术就用粉笔角片拼外框，没有就退回程序化虚线。 */
@@ -615,7 +637,8 @@ export class BoardScene {
 
     const label = labelSprite(tile.name);
     label.position.set(tile.col * cell, 2.15, tile.row * cell);
-    label.scale.multiplyScalar(0.9);
+    // 跟随镜头是近景取景，标签按整盘时代的尺寸会盖住半屏，收到与棋子同宽。
+    label.scale.multiplyScalar(0.45);
     this.group.add(label);
   }
 
@@ -740,12 +763,15 @@ export class BoardScene {
 
       const step = token.current.clone().sub(before);
       const moving = step.lengthSq() > 1e-6;
-      if (moving && Math.abs(step.dot(screenRight)) > 0.0004) {
-        const want = step.dot(screenRight) >= 0 ? 1 : -1;
-        token.facing += (want - token.facing) * Math.min(1, dt * 12);
+      const screenX = step.dot(screenRight);
+      // 斜街在屏幕上几乎竖着走，横向分量读不出方向：这时保留朝向，不赌一个。
+      if (moving && Math.abs(screenX) > Math.hypot(step.x, step.z) * 0.15) {
+        // 镜像一拍翻过去 —— 滑过 0 的补间会让纸片在屏幕上一两帧变成一条线。
+        token.facing = screenX >= 0 ? 1 : -1;
       }
       if (token.sprite) {
-        token.sprite.scale.x = TOKEN_SPRITE_H * Math.max(0.05, token.facing);
+        token.sprite.quaternion.copy(this.camera.quaternion);
+        token.sprite.scale.x = TOKEN_SPRITE_H * token.facing;
         token.clock += dt;
         const frame = Math.floor(token.clock * (moving ? 11 : 5)) % SPRITE_FRAMES;
         if (frame !== token.frame) {
@@ -766,6 +792,21 @@ export class BoardScene {
       this.tokenViews.delete(id);
     }
     if (!players.some((p) => p.current)) this.ring.visible = false;
+
+    // 镜头跟着当前棋子的视觉位置走（不是逻辑格号）：跟插值后的位置，镜头才不会甩在棋子前面。
+    const active = players.find((p) => p.current && this.tokenViews.has(p.id));
+    if (active) {
+      const at = this.tokenViews.get(active.id)!.current;
+      if (this.followSnap) {
+        this.focus.copy(at);
+        this.followSnap = false;
+      } else {
+        const k = 1 - Math.exp(-dt / FOLLOW_TAU);
+        this.focus.x += (at.x - this.focus.x) * k;
+        this.focus.z += (at.z - this.focus.z) * k;
+      }
+      this.placeCamera();
+    }
   }
 
   /** 一颗棋子：有横条就是正对镜头的立牌，没有就退回一颗纯色棋子（参考实现的球）。 */
