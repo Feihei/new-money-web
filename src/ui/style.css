@@ -419,6 +419,16 @@ body {
   color: var(--dim);
 }
 
+/* 窄屏（1280×720 一类）：四人的地产/点券与电脑性格让顶栏换行，
+   而证券浮层固定 top:64px，会被第二行压住。这里只收掉这两段次要读数，
+   名字与现金保留；完整读数仍在调试面板。 */
+@media (max-width: 1700px) {
+  .player-meta,
+  .ai-tag {
+    display: none;
+  }
+}
+
 .log-box {
   position: absolute;
   left: 12px;
