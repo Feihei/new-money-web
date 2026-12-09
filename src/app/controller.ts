@@ -44,7 +44,7 @@ import {
   stagedAmount,
   shiftCandidates,
 } from '../core/game/passive';
-import { AiCadence, AI_PROFILES, AI_STYLE_LABEL, Controller } from '../core/game/ai';
+import { AiCadence, AI_PROFILES, AI_STYLE_LABEL, Controller, type AiProfile } from '../core/game/ai';
 import { phase, setPhase, type TurnPhaseName } from '../core/game/phase';
 import { GameSession } from '../core/game/session';
 import {
@@ -106,6 +106,15 @@ interface RawCharacter {
   color: number[];
   quote?: string;
   gender?: 'Male' | 'Female';
+  ai?: {
+    buy?: number;
+    debt?: number;
+    stock?: number;
+    build?: number;
+    harm?: number;
+    fumble?: number;
+    who?: string;
+  };
 }
 
 interface Tracked {
@@ -226,6 +235,7 @@ export class GameController {
   private winner: Entity | null | undefined;
   private lastBoardId = 'prototype';
   private lastCount = 2;
+  private lastRoster: string[] = [];
   private characters: CharacterOption[] = [];
   private charactersLoaded = false;
   private mapPins: readonly MapPin[] = [];
@@ -439,6 +449,7 @@ export class GameController {
           quote: c.quote ?? '',
           gender: c.gender === 'Male' ? 'Male' : 'Female',
           avatar: spriteKeyOf(c.name) ? spriteUrl(spriteKeyOf(c.name)!) : null,
+          ai: aiProfileOf(c.ai),
         }));
         this.charactersLoaded = true;
       } catch (err) {
@@ -459,7 +470,7 @@ export class GameController {
     const setup = createSetup(
       BOARD_OPTIONS,
       this.characters,
-      (result) => void this.startGame(result.boardId, result.playerCount, setup),
+      (result) => void this.startGame(result.boardId, result.playerCount, result.characterIds, setup),
       () => this.showMenu(),
       this.mapPins,
     );
@@ -518,7 +529,12 @@ export class GameController {
     }
   }
 
-  private async startGame(boardId: string, playerCount: number, setupUi?: ReturnType<typeof createSetup>): Promise<void> {
+  private async startGame(
+    boardId: string,
+    playerCount: number,
+    characterIds?: readonly string[],
+    setupUi?: ReturnType<typeof createSetup>,
+  ): Promise<void> {
     const ui = setupUi ?? this.activeSetup;
     ui?.setBusy(true);
     try {
@@ -529,8 +545,10 @@ export class GameController {
       this.stopGame();
       const app = new App();
       installCore(app);
-      const players = pickPlayers(this.characters, playerCount);
-      const setup: GameSetup = { players };
+      const roster = characterIds && characterIds.length > 0 ? characterIds : this.lastRoster;
+      const picked = pickPlayers(this.characters, playerCount, roster);
+      this.lastRoster = picked.ids;
+      const setup: GameSetup = { players: picked.players };
       const handles = beginGame(app.world, {
         board,
         seed: randomSeed(),
@@ -1858,21 +1876,50 @@ export class GameController {
   }
 }
 
-function pickPlayers(characters: readonly CharacterOption[], count: number): GameSetup['players'] {
-  const picks = characters.length > 0 ? characters.slice(0, Math.min(count, characters.length)) : [];
+function aiProfileOf(raw: RawCharacter['ai']): AiProfile {
+  if (!raw) return AI_PROFILES.PLAIN;
+  const unit = (n: number | undefined, fallback: number): number =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
+  const base = AI_PROFILES.PLAIN;
+  const who = raw.who === 'Shark' || raw.who === 'Goody' ? raw.who : 'Plain';
+  return {
+    buy: unit(raw.buy, base.buy),
+    debt: unit(raw.debt, base.debt),
+    stock: unit(raw.stock, base.stock),
+    build: unit(raw.build, base.build),
+    harm: unit(raw.harm, base.harm),
+    fumble: unit(raw.fumble, base.fumble),
+    who,
+  };
+}
+
+function pickPlayers(
+  characters: readonly CharacterOption[],
+  count: number,
+  preferred: readonly string[] = [],
+): { players: GameSetup['players']; ids: string[] } {
+  const byId = new Map(characters.map((c) => [c.id, c]));
+  const chosen: CharacterOption[] = [];
+  for (const id of preferred) {
+    const c = byId.get(id);
+    if (c && !chosen.includes(c)) chosen.push(c);
+  }
+  for (const c of characters) {
+    if (chosen.length >= count) break;
+    if (!chosen.includes(c)) chosen.push(c);
+  }
+
   const out: GameSetup['players'] = [];
   for (let i = 0; i < count; i++) {
-    const c = picks[i % Math.max(1, picks.length)] ?? { name: `玩家 ${i + 1}`, color: '#ffffff', gender: 'Male' as const };
-    // 第一位真人；其余按大佬奸 → 普通人 → 乖宝宝领档（三档不够分时循环）
-    const profile = i === 0 ? null : AI_PROFILES.THREE[(i - 1) % AI_PROFILES.THREE.length]!;
+    const c = chosen[i % Math.max(1, chosen.length)] ?? { name: `玩家 ${i + 1}`, color: '#ffffff', gender: 'Male' as const, ai: AI_PROFILES.PLAIN };
     out.push({
       name: c.name,
       color: parseCss(c.color),
       gender: c.gender ?? 'Male',
-      controller: profile === null ? Controller.human() : Controller.ai(profile),
+      controller: i === 0 ? Controller.human() : Controller.ai(c.ai),
     });
   }
-  return out;
+  return { players: out, ids: chosen.map((c) => c.id) };
 }
 
 function parseCss(color: string): [number, number, number] {

@@ -1,4 +1,5 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
+import type { AiProfile } from '../core/game/ai';
 import type { ItemKind } from '../core/game/items';
 import type { MagicSpell } from '../core/game/magic';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
@@ -21,6 +22,8 @@ export interface CharacterOption {
   gender: GenderName;
   /** 待机横条（8 格）的地址；没有脸的角色为 `null`。 */
   avatar: string | null;
+  /** 这个角色当电脑时的先验（`characters.json` 的 `ai`）。 */
+  ai: AiProfile;
 }
 
 /** 世界地图上的一个落点：`chip` 是头像徽标在图上的像素坐标（1536×768）。 */
@@ -32,6 +35,8 @@ export interface MapPin {
 export interface SetupResult {
   boardId: string;
   playerCount: number;
+  /** 按座位顺序排好的角色 id；第一个是真人。 */
+  characterIds: string[];
 }
 
 const PHASE_LABEL: Record<TurnPhaseName, string> = {
@@ -322,6 +327,10 @@ export function createSetup(
 ): { root: HTMLElement; setBusy(busy: boolean): void; setError(text: string): void } {
   let boardId = boards[0]?.id ?? 'prototype';
   let playerCount = 2;
+  /** 每个座位一个角色 id；`null` 是空座。座位 0 永远是真人。 */
+  let seats: (string | null)[] = [];
+  /** 当前正在安排哪一个座位。 */
+  let focus = 0;
 
   const root = el('div', 'screen setup');
   const panel = el('div', 'setup-panel');
@@ -359,6 +368,7 @@ export function createSetup(
     const btn = el('button', 'count-option', `${n} 人`);
     btn.addEventListener('click', () => {
       playerCount = n;
+      resizeSeats();
       refresh();
     });
     countRow.appendChild(btn);
@@ -366,8 +376,14 @@ export function createSetup(
   });
   panel.appendChild(countRow);
 
-  const roster = el('div', 'roster');
-  panel.appendChild(roster);
+  panel.appendChild(el('div', 'field-label', '角色（点选入座，座位 1 为真人）'));
+  const seatRow = el('div', 'roster');
+  panel.appendChild(seatRow);
+  const seatHint = el('div', 'seat-hint');
+  panel.appendChild(seatHint);
+
+  const charGrid = el('div', 'char-grid');
+  panel.appendChild(charGrid);
 
   const error = el('div', 'setup-error');
   panel.appendChild(error);
@@ -376,53 +392,137 @@ export function createSetup(
   const back = el('button', 'btn', '返回');
   back.addEventListener('click', onBack);
   const start = el('button', 'btn primary', '开始对局');
-  start.addEventListener('click', () => onStart({ boardId, playerCount }));
+  start.addEventListener('click', () => onStart({ boardId, playerCount, characterIds: filledSeats() }));
   actions.append(back, start);
   panel.appendChild(actions);
   root.appendChild(panel);
+
+  /** 空座按角色表顺序补齐，开局前永远不会缺人。 */
+  function resizeSeats(): void {
+    seats.length = Math.min(seats.length, playerCount);
+    while (seats.length < playerCount) seats.push(null);
+    for (let i = 0; i < seats.length; i++) {
+      if (seats[i] !== null) continue;
+      const spare = characters.find((c) => c !== undefined && !seats.includes(c.id));
+      if (!spare) break;
+      seats[i] = spare.id;
+    }
+    focus = Math.min(focus, Math.max(0, playerCount - 1));
+  }
+
+  function filledSeats(): string[] {
+    return seats.filter((id): id is string => id !== null);
+  }
+
+  /** 点一个角色：落进当前座位；已在别座则与当前座位对调。再点一次当前座位上的角色＝取消。 */
+  function assign(id: string): void {
+    const at = seats.indexOf(id);
+    if (at === focus) {
+      seats[focus] = null;
+    } else if (at >= 0) {
+      const prev = seats[focus] ?? null;
+      seats[focus] = id;
+      seats[at] = prev;
+    } else {
+      seats[focus] = id;
+    }
+    const nextEmpty = seats.findIndex((s) => s === null);
+    focus = nextEmpty >= 0 ? nextEmpty : (focus + 1) % playerCount;
+    refresh();
+  }
+
+  function clearSeat(index: number): void {
+    seats[index] = null;
+    focus = index;
+    refresh();
+  }
+
+  function seatChar(id: string | null | undefined): CharacterOption | undefined {
+    return id == null ? undefined : characters.find((c) => c.id === id);
+  }
 
   function refresh(): void {
     for (const { btn, id } of boardButtons) btn.classList.toggle('selected', id === boardId);
     for (const { btn, n } of countButtons) btn.classList.toggle('selected', n === playerCount);
 
-    const picked = new Set(characters.slice(0, playerCount).map((c) => c.id));
     clear(pinLayer);
     for (const c of characters) {
       const pin = pins.find((p) => p.id === c.id);
       if (!pin) continue;
-      const chip = el('div', picked.has(c.id) ? 'map-pin on' : 'map-pin');
+      const chip = el('div', seats.includes(c.id) ? 'map-pin on' : 'map-pin');
       chip.style.left = `${(pin.chip[0] / 1536) * 100}%`;
       chip.style.top = `${(pin.chip[1] / 768) * 100}%`;
       chip.style.borderColor = c.color;
       chip.appendChild(avatarNode(c));
       chip.appendChild(el('span', 'map-pin-name', c.name));
       chip.title = `${c.name} · ${c.quote}`;
+      chip.addEventListener('click', () => assign(c.id));
       pinLayer.appendChild(chip);
     }
 
-    clear(roster);
-    characters.slice(0, playerCount).forEach((c, i) => {
-      const chip = el('div', 'roster-chip');
-      chip.appendChild(avatarNode(c));
-      const dot = el('span', 'dot');
-      dot.style.background = c.color;
-      chip.appendChild(dot);
-      chip.appendChild(el('span', 'roster-name', c.name));
-      chip.appendChild(el('span', 'roster-tag', i === 0 ? '真人' : '电脑'));
-      chip.title = c.quote;
-      roster.appendChild(chip);
-    });
-    if (characters.length < playerCount) {
-      roster.appendChild(el('div', 'dim', '角色表不足，将重复使用可用角色'));
+    clear(seatRow);
+    for (let i = 0; i < playerCount; i++) {
+      const c = seatChar(seats[i]);
+      const chip = el('div', c ? 'roster-chip seat' : 'roster-chip seat empty');
+      if (i === focus) chip.classList.add('focused');
+      chip.addEventListener('click', () => {
+        focus = i;
+        refresh();
+      });
+      if (c) {
+        chip.appendChild(avatarNode(c));
+        const dot = el('span', 'dot');
+        dot.style.background = c.color;
+        chip.appendChild(dot);
+        chip.appendChild(el('span', 'roster-name', `${i + 1}. ${c.name}`));
+        chip.appendChild(el('span', 'roster-tag', i === 0 ? '真人' : '电脑'));
+        const clearBtn = el('button', 'seat-clear', '×');
+        clearBtn.type = 'button';
+        clearBtn.title = '清空这个座位';
+        clearBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          clearSeat(i);
+        });
+        chip.appendChild(clearBtn);
+      } else {
+        chip.appendChild(el('span', 'roster-tag', `${i + 1}. 空座`));
+      }
+      seatRow.appendChild(chip);
     }
+
+    const missing = seats.filter((s) => s === null).length;
+    seatHint.textContent =
+      missing > 0
+        ? `正在选择座位 ${focus + 1}（${focus === 0 ? '真人' : '电脑'}），还差 ${missing} 位`
+        : `座位已满，再点一个角色会替换座位 ${focus + 1}（${focus === 0 ? '真人' : '电脑'}）`;
+
+    clear(charGrid);
+    for (const c of characters) {
+      const card = el('button', 'char-card');
+      card.type = 'button';
+      const at = seats.indexOf(c.id);
+      if (at >= 0) card.classList.add('selected');
+      card.appendChild(avatarNode(c));
+      const meta = el('div', 'char-meta');
+      meta.appendChild(el('div', 'char-name', c.name));
+      meta.appendChild(el('div', 'char-quote', c.quote));
+      card.appendChild(meta);
+      if (at >= 0) card.appendChild(el('span', 'seat-badge', `${at + 1}`));
+      card.title = `${c.name} · ${c.quote}`;
+      card.addEventListener('click', () => assign(c.id));
+      charGrid.appendChild(card);
+    }
+
+    start.disabled = missing > 0 || characters.length === 0;
   }
 
+  resizeSeats();
   refresh();
 
   return {
     root,
     setBusy(busy: boolean) {
-      start.disabled = busy;
+      start.disabled = busy || seats.some((s) => s === null) || characters.length === 0;
       start.textContent = busy ? '载入中…' : '开始对局';
     },
     setError(text: string) {
