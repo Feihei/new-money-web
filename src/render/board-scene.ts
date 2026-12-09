@@ -1,6 +1,6 @@
 /** three.js 表现层：棋盘、地块与棋子。只读 core 的世界，不反向推进规则。 */
 import * as THREE from 'three';
-import type { BoardDef, TileDef, TileKind } from '../core/game/board';
+import type { BoardDef, LandDef, TileDef, TileKind } from '../core/game/board';
 import type { BuildingKind } from '../core/game/board';
 import type { God } from '../core/game/gods';
 import {
@@ -130,6 +130,33 @@ export interface HoverInfo {
   clientY: number;
 }
 
+/** 一格在折线路面上的姿态：`yaw` 让方图/圆盘的局部 +X 对齐道路走向。 */
+interface TileFrame {
+  at: THREE.Vector3;
+  yaw: number;
+  /** 这一格进出的两条臂不同向（转弯），转角处要补一块圆形沥青。 */
+  bend: boolean;
+}
+
+/** 一块地的姿态：贴着它绑的那条街，向外退半条街 + 半个足迹。 */
+interface LandFrame {
+  at: THREE.Vector3;
+  yaw: number;
+  side: number;
+}
+
+function cellKey(t: { col: number; row: number }): string {
+  return `${t.col},${t.row}`;
+}
+
+/** 圆盘图标躺平且「上」对着屏幕上方（与参考实现同一组旋转）。 */
+const DISC_YAW = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4);
+const DISC_FLAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
+function discQuaternion(): THREE.Quaternion {
+  return DISC_YAW.clone().multiply(DISC_FLAT);
+}
+
 interface TokenView {
   root: THREE.Group;
   disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
@@ -228,8 +255,13 @@ export class BoardScene {
   private readonly tokenViews = new Map<number, TokenView>();
   private readonly occViews = new Map<string, OccView>();
   private readonly landViews = new Map<number, LandView>();
-  private readonly tileMeshes: THREE.Object3D[] = [];
   private readonly pickTargets: THREE.Object3D[] = [];
+  /** 主环每格的折线姿态；下标 = 格号。 */
+  private ringFrames: TileFrame[] = [];
+  /** 主环与支线的格（按 col,row）→ 姿态。 */
+  private readonly frames = new Map<string, TileFrame>();
+  /** 地块 id → 姿态。 */
+  private readonly landFrames = new Map<number, LandFrame>();
   private readonly ring: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   private board: BoardDef | undefined;
   private art: BoardArt | null = null;
@@ -307,8 +339,10 @@ export class BoardScene {
     this.landViews.clear();
     this.tokenViews.clear();
     this.occViews.clear();
-    this.tileMeshes.length = 0;
     this.pickTargets.length = 0;
+    this.ringFrames = [];
+    this.frames.clear();
+    this.landFrames.clear();
     this.hovered = null;
     this.hoverInfo = null;
     this.ring.visible = false;
@@ -321,115 +355,164 @@ export class BoardScene {
     this.models = models;
     this.span = this.spanOf(board);
     const cell = board.cellSize;
+    this.buildGeometry(board);
+
+    // 草地底板铺满折线环与地块的实际范围：斜街会把环推出网格外，只按网格铺会露边。
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    const grow = (x: number, z: number): void => {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    };
+    for (const frame of this.frames.values()) grow(frame.at.x, frame.at.z);
+    for (const frame of this.landFrames.values()) grow(frame.at.x, frame.at.z);
+    if (!Number.isFinite(minX)) {
+      minX = maxX = minZ = maxZ = 0;
+    }
+    const pad = cell * 2;
+    const width = maxX - minX + pad * 2;
+    const depth = maxZ - minZ + pad * 2;
+    const centerX = (minX + maxX) / 2;
+    const centerZ = (minZ + maxZ) / 2;
 
     const grass = art?.grass ? art.grass.clone() : grassTexture();
     grass.wrapS = THREE.RepeatWrapping;
     grass.wrapT = THREE.RepeatWrapping;
-    grass.repeat.set(board.gridCols, board.gridRows);
+    grass.repeat.set(Math.max(1, Math.round(width / cell)), Math.max(1, Math.round(depth / cell)));
     grass.needsUpdate = true;
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(board.gridCols * cell + 2, board.gridRows * cell + 2),
+      new THREE.PlaneGeometry(width, depth),
       new THREE.MeshStandardMaterial({ map: grass, color: 0xffffff, roughness: 0.95 }),
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(((board.gridCols - 1) * cell) / 2, -0.12, ((board.gridRows - 1) * cell) / 2);
+    ground.position.set(centerX, -0.12, centerZ);
     ground.receiveShadow = true;
     this.group.add(ground);
 
+    // 街道是连续的线性路面；地块才是方格，摆在街的外侧。
     this.addRoadNetwork(board, cell);
 
-    const slabGeo = new THREE.BoxGeometry(cell * 0.92, 0.14, cell * 0.92);
     for (const tile of board.tiles) {
-      this.addTileSlab(tile, slabGeo, cell);
-      for (const branch of tile.branch?.tiles ?? []) this.addTileSlab(branch, slabGeo, cell);
+      this.addTileMarker(tile, cell);
+      for (const branch of tile.branch?.tiles ?? []) this.addTileMarker(branch, cell);
     }
 
-    for (const land of board.lands) {
-      const w = land.size * cell * 0.94;
-      const baseColor = this.art
-        ? land.landType === 'commercial'
-          ? 0xcfd3c4
-          : 0xd6d2bc
-        : land.landType === 'commercial'
-          ? 0x3d5a5a
-          : 0x4a5c3f;
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(w, 0.16, w),
-        new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.9 }),
-      );
-      const cx = (land.col + (land.size - 1) / 2) * cell;
-      const cz = (land.row + (land.size - 1) / 2) * cell;
-      base.position.set(cx, 0, cz);
-      base.receiveShadow = true;
-      base.castShadow = true;
-      base.userData = { landId: land.id };
-      this.group.add(base);
-      this.pickTargets.push(base);
+    for (const land of board.lands) this.addLand(land, cell);
 
-      if (this.art?.plate) {
-        const sheet = new THREE.Mesh(
-          new THREE.PlaneGeometry(w * 0.99, w * 0.99),
-          new THREE.MeshBasicMaterial({
-            map: this.art.plate,
-            transparent: true,
-            depthWrite: false,
-            toneMapped: false,
-          }),
-        );
-        sheet.rotation.x = -Math.PI / 2;
-        sheet.position.set(cx, 0.082, cz);
-        sheet.renderOrder = 0;
-        this.group.add(sheet);
-      }
-
-      this.addChalkFrame(cx, cz, w, land.size);
-
-      const baseHeight = 0.5;
-      const towerWidth = w * 0.62;
-      const tower = new THREE.Mesh(
-        new THREE.BoxGeometry(towerWidth, baseHeight, towerWidth),
-        new THREE.MeshStandardMaterial({ color: 0x808a96, roughness: 0.75 }),
-      );
-      tower.position.set(cx, 0.08 + baseHeight / 2, cz);
-      tower.castShadow = true;
-      tower.receiveShadow = true;
-      tower.userData = { landId: land.id };
-      this.group.add(tower);
-      this.pickTargets.push(tower);
-
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(towerWidth * 0.74, 0.44, 4),
-        new THREE.MeshStandardMaterial({ color: 0x7a4a3a, roughness: 0.85 }),
-      );
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      roof.visible = false;
-      roof.userData = { landId: land.id };
-      this.group.add(roof);
-      this.pickTargets.push(roof);
-
-      const building = this.addBuilding(land, cx, cz);
-
-      this.landViews.set(land.id, {
-        base,
-        tower,
-        roof,
-        baseColor,
-        baseHeight,
-        towerWidth,
-        prop: null,
-        propKey: null,
-        propEdge: null,
-        building,
-      });
-    }
-
-    const center = new THREE.Vector3(((board.gridCols - 1) * cell) / 2, 0, ((board.gridRows - 1) * cell) / 2);
-    this.focus.copy(center);
+    this.focus.set(centerX, 0, centerZ);
     this.followSnap = true;
     this.placeCamera();
     this.camera.updateProjectionMatrix();
     this.resize();
+  }
+
+  /** 主环按等步长折线铺开：相邻两格中心距恒为 `cellSize`，斜街也边对边咬合。
+   *
+   * 网格坐标只用来读方向；地块的位置由它绑定的道路格推出来，摆在街的同一侧。
+   */
+  private buildGeometry(board: BoardDef): void {
+    const n = board.tiles.length;
+    if (n === 0) return;
+    const cell = board.cellSize;
+    const stepDir = (a: { col: number; row: number }, b: { col: number; row: number }): THREE.Vector3 =>
+      new THREE.Vector3(b.col - a.col, 0, b.row - a.row).normalize();
+
+    const dirIn: THREE.Vector3[] = [];
+    for (let i = 0; i < n; i++) {
+      dirIn.push(stepDir(board.tiles[i === 0 ? n - 1 : i - 1]!, board.tiles[i]!));
+    }
+    const positions: THREE.Vector3[] = [];
+    for (let i = 0; i < n; i++) {
+      const tile = board.tiles[i]!;
+      positions.push(
+        i === 0
+          ? new THREE.Vector3(tile.col * cell, 0, tile.row * cell)
+          : positions[i - 1]!.clone().addScaledVector(dirIn[i]!, cell),
+      );
+    }
+    for (let i = 0; i < n; i++) {
+      const inDir = dirIn[i]!;
+      const outDir = dirIn[(i + 1) % n]!;
+      const bis = inDir.clone().add(outDir);
+      const dir = bis.lengthSq() < 1e-6 ? outDir : bis.normalize();
+      const frame = {
+        at: positions[i]!,
+        yaw: Math.atan2(-dir.z, dir.x),
+        bend: inDir.dot(outDir) < 0.9999,
+      };
+      this.ringFrames.push(frame);
+      this.frames.set(cellKey(board.tiles[i]!), frame);
+    }
+
+    // 支线同样按等步长从接入点走出去
+    for (let i = 0; i < n; i++) {
+      const branch = board.tiles[i]!.branch;
+      if (!branch || branch.tiles.length === 0) continue;
+      let prevDef: { col: number; row: number } = board.tiles[i]!;
+      let prevAt = positions[i]!;
+      for (const bt of branch.tiles) {
+        const dir = stepDir(prevDef, bt);
+        const at = prevAt.clone().addScaledVector(dir, cell);
+        this.frames.set(cellKey(bt), { at, yaw: Math.atan2(-dir.z, dir.x), bend: false });
+        prevDef = bt;
+        prevAt = at;
+      }
+    }
+
+    for (const land of board.lands) this.landFrames.set(land.id, this.deriveLandFrame(board, land, dirIn));
+  }
+
+  /** 地块中心 = 绑定格中心的均值 + 外侧法线 ×（半条街 + 半个足迹）。 */
+  private deriveLandFrame(board: BoardDef, land: LandDef, dirIn: THREE.Vector3[]): LandFrame {
+    const cell = board.cellSize;
+    const size = Math.max(1, land.size);
+    const side = cell * size;
+    const bound: number[] = [];
+    board.tiles.forEach((t, i) => {
+      if (t.landId === land.id) bound.push(i);
+    });
+    if (bound.length === 0) {
+      const offset = (size - 1) / 2;
+      return {
+        at: new THREE.Vector3((land.col + offset) * cell, 0, (land.row + offset) * cell),
+        yaw: 0,
+        side,
+      };
+    }
+
+    const anchor = new THREE.Vector3();
+    for (const i of bound) anchor.add(this.ringFrames[i]!.at);
+    anchor.multiplyScalar(1 / bound.length);
+
+    const run = new THREE.Vector3();
+    for (const i of bound) {
+      run.add(dirIn[i]!);
+      run.add(dirIn[(i + 1) % board.tiles.length]!);
+    }
+    if (run.lengthSq() < 1e-6) run.set(1, 0, 0);
+    else run.normalize();
+
+    let anchorCol = 0;
+    let anchorRow = 0;
+    for (const i of bound) {
+      anchorCol += board.tiles[i]!.col;
+      anchorRow += board.tiles[i]!.row;
+    }
+    anchorCol /= bound.length;
+    anchorRow /= bound.length;
+    const footCol = land.col + (size - 1) / 2;
+    const footRow = land.row + (size - 1) / 2;
+    const perpX = run.z;
+    const perpZ = -run.x;
+    const sign = (footCol - anchorCol) * perpX + (footRow - anchorRow) * perpZ >= 0 ? 1 : -1;
+    const at = anchor
+      .clone()
+      .addScaledVector(new THREE.Vector3(perpX * sign, 0, perpZ * sign), cell * 0.5 + side * 0.5);
+    return { at, yaw: Math.atan2(-run.z, run.x), side };
   }
 
   /** 把相机摆到 `focus` 正上方的固定方向；只平移，不转向（立牌朝向因此也恒定）。 */
@@ -444,8 +527,11 @@ export class BoardScene {
     this.camera.updateMatrixWorld();
   }
 
-  /** 地块边框：有美术就用粉笔角片拼外框，没有就退回程序化虚线。 */
-  private addChalkFrame(cx: number, cz: number, w: number, cells: number): void {
+  /** 地块边框：有美术就用粉笔角片拼外框，没有就退回程序化虚线。
+   *
+   * 整块地随街转（`yaw`），所以角片的位置也要在土地自己的坐标系里算。
+   */
+  private addChalkFrame(cx: number, cz: number, w: number, cells: number, yaw: number): void {
     const art = this.art;
     if (art?.chalkCorner && cells >= 2) {
       const q = w * 0.5;
@@ -466,8 +552,15 @@ export class BoardScene {
             toneMapped: false,
           }),
         );
-        piece.rotation.set(-Math.PI / 2, 0, angle);
-        piece.position.set(cx + (sx * w) / 4, 0.086, cz + (sz * w) / 4);
+        // YXZ：先躺平，再在平面内转一档，最后随街转
+        piece.rotation.set(-Math.PI / 2, yaw, angle, 'YXZ');
+        const ox = (sx * w) / 4;
+        const oz = (sz * w) / 4;
+        piece.position.set(
+          cx + ox * Math.cos(yaw) + oz * Math.sin(yaw),
+          0.086,
+          cz - ox * Math.sin(yaw) + oz * Math.cos(yaw),
+        );
         piece.renderOrder = 1;
         this.group.add(piece);
       }
@@ -483,7 +576,7 @@ export class BoardScene {
         toneMapped: false,
       }),
     );
-    frame.rotation.x = -Math.PI / 2;
+    frame.rotation.set(-Math.PI / 2, yaw, 0, 'YXZ');
     frame.position.set(cx, 0.084, cz);
     frame.renderOrder = 1;
     this.group.add(frame);
@@ -494,6 +587,7 @@ export class BoardScene {
     land: { landType: string; buildingKind?: BuildingKind },
     cx: number,
     cz: number,
+    yaw: number,
   ): BuildingView | null {
     const models = this.models;
     if (!models) return null;
@@ -502,6 +596,7 @@ export class BoardScene {
 
     const root = new THREE.Group();
     root.position.set(cx, 0.09, cz);
+    root.rotation.y = yaw;
     this.group.add(root);
 
     const variants: THREE.Group[] = [];
@@ -519,27 +614,36 @@ export class BoardScene {
     return { root, variants };
   }
 
-  /** 主环与分支连成一组沥青带；地块与格子的方砖压在上面，缝里露出路面。 */
+  /** 主环与分支连成一条连续沥青街带；转弯与三岔处补圆形沥青，盖住两段之间的缝。 */
   private addRoadNetwork(board: BoardDef, cell: number): void {
-    const links: [TileDef, TileDef][] = [];
+    interface Link {
+      a: TileFrame;
+      b: TileFrame;
+    }
+    const links: Link[] = [];
+    const frameOf = (t: TileDef): TileFrame | undefined => this.frames.get(cellKey(t));
     for (let i = 0; i < board.tiles.length; i++) {
-      links.push([board.tiles[i]!, board.tile(i + 1)!]);
+      const a = frameOf(board.tiles[i]!);
+      const b = frameOf(board.tiles[(i + 1) % board.tiles.length]!);
+      if (a && b) links.push({ a, b });
     }
     for (const tile of board.tiles) {
       const branch = tile.branch;
       if (!branch || branch.tiles.length === 0) continue;
-      links.push([tile, branch.tiles[0]!]);
-      for (let i = 0; i < branch.tiles.length - 1; i++) {
-        links.push([branch.tiles[i]!, branch.tiles[i + 1]!]);
+      let prev = frameOf(tile);
+      for (const bt of branch.tiles) {
+        const next = frameOf(bt);
+        if (prev && next) links.push({ a: prev, b: next });
+        prev = next;
       }
     }
 
     const plain = this.art?.road
       ? null
       : new THREE.MeshStandardMaterial({ map: roadTexture(), color: 0xffffff, roughness: 0.98, metalness: 0 });
-    for (const [a, b] of links) {
-      const dx = (b.col - a.col) * cell;
-      const dz = (b.row - a.row) * cell;
+    for (const { a, b } of links) {
+      const dx = b.at.x - a.at.x;
+      const dz = b.at.z - a.at.z;
       const len = Math.hypot(dx, dz);
       if (len <= 0.001) continue;
       let material = plain;
@@ -551,95 +655,153 @@ export class BoardScene {
         map.needsUpdate = true;
         material = new THREE.MeshStandardMaterial({ map, color: 0xffffff, roughness: 0.98, metalness: 0 });
       }
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(len + cell * 0.3, 0.02, cell * 0.46), material!);
-      strip.position.set(((a.col + b.col) / 2) * cell, -0.105, ((a.row + b.row) / 2) * cell);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(len + cell * 0.25, 0.04, cell * 0.92), material!);
+      strip.position.set((a.at.x + b.at.x) / 2, -0.02, (a.at.z + b.at.z) / 2);
       strip.rotation.y = Math.atan2(-dz, dx);
       strip.receiveShadow = true;
       this.group.add(strip);
     }
+
+    // 转角与三岔：逐段直路会在这里留一个尖角缺口，用一块圆形沥青盖住
+    const patchGeo = new THREE.CircleGeometry(cell * 0.75, 32);
+    const patchMat = new THREE.MeshStandardMaterial({ color: 0x33383c, roughness: 0.98 });
+    const patches: THREE.Vector3[] = [];
+    for (let i = 0; i < this.ringFrames.length; i++) {
+      const frame = this.ringFrames[i]!;
+      if (frame.bend || board.tiles[i]!.branch) patches.push(frame.at);
+    }
+    for (const at of patches) {
+      const patch = new THREE.Mesh(patchGeo, patchMat);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set(at.x, 0.001, at.z);
+      this.group.add(patch);
+    }
   }
 
-  private addTileSlab(tile: TileDef, geo: THREE.BoxGeometry, cell: number): void {
-    const asphalt = tile.kind === 'road';
-    const art = this.art;
-    const slab = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({
-        color: asphalt ? (art ? 0x6d747c : 0xffffff) : art ? 0xb9b3a0 : TILE_COLORS[tile.kind],
-        map: asphalt && !art ? roadTexture() : null,
-        roughness: 0.85,
-        metalness: 0.05,
-      }),
-    );
-    slab.position.set(tile.col * cell, 0, tile.row * cell);
-    slab.receiveShadow = true;
-    slab.userData = { tileName: tile.name, tileKind: tile.kind, landId: tile.landId };
-    this.group.add(slab);
-    this.tileMeshes.push(slab);
-    this.pickTargets.push(slab);
-
-    if (art?.plate && !asphalt) {
-      const plate = new THREE.Mesh(
-        new THREE.PlaneGeometry(cell * 0.9, cell * 0.9),
-        new THREE.MeshBasicMaterial({
-          map: art.plate,
-          transparent: true,
-          depthWrite: false,
-          toneMapped: false,
-        }),
+  /** 特殊格：一块坐在路面上的圆形薄饼 + 圆形图标；普通格只剩街面。 */
+  private addTileMarker(tile: TileDef, cell: number): void {
+    const frame = this.frames.get(cellKey(tile));
+    if (!frame) return;
+    const at = frame.at;
+    if (tile.kind !== 'property' && tile.kind !== 'road') {
+      const radius = cell * 0.4;
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, 0.14, 28),
+        new THREE.MeshStandardMaterial({ color: TILE_COLORS[tile.kind], roughness: 0.88 }),
       );
-      plate.rotation.x = -Math.PI / 2;
-      plate.position.set(tile.col * cell, 0.072, tile.row * cell);
-      plate.renderOrder = 1;
-      this.group.add(plate);
-    }
+      base.position.set(at.x, 0.07, at.z);
+      base.receiveShadow = true;
+      base.castShadow = true;
+      base.userData = { tileName: tile.name, tileKind: tile.kind, landId: tile.landId };
+      this.group.add(base);
+      this.pickTargets.push(base);
 
-    if (art?.road && asphalt) {
-      const road = new THREE.Mesh(
-        new THREE.PlaneGeometry(cell * 0.94, cell * 0.94),
-        new THREE.MeshBasicMaterial({ map: art.road, toneMapped: false }),
-      );
-      road.rotation.x = -Math.PI / 2;
-      road.position.set(tile.col * cell, 0.071, tile.row * cell);
-      road.renderOrder = 1;
-      this.group.add(road);
-    }
-
-    const disc = art?.discs[tile.kind] ?? null;    if (disc) {
+      const disc = this.art?.discs[tile.kind] ?? null;
       const icon = new THREE.Mesh(
-        new THREE.PlaneGeometry(cell * 0.88, cell * 0.88),
+        new THREE.CircleGeometry(radius * 0.98, 32),
         new THREE.MeshBasicMaterial({
-          map: disc,
+          map: disc ?? iconTexture(tile.kind),
           transparent: true,
           depthWrite: false,
           toneMapped: false,
         }),
       );
-      icon.rotation.x = -Math.PI / 2;
-      icon.position.set(tile.col * cell, 0.076, tile.row * cell);
-      icon.renderOrder = 2;
-      this.group.add(icon);
-    } else if (tile.kind !== 'property' && tile.kind !== 'road') {
-      const icon = new THREE.Mesh(
-        new THREE.PlaneGeometry(cell * 0.62, cell * 0.62),
-        new THREE.MeshBasicMaterial({
-          map: iconTexture(tile.kind),
-          transparent: true,
-          depthWrite: false,
-          toneMapped: false,
-        }),
-      );
-      icon.rotation.x = -Math.PI / 2;
-      icon.position.set(tile.col * cell, 0.078, tile.row * cell);
+      icon.quaternion.copy(discQuaternion());
+      icon.position.set(at.x, 0.146, at.z);
       icon.renderOrder = 2;
       this.group.add(icon);
     }
 
     const label = labelSprite(tile.name);
-    label.position.set(tile.col * cell, 2.15, tile.row * cell);
+    label.position.set(at.x, 2.15, at.z);
     // 跟随镜头是近景取景，标签按整盘时代的尺寸会盖住半屏，收到与棋子同宽。
     label.scale.multiplyScalar(0.45);
     this.group.add(label);
+  }
+
+  /** 一块地：方格底座 + 粉笔框 + 建筑，整体随街转、摆在街外侧。 */
+  private addLand(land: LandDef, cell: number): void {
+    const frame = this.landFrames.get(land.id);
+    if (!frame) return;
+    const cx = frame.at.x;
+    const cz = frame.at.z;
+    const w = frame.side * 0.94;
+    const baseColor = this.art
+      ? land.landType === 'commercial'
+        ? 0xcfd3c4
+        : 0xd6d2bc
+      : land.landType === 'commercial'
+        ? 0x3d5a5a
+        : 0x4a5c3f;
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.16, w),
+      new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.9 }),
+    );
+    base.position.set(cx, 0, cz);
+    base.rotation.y = frame.yaw;
+    base.receiveShadow = true;
+    base.castShadow = true;
+    base.userData = { landId: land.id };
+    this.group.add(base);
+    this.pickTargets.push(base);
+
+    if (this.art?.plate) {
+      const sheet = new THREE.Mesh(
+        new THREE.PlaneGeometry(w * 0.99, w * 0.99),
+        new THREE.MeshBasicMaterial({
+          map: this.art.plate,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      sheet.rotation.set(-Math.PI / 2, frame.yaw, 0, 'YXZ');
+      sheet.position.set(cx, 0.082, cz);
+      sheet.renderOrder = 0;
+      this.group.add(sheet);
+    }
+
+    this.addChalkFrame(cx, cz, w, land.size, frame.yaw);
+
+    const baseHeight = 0.5;
+    const towerWidth = w * 0.62;
+    const tower = new THREE.Mesh(
+      new THREE.BoxGeometry(towerWidth, baseHeight, towerWidth),
+      new THREE.MeshStandardMaterial({ color: 0x808a96, roughness: 0.75 }),
+    );
+    tower.position.set(cx, 0.08 + baseHeight / 2, cz);
+    tower.rotation.y = frame.yaw;
+    tower.castShadow = true;
+    tower.receiveShadow = true;
+    tower.userData = { landId: land.id };
+    this.group.add(tower);
+    this.pickTargets.push(tower);
+
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(towerWidth * 0.74, 0.44, 4),
+      new THREE.MeshStandardMaterial({ color: 0x7a4a3a, roughness: 0.85 }),
+    );
+    roof.rotation.y = frame.yaw + Math.PI / 4;
+    roof.castShadow = true;
+    roof.visible = false;
+    roof.userData = { landId: land.id };
+    this.group.add(roof);
+    this.pickTargets.push(roof);
+
+    const building = this.addBuilding(land, cx, cz, frame.yaw);
+
+    this.landViews.set(land.id, {
+      base,
+      tower,
+      roof,
+      baseColor,
+      baseHeight,
+      towerWidth,
+      prop: null,
+      propKey: null,
+      propEdge: null,
+      building,
+    });
   }
 
   private landTitle(landId: number): string {
@@ -696,9 +858,8 @@ export class BoardScene {
   }
 
   worldOfTile(tile: number): THREE.Vector3 | undefined {
-    const def = this.board?.tile(tile);
-    if (!def || !this.board) return undefined;
-    return new THREE.Vector3(def.col * this.board.cellSize, 0, def.row * this.board.cellSize);
+    const frame = this.ringFrames[tile];
+    return frame ? frame.at.clone() : undefined;
   }
 
   sync(lands: readonly SceneLandState[], players: readonly ScenePlayerState[], dt: number): void {
@@ -885,8 +1046,9 @@ export class BoardScene {
     if (!art?.propBody || !board || !land) return;
 
     const size = land.size >= 2 ? 1.15 : 0.9;
-    const cx = (land.col + (land.size - 1) / 2) * board.cellSize;
-    const cz = (land.row + (land.size - 1) / 2) * board.cellSize;
+    const frame = this.landFrames.get(land.id);
+    const cx = frame?.at.x ?? (land.col + (land.size - 1) / 2) * board.cellSize;
+    const cz = frame?.at.z ?? (land.row + (land.size - 1) / 2) * board.cellSize;
     const root = new THREE.Group();
     root.position.set(cx, 0, cz);
     root.quaternion.copy(this.camera.quaternion);
@@ -908,7 +1070,8 @@ export class BoardScene {
       return mesh;
     };
 
-    const edge = art.propEdge ? layer(art.propEdge, owner, 3, 0.012) : null;
+    // 蒙版是实心剪影，必须退到本体**后面**（billboard 的 +Z 朝向镜头）：退到前面会靠深度测试把本体整块挡成剪影。
+    const edge = art.propEdge ? layer(art.propEdge, owner, 3, -0.012) : null;
     layer(art.propBody, null, 4, 0);
     view.propEdge = edge ? (edge.material as THREE.MeshBasicMaterial) : null;
     this.group.add(root);
