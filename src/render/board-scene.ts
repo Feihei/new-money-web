@@ -68,8 +68,9 @@ const FACILITY_LABEL: Record<BuildingKind, string> = {
 const TOKEN_SPRITE_H = 1.5;
 const TOKEN_FEET_Y = 0.16;
 
-/** 跟随取景：纵向可见多少世界单位（棋子约占屏幕的四分之一高）。 */
-const FOLLOW_VIEW_HEIGHT = 4.7;
+/** 跟随取景：纵向可见多少世界单位。立牌素材里人物几乎占满整帧（实测 99%），
+ *  所以棋子视觉高≈TOKEN_SPRITE_H；取六倍让角色高度约占屏幕的六分之一。 */
+const FOLLOW_VIEW_HEIGHT = TOKEN_SPRITE_H * 6;
 /** 焦距跟着当前棋子走的平滑时间常数（参考实现的 CAM_FOLLOW_TAU）。 */
 const FOLLOW_TAU = 0.12;
 
