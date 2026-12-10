@@ -78,11 +78,9 @@ const FOLLOW_VIEW_HEIGHT = TOKEN_SPRITE_H * 6;
 /** 焦距跟着当前棋子走的平滑时间常数（参考实现的 CAM_FOLLOW_TAU）。 */
 const FOLLOW_TAU = 0.12;
 
-/** 神明立牌：一位神或一枚道具在地面上的高度与落脚点。 */
-const GOD_PIECE_H = 1.55;
-const GOD_FEET_Y = 0.1;
-const ICON_PIECE_H = 0.62;
-const ICON_FEET_Y = 0.16;
+/** 落在格上的立牌（神明与路障/地雷/宝箱等道具）：地面上共用的高度与落脚点。 */
+const PIECE_H = 0.62;
+const PIECE_FEET_Y = 0.16;
 /** 被携带的定时炸弹悬在棋子头顶（参考实现同一条锚点）。 */
 const CARRIED_LIFT = 1.72;
 
@@ -1043,10 +1041,8 @@ export class BoardScene {
     const root = new THREE.Group();
     const file = pieceKeyOf(occ.kind, occ.god);
     const texture = file ? this.art?.pieces.get(file) ?? null : null;
-    const god = occ.kind === 'God' && texture !== null;
 
     if (texture) {
-      const height = god ? GOD_PIECE_H : ICON_PIECE_H;
       const material = new THREE.MeshBasicMaterial({
         map: texture,
         transparent: true,
@@ -1055,8 +1051,8 @@ export class BoardScene {
         side: THREE.DoubleSide,
       });
       material.userData.keepMap = true;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(height, height), material);
-      mesh.position.y = carried ? 0 : (god ? GOD_FEET_Y : ICON_FEET_Y) + height / 2;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(PIECE_H, PIECE_H), material);
+      mesh.position.y = carried ? 0 : PIECE_FEET_Y + PIECE_H / 2;
       mesh.quaternion.copy(this.camera.quaternion);
       root.add(mesh);
     } else {
