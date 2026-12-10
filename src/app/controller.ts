@@ -274,17 +274,26 @@ export class GameController {
     document.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement | null)?.closest?.('button') as HTMLButtonElement | null;
       if (!btn) return;
-      if (this.audio.voiceBusy) this.audio.skipVoice();
       const text = btn.textContent ?? '';
       if (/取消|返回|放弃|关闭/.test(text)) this.audio.playSfx('ui_cancel');
       else if (btn.classList.contains('primary') || /确认|买|开始|收下|^是$/.test(text)) {
         this.audio.playSfx('ui_confirm');
       } else this.audio.playSfx('ui_click');
     });
+    // 单击/空格：打断台词并跳过过场拍子，直接推进到下一步。捕获阶段先跑，
+    // 这样同一次点击里的按钮动作不会被残留的台词闸挡下一帧。
+    document.addEventListener('click', () => this.skipNow(), true);
+    window.addEventListener('keydown', (ev) => {
+      if (ev.code !== 'Space' || ev.repeat) return;
+      const target = ev.target as HTMLElement | null;
+      // 焦点在按钮上时让空格照常触发按钮；那次 click 一样会走上面的捕获监听。
+      if (target?.closest?.('button')) return;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (this.skipNow()) ev.preventDefault();
+    });
     document.addEventListener('visibilitychange', () => this.audio.setHidden(document.hidden));
     canvas.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
     canvas.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'));
-    canvas.addEventListener('click', () => this.onCanvasClick());
     this.trackMessages();
     if (import.meta.env.DEV) {
       // 冒烟用的开发入口（对应 Rust 侧的 NM_* 旋钮）：把当前玩家挪到某一格并按落格结算。
@@ -837,16 +846,23 @@ export class GameController {
     world.send(Msg.PassiveAnswered, { player: this.human, move });
   }
 
-  private onCanvasClick(): void {
-    if (this.audio.voiceBusy) this.audio.skipVoice();
+  /** 单击/空格：打断整条台词，并跳过当前过场拍子（掷骰停留 / 落子停面）。返回是否真跳了什么。 */
+  private skipNow(): boolean {
+    let skipped = false;
+    if (this.audio.voicePending) {
+      this.audio.skipAllVoice();
+      skipped = true;
+    }
     const world = this.world;
     const handles = this.handles;
-    if (!world || !handles) return;
+    if (!world || !handles) return skipped;
     const ph = phase(world);
     const current = handles.order.current();
     if ((ph === 'Rolling' || ph === 'Placing') && current !== undefined) {
       world.send(Msg.RequestSkip, { player: current });
+      skipped = true;
     }
+    return skipped;
   }
 
   private onPointerMove(ev: PointerEvent): void {

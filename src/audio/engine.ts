@@ -131,10 +131,6 @@ export class AudioEngine {
     this.applyBgm();
   }
 
-  get voiceBusy(): boolean {
-    return this.voicePlaying;
-  }
-
   /** 台词队列里还有东西要念（正在念的 + 排队的）：表现层拿它按回合机。 */
   get voicePending(): boolean {
     // 还没解锁就没人念得出声，此时按闸只会让回合机永远停住。
@@ -176,9 +172,9 @@ export class AudioEngine {
     this.pumpVoice();
   }
 
-  /** 单击打断当前这一条；队列里排着的下一句接着放。 */
-  skipVoice(): void {
-    if (!this.voicePlaying) return;
+  /** 单击/空格打断：当前这句和排队的一起丢掉，回合机下一帧就放行。 */
+  skipAllVoice(): void {
+    this.voiceQueue.length = 0;
     const el = this.voice;
     if (el) {
       el.onended = null;
@@ -187,7 +183,6 @@ export class AudioEngine {
     }
     this.voicePlaying = false;
     this.voiceCurrent = null;
-    this.pumpVoice();
   }
 
   private pumpVoice(): void {
