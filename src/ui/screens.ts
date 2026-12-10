@@ -1,5 +1,6 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
 import type { AiProfile } from '../core/game/ai';
+import type { TileKind } from '../core/game/board';
 import type { ItemKind } from '../core/game/items';
 import type { MagicSpell } from '../core/game/magic';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
@@ -60,13 +61,46 @@ export interface HudPlayer {
   cash: number;
   points: number;
   lands: number;
+  /** 银行里的存款（右侧角色栏读它）。 */
+  deposit: number;
+  /** 现资产：现金 + 存款 − 负债 + 地产折价 + 股票市值（账本同一条式子）。 */
+  assets: number;
   current: boolean;
+  /** 第一位座位是真人（右侧角色栏在没有「当前」时退回他）。 */
+  human: boolean;
   bankrupt: boolean;
   ai: boolean;
   /** 电脑性格（大佬奸/普通人/乖宝宝）；真人或漏挂时为 `null`。 */
   aiLabel: string | null;
   /** 身上的神：「大财神剩 3 天」；没有神时为 `null`。 */
   god: string | null;
+  /** 逻辑格号（主环下标）；小地图上的棋子点读它。 */
+  tile: number;
+  /** 待机横条地址；没有脸的座位为 `null`。 */
+  avatar: string | null;
+}
+
+/** 右栏小地图的几何：坐标就是棋盘 JSON 的网格坐标（一格 = 一个单位）。 */
+export interface HudMap {
+  cols: number;
+  rows: number;
+  /** 主环每格中心，按格号索引。 */
+  loop: [number, number][];
+  /** 非土地格：中心与类型（着色用）。 */
+  marks: { x: number; y: number; kind: TileKind }[];
+  /** 地块（左上角 + 边长 + 业主 id）。 */
+  lands: { col: number; row: number; size: number; owner: number | null }[];
+}
+
+/** 右栏下格（日期那一档）的读数。 */
+export interface HudDate {
+  text: string;
+  weekday: string;
+  /** 「开市」/「休市」/「停牌」这一档。 */
+  market: string;
+  open: boolean;
+  /** 灰字那句为什么（悬停可见）。 */
+  why: string | null;
 }
 
 /** 柜台上的一行地产：已押着的长成「赎回」，没押的「抵押」。 */
@@ -234,6 +268,10 @@ export interface HudState {
   phase: TurnPhaseName;
   priceIndex: number;
   players: HudPlayer[];
+  /** 右栏下格由设置挑：小地图还是日期。 */
+  lower: 'date' | 'map';
+  date: HudDate | null;
+  map: HudMap | null;
   canRoll: boolean;
   rollLabel: string;
   hint: string;
@@ -533,18 +571,60 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   const root = el('div', 'hud');
 
   const topbar = el('div', 'topbar');
+  const iconMenu = el('div', 'icon-menu');
+  const marketBtn = iconButton('market', '股市');
+  const handBtn = iconButton('hand', '手牌');
+  const itemBtn = iconButton('item', '道具');
+  const saveBtn = iconButton('save', '存盘');
+  saveBtn.addEventListener('click', () => cb.onSave());
+  iconMenu.append(marketBtn, handBtn, itemBtn, saveBtn);
   const turnChip = el('div', 'chip', '第 1 回合');
   const phaseChip = el('div', 'chip dim-chip', '启动');
   const indexChip = el('div', 'chip dim-chip', '物价 1.000');
-  const marketChip = el('button', 'chip chip-action', '股市');
-  const handChip = el('button', 'chip chip-action', '手牌');
-  const itemChip = el('button', 'chip chip-action', '道具');
-  const saveChip = el('button', 'chip chip-action', '保存');
-  saveChip.addEventListener('click', () => cb.onSave());
-  topbar.append(turnChip, phaseChip, indexChip, marketChip, handChip, itemChip, saveChip);
-  const playerRow = el('div', 'player-row');
-  topbar.appendChild(playerRow);
+  const statusRow = el('div', 'status-row');
+  statusRow.append(turnChip, phaseChip, indexChip);
+  topbar.append(iconMenu, statusRow);
   root.appendChild(topbar);
+
+  // ---- 右侧栏：上方当前角色数据，下方日期 / 小地图（设置里挑） ----
+  const side = el('div', 'hud-side');
+  const charCell = el('div', 'hud-cell char-cell');
+  const charHead = el('div', 'char-head');
+  const charAvatar = el('span', 'char-avatar');
+  const charWho = el('div', 'char-who');
+  const charName = el('span', 'char-name', '—');
+  const charSub = el('span', 'char-sub', '');
+  charWho.append(charName, charSub);
+  charHead.append(charAvatar, charWho);
+  const charFigures = el('div', 'char-figures');
+  const cashValue = figureNode(charFigures, '现金', 'cash');
+  const depositValue = figureNode(charFigures, '存款', 'deposit');
+  const assetsValue = figureNode(charFigures, '总资产', 'assets');
+  const pointsValue = figureNode(charFigures, '点券', 'points');
+  const charFoot = el('div', 'char-foot');
+  const charLands = el('span', 'char-lands', '');
+  const charPlace = el('span', 'char-place', '');
+  charFoot.append(charLands, charPlace);
+  charCell.append(charHead, charFigures, charFoot);
+  side.appendChild(charCell);
+
+  const lowerCell = el('div', 'hud-cell lower-cell');
+  const lowerHead = el('div', 'lower-head');
+  const lowerTitle = el('span', 'lower-title', '小地图');
+  const lowerDate = el('span', 'lower-date', '');
+  lowerHead.append(lowerTitle, lowerDate);
+  const mapWrap = el('div', 'minimap-wrap');
+  const dateWrap = el('div', 'date-view hidden');
+  const dateBig = el('div', 'date-big', '');
+  const dateSub = el('div', 'date-sub', '');
+  const dateBadges = el('div', 'date-badges');
+  const marketBadge = el('span', 'date-badge', '');
+  const indexBadge = el('span', 'date-badge', '');
+  dateBadges.append(marketBadge, indexBadge);
+  dateWrap.append(dateBig, dateSub, dateBadges);
+  lowerCell.append(lowerHead, mapWrap, dateWrap);
+  side.appendChild(lowerCell);
+  root.appendChild(side);
 
   const logBox = el('div', 'log-box');
   root.appendChild(logBox);
@@ -595,7 +675,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
   const sharesWanted = (): number => Math.max(1, amountOf(sharesInput) || 10);
 
-  marketChip.addEventListener('click', () => {
+  marketBtn.addEventListener('click', () => {
     marketOpen = !marketOpen;
     marketPanel.classList.toggle('hidden', !(lastMarket && marketOpen));
   });
@@ -653,7 +733,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   handPanel.appendChild(handNote);
   root.appendChild(handPanel);
 
-  handChip.addEventListener('click', () => {
+  handBtn.addEventListener('click', () => {
     handOpen = !handOpen;
     handPanel.classList.toggle('hidden', !(handView && handOpen));
   });
@@ -717,7 +797,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   itemPanel.appendChild(itemNote);
   root.appendChild(itemPanel);
 
-  itemChip.addEventListener('click', () => {
+  itemBtn.addEventListener('click', () => {
     itemOpen = !itemOpen;
     itemPanel.classList.toggle('hidden', !(itemView && itemOpen));
   });
@@ -814,39 +894,112 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
   const overLayer = el('div', 'over-layer hidden');
   root.appendChild(overLayer);
 
-  let playerSig = '';
+  let charSig = '';
   let logSig = '';
   let modalSig = '';
   let overSig = '';
   let bankAmount = 5000;
-  let playerChips = new Map<number, { root: HTMLElement; name: HTMLElement; cash: HTMLElement; meta: HTMLElement; dot: HTMLElement }>();
+  let lastMap: HudMap | null = null;
+  let dotsSig = '';
+  const mapDots = new Map<number, SVGCircleElement>();
 
-  function rebuildPlayers(players: HudPlayer[]): void {
-    clear(playerRow);
-    playerChips = new Map();
-    for (const p of players) {
-      const chip = el('div', 'player-chip');
-      const dot = el('span', 'dot');
-      dot.style.background = p.color;
-      const name = el('span', 'player-name', p.name);
-      const cash = el('span', 'player-cash', money(p.cash));
-      const meta = el('span', 'player-meta', '');
-      chip.append(dot, name, cash, meta);
-      if (p.ai) chip.appendChild(el('span', 'ai-tag', p.aiLabel ? `电脑·${p.aiLabel}` : 'AI'));
-      playerRow.appendChild(chip);
-      playerChips.set(p.id, { root: chip, name, cash, meta, dot });
-    }
+  /** 右栏跟着「当前行动的那位」走；没人轮到时退回真人。 */
+  function focusOf(players: HudPlayer[]): HudPlayer | null {
+    return players.find((p) => p.current) ?? players.find((p) => p.human) ?? players[0] ?? null;
   }
 
-  function updatePlayers(players: HudPlayer[]): void {
-    for (const p of players) {
-      const chip = playerChips.get(p.id);
-      if (!chip) continue;
-      chip.root.classList.toggle('current', p.current);
-      chip.root.classList.toggle('bankrupt', p.bankrupt);
-      chip.cash.textContent = money(p.cash);
-      chip.meta.textContent = `地产 ${p.lands} · 点券 ${p.points}${p.god ? ` · ${p.god}` : ''}`;
+  function updateChar(p: HudPlayer | null): void {
+    if (!p) {
+      charName.textContent = '—';
+      charSub.textContent = '';
+      return;
     }
+    const sub = p.bankrupt ? '已破产' : p.ai ? (p.aiLabel ? `电脑·${p.aiLabel}` : '电脑') : '你';
+    const sig = `${p.id}:${p.name}:${p.cash}:${p.deposit}:${p.assets}:${p.points}:${p.lands}:${p.bankrupt}:${p.god}`;
+    if (sig === charSig) return;
+    charSig = sig;
+    if (charAvatar.dataset.who !== p.name) {
+      charAvatar.dataset.who = p.name;
+      charAvatar.style.borderColor = p.color;
+      charAvatar.style.backgroundImage = p.avatar ? `url("${p.avatar}")` : '';
+    }
+    charName.textContent = p.name;
+    charSub.textContent = p.god ? `${sub} · ${p.god}` : sub;
+    cashValue.textContent = money(p.cash);
+    depositValue.textContent = money(p.deposit);
+    assetsValue.textContent = money(p.assets);
+    pointsValue.textContent = String(p.points);
+    charLands.textContent = `地产 ${p.lands} 块`;
+    charPlace.textContent = p.current ? (p.human ? '轮到你' : '正在行动') : '';
+  }
+
+  /** 小地图只在几何或名单变化时重建；棋子点每帧挪。 */
+  function paintMap(map: HudMap | null, players: HudPlayer[]): void {
+    const roster = players.map((p) => `${p.id}:${p.avatar ?? ''}`).join(',');
+    if (map === lastMap && roster === dotsSig) {
+      placeDots(players);
+      return;
+    }
+    lastMap = map;
+    dotsSig = roster;
+    clear(mapWrap);
+    mapDots.clear();
+    if (!map) return;
+    const svg = svgElement('svg', {
+      class: 'minimap',
+      viewBox: `0 0 ${map.cols} ${map.rows}`,
+      preserveAspectRatio: 'xMidYMid meet',
+    });
+    for (const l of map.lands) {
+      const rect = svgElement('rect', {
+        x: String(l.col),
+        y: String(l.row),
+        width: String(l.size),
+        height: String(l.size),
+        rx: '0.15',
+        class: 'mm-land',
+      });
+      if (l.owner !== null) {
+        const owner = players.find((p) => p.id === l.owner);
+        rect.style.fill = owner ? owner.color : 'rgba(232, 237, 242, 0.5)';
+        rect.style.fillOpacity = '0.45';
+      }
+      svg.appendChild(rect);
+    }
+    if (map.loop.length > 0) {
+      const d = `${map.loop.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ')} Z`;
+      svg.appendChild(svgElement('path', { d, class: 'mm-loop' }));
+    }
+    for (const m of map.marks) {
+      const dot = svgElement('circle', { cx: String(m.x), cy: String(m.y), r: '0.42', class: 'mm-mark' });
+      dot.style.fill = TILE_MARK_COLOR[m.kind] ?? 'rgba(232, 237, 242, 0.5)';
+      svg.appendChild(dot);
+    }
+    for (const p of players) {
+      const dot = svgElement('circle', { r: '0.85', class: p.current ? 'mm-dot current' : 'mm-dot' });
+      dot.style.fill = p.color;
+      svg.appendChild(dot);
+      mapDots.set(p.id, dot);
+    }
+    mapWrap.appendChild(svg);
+    placeDots(players);
+  }
+
+  function placeDots(players: HudPlayer[]): void {
+    const map = lastMap;
+    if (!map) return;
+    const n = Math.max(players.length, 1);
+    players.forEach((p, i) => {
+      const dot = mapDots.get(p.id);
+      if (!dot) return;
+      const at = map.loop[p.tile] ?? map.loop[0];
+      if (!at) return;
+      const angle = (i / n) * Math.PI * 2;
+      const spread = players.length > 1 ? 0.42 : 0;
+      dot.setAttribute('cx', String(at[0] + Math.cos(angle) * spread));
+      dot.setAttribute('cy', String(at[1] + Math.sin(angle) * spread));
+      dot.classList.toggle('current', p.current);
+    });
   }
 
   function renderModal(modal: HudModal | null): void {
@@ -1150,19 +1303,26 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     turnChip.textContent = `第 ${state.turn + 1} 回合`;
     phaseChip.textContent = PHASE_LABEL[state.phase] ?? state.phase;
     indexChip.textContent = `物价 ${state.priceIndex.toFixed(3)}`;
-    saveChip.disabled = state.saveWhy !== null;
-    saveChip.title = state.saveWhy ?? '保存到本机（单槽位）';
+    saveBtn.disabled = state.saveWhy !== null;
+    saveBtn.title = state.saveWhy ?? '保存到本机（单槽位）';
 
-    const sig = state.players
-      .map((p) => `${p.id}:${p.name}:${p.cash}:${p.points}:${p.lands}:${p.current}:${p.bankrupt}:${p.ai}`)
-      .join('|');
-    if (sig !== playerSig) {
-      const ids = state.players.map((p) => p.id).join(',');
-      const prevIds = [...playerChips.keys()].join(',');
-      if (ids !== prevIds) rebuildPlayers(state.players);
-      updatePlayers(state.players);
-      playerSig = sig;
+    updateChar(focusOf(state.players));
+
+    lowerCell.dataset.mode = state.lower;
+    mapWrap.classList.toggle('hidden', state.lower !== 'map');
+    dateWrap.classList.toggle('hidden', state.lower !== 'date');
+    lowerTitle.textContent = state.lower === 'map' ? '小地图' : '今日';
+    lowerDate.textContent = state.date ? `${state.date.text} ${state.date.weekday}` : '';
+    if (state.date) {
+      dateBig.textContent = state.date.text;
+      dateSub.textContent = `${state.date.weekday} · 第 ${state.turn + 1} 回合`;
+      marketBadge.textContent = state.date.market;
+      marketBadge.classList.toggle('open', state.date.open);
+      marketBadge.classList.toggle('halt', !state.date.open);
+      marketBadge.title = state.date.why ?? '股市照常受理';
+      indexBadge.textContent = `物价 ${state.priceIndex.toFixed(3)}`;
     }
+    paintMap(state.map, state.players);
 
     const logJoined = state.log.join('\n');
     if (logJoined !== logSig) {
@@ -1216,6 +1376,81 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
 
   return { root, update };
 }
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+type IconKind = 'market' | 'hand' | 'item' | 'save';
+
+const ICON_PATHS: Record<IconKind, readonly string[]> = {
+  market: ['M3 20h18', 'M6 20v-5', 'M11 20V9', 'M16 20v-7', 'M21 20V4'],
+  hand: [
+    'M6 3h8l4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
+    'M13 3v5h5',
+    'M7.5 12h6',
+    'M7.5 15.5h4',
+  ],
+  item: [
+    'M4 8h16a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z',
+    'M9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2',
+    'M3 13h18',
+  ],
+  save: ['M5 3h11l3 3v15H5Z', 'M8 3v5h6V3', 'M8 21v-7h8v7'],
+};
+
+function iconButton(kind: IconKind, label: string): HTMLButtonElement {
+  const btn = el('button', 'icon-btn');
+  const svg = svgElement('svg', {
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.7',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  });
+  for (const d of ICON_PATHS[kind]) svg.appendChild(svgElement('path', { d }));
+  btn.append(svg, el('span', 'icon-label', label));
+  btn.title = label;
+  return btn;
+}
+
+/** 右栏一行读数：返回那个随帧改字的 span。 */
+function figureNode(parent: HTMLElement, label: string, tone: string): HTMLElement {
+  const box = el('div', 'fig');
+  box.appendChild(el('span', 'fig-label', label));
+  const value = el('span', `fig-value ${tone}`);
+  box.appendChild(value);
+  parent.appendChild(box);
+  return value;
+}
+
+function svgElement<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[K];
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  return node;
+}
+
+/** 小地图上非土地格的颜色（与场景里的圆盘图标大致同色系）。 */
+const TILE_MARK_COLOR: Record<string, string> = {
+  bank: '#e0b53f',
+  stock: '#58b58a',
+  fate: '#a980e8',
+  card: '#5aa7e8',
+  coupon: '#e8d45a',
+  shop: '#6fc48a',
+  arcade: '#e8994f',
+  lottery: '#e86f9c',
+  magic: '#b07ce0',
+  news: '#d8c27a',
+  company: '#54b8b0',
+  jail: '#d06a6a',
+  hospital: '#d08a8a',
+  god_deity: '#c8a0f0',
+  transport: '#8fa0ad',
+  neutral: '#8b98a4',
+};
 
 function row(label: string, value: string): HTMLElement {
   const r = el('div', 'modal-row');

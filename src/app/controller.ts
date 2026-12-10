@@ -20,7 +20,7 @@ import {
   lotteryDenyLabel,
   takenByOther,
 } from '../core/game/lottery';
-import { haltWhy, marketHaltNow } from '../core/game/market';
+import { haltIsOpen, haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
 import { Msg, type BankOp, type BidMove, type CardAim, type Decision, type MortgageOp, type NewsFired, type PassiveMove, type TradeSide, type VillainHired, type DepositsRobbed, type PointsStolen, type CardSnatched, type TollExtorted, type ItemThieved, type RentRerouted } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
@@ -91,6 +91,7 @@ import {
   type HandRow,
   type HandView,
   type HudModal,
+  type HudMap,
   type HudState,
   type ItemButton,
   type ItemRow,
@@ -151,6 +152,9 @@ const PHASE_HINT: Record<TurnPhaseName, string> = {
   TurnEnd: '回合结算…',
   Over: '对局结束',
 };
+
+/** 右侧日期格：1 = 周一 … 7 = 周日。 */
+const WEEKDAYS: readonly string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
 const ROLL_LABEL: Record<TurnPhaseName, string> = {
   Boot: '掷骰',
@@ -229,6 +233,8 @@ export class GameController {
   private handles: GameHandles | undefined;
   private human: Entity | undefined;
   private hud: ReturnType<typeof createHud> | undefined;
+  /** 右栏小地图：几何只在换盘时算一次，业主变了才重建（逐帧只挪棋子点）。 */
+  private miniMapCache: { sig: string; map: HudMap } | undefined;
   private readonly tooltip: HTMLElement;
   private visualTiles = new Map<Entity, number>();
   private log: string[] = [];
@@ -388,6 +394,11 @@ export class GameController {
         },
         onToggleDebug: () => {
           this.settings = { ...this.settings, debugPanel: !this.settings.debugPanel };
+          this.persistSettings();
+          this.renderSettings();
+        },
+        onSidePanel: (panel) => {
+          this.settings = { ...this.settings, sidePanel: panel };
           this.persistSettings();
           this.renderSettings();
         },
@@ -622,6 +633,7 @@ export class GameController {
       loadBuildingModels(),
     ]);
     this.scene.build(board, art, buildings);
+    this.miniMapCache = undefined;
     const hud = createHud({
       onRoll: () => this.requestRoll(),
       onAnswer: (action) => this.answer(action),
@@ -678,6 +690,7 @@ export class GameController {
     this.handles = undefined;
     this.hud = undefined;
     this.human = undefined;
+    this.miniMapCache = undefined;
     this.visualTiles.clear();
     this.scene.clearBoard();
     this.tooltip.classList.add('hidden');
@@ -1028,18 +1041,25 @@ export class GameController {
       const color = world.get(p, PlayerColor);
       const held = world.get(p, Possession);
       const controller = world.get(p, Controller);
+      const name = world.get(p, PlayerName)?.name ?? `玩家 ${id}`;
+      const key = spriteKeyOf(name);
       return {
         id,
-        name: world.get(p, PlayerName)?.name ?? `玩家 ${id}`,
+        name,
         color: color ? cssColor(color.rgb) : '#ffffff',
         cash: world.get(p, Wallet)?.cash ?? 0,
         points: world.get(p, Points)?.points ?? 0,
         lands: board.lands.filter((l) => ledger.view(l.id)?.owner === id).length,
+        deposit: ledger.bankOf(p).deposit,
+        assets: ledger.assetsOf(p),
         current: p === current,
+        human: p === this.human,
         bankrupt: world.has(p, Bankrupt),
         ai: controller?.isAi() ?? false,
         aiLabel: controller?.profile ? AI_STYLE_LABEL[controller.profile.who] : null,
         god: held ? `${GOD_LABEL[held.god]}剩${held.daysLeft}天` : null,
+        tile: world.get(p, TokenPosition)?.tile ?? 0,
+        avatar: key ? spriteUrl(key) : null,
       };
     });
 
@@ -1056,11 +1076,23 @@ export class GameController {
 
     const modal = this.buildModal();
     const saveDeny = canSave(world);
+    const clock = world.res(MarketClock);
+    const day = dateOf(clock.tick, handles.session.epoch);
+    const halt = marketHaltNow(world.res(HolidaySet), handles.session, clock.tick);
     return {
       turn: handles.session.turnCount,
       phase: ph,
       priceIndex: handles.session.priceIndex,
       players,
+      lower: this.settings.sidePanel,
+      date: {
+        text: `${day.year} 年 ${day.month} 月 ${day.day} 日`,
+        weekday: WEEKDAYS[day.weekday() - 1] ?? '',
+        market: haltIsOpen(halt) ? '开市' : halt.kind === 'News' ? '停牌' : '休市',
+        open: haltIsOpen(halt),
+        why: haltWhy(halt) ?? null,
+      },
+      map: this.minimapView(ledger),
       canRoll,
       rollLabel: ROLL_LABEL[ph],
       hint,
@@ -1334,6 +1366,30 @@ export class GameController {
       canTrade,
       rows,
     };
+  }
+
+  /** 右栏小地图：主环折线 + 非土地格 + 地块归属（业主没变就复用上一份）。 */
+  private minimapView(ledger: Ledger): HudMap | null {
+    const board = this.board;
+    if (!board) return null;
+    let sig = '';
+    const owners = board.lands.map((l) => {
+      const owner = ledger.view(l.id)?.owner ?? null;
+      sig += owner === null ? '-.' : `${owner}.`;
+      return owner;
+    });
+    if (this.miniMapCache?.sig === sig) return this.miniMapCache.map;
+    const map: HudMap = {
+      cols: board.gridCols,
+      rows: board.gridRows,
+      loop: board.tiles.map((t): [number, number] => [t.col + 0.5, t.row + 0.5]),
+      marks: board.tiles
+        .filter((t) => t.kind !== 'property' && t.kind !== 'road')
+        .map((t) => ({ x: t.col + 0.5, y: t.row + 0.5, kind: t.kind })),
+      lands: board.lands.map((l, i) => ({ col: l.col, row: l.row, size: l.size, owner: owners[i] ?? null })),
+    };
+    this.miniMapCache = { sig, map };
+    return map;
   }
 
   private buildModal(): HudModal | null {

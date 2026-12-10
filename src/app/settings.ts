@@ -1,4 +1,4 @@
-/** P15c 玩家设置：行走速度、调试面板与三条音量总线，单键落在 localStorage。 */
+/** P15c 玩家设置：行走速度、调试面板、右栏下格与三条音量总线，单键落在 localStorage。 */
 import { DEFAULT_VOLUMES, isVolumeLevel, normalizeVolumes, type Volumes } from '../audio/volumes';
 import { browserStorage, type SaveStorage } from './save';
 
@@ -13,15 +13,20 @@ export const SPEED_STEPS: readonly { seconds: number; label: string }[] = [
   { seconds: 0.45, label: '很慢' },
 ];
 
+/** 对局右栏下格显示什么：棋盘小地图，或者今天几月几号。 */
+export type SidePanel = 'map' | 'date';
+
 export interface Settings {
   walkStepInterval: number;
   debugPanel: boolean;
+  sidePanel: SidePanel;
   volumes: Volumes;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   walkStepInterval: 0.18,
   debugPanel: false,
+  sidePanel: 'map',
   volumes: { ...DEFAULT_VOLUMES },
 };
 
@@ -32,7 +37,8 @@ export function normalizeSettings(raw: unknown): Settings {
     ? (obj.walkStepInterval as number)
     : DEFAULT_SETTINGS.walkStepInterval;
   const debug = typeof obj.debugPanel === 'boolean' ? obj.debugPanel : DEFAULT_SETTINGS.debugPanel;
-  return { walkStepInterval: speed, debugPanel: debug, volumes: normalizeVolumes(obj.volumes) };
+  const side = obj.sidePanel === 'date' || obj.sidePanel === 'map' ? obj.sidePanel : DEFAULT_SETTINGS.sidePanel;
+  return { walkStepInterval: speed, debugPanel: debug, sidePanel: side, volumes: normalizeVolumes(obj.volumes) };
 }
 
 export function loadSettings(storage: SaveStorage | null = browserStorage() ?? null): Settings {
@@ -72,6 +78,9 @@ export function applyQuerySettings(settings: Settings, search: string): Settings
   const debug = params.get('debug');
   if (debug === '1') next.debugPanel = true;
   else if (debug === '0') next.debugPanel = false;
+
+  const side = params.get('side');
+  if (side === 'map' || side === 'date') next.sidePanel = side;
 
   const rawSpeed = params.get('speed');
   if (rawSpeed !== null) {

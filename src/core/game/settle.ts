@@ -497,24 +497,27 @@ export class Ledger {
 
   /** 全场现资产（物价指数的分子）：现金 + 存款 − 负债 + 地产折价 + 股票市值。 */
   totalAssets(): number {
-    const def = this.active.def;
-    const views = this.views();
     let total = 0;
-    for (const [player, pid] of this.solvent()) {
-      const cash = this.balance(player);
-      const bank = this.bankOf(player);
-      let nominal = 0;
-      for (const l of views) {
-        if (l.owner === pid) nominal += estateValue(def, l);
-      }
-      const estate = Math.round(nominal * this.index);
-      let stocks = 0;
-      for (const [id, n] of this.holdingsOf(player)) {
-        stocks += Math.trunc(Math.fround(this.stockPrice(id) * Math.fround(n)));
-      }
-      total += netWorth(cash, bank.deposit, bank.loan + this.mortgageDebt(pid), estate, stocks);
-    }
+    for (const [player] of this.solvent()) total += this.assetsOf(player);
     return total;
+  }
+
+  /** 一个人此刻的现资产；与物价指数的分子同一条式子（HUD 的「总资产」读它）。 */
+  assetsOf(player: Entity): number {
+    const pid = this.idOf(player);
+    if (pid === undefined) return 0;
+    const def = this.active.def;
+    let nominal = 0;
+    for (const l of this.views()) {
+      if (l.owner === pid) nominal += estateValue(def, l);
+    }
+    const estate = Math.round(nominal * this.index);
+    let stocks = 0;
+    for (const [id, n] of this.holdingsOf(player)) {
+      stocks += Math.trunc(Math.fround(this.stockPrice(id) * Math.fround(n)));
+    }
+    const bank = this.bankOf(player);
+    return netWorth(this.balance(player), bank.deposit, bank.loan + this.mortgageDebt(pid), estate, stocks);
   }
 
   /** 抵押本金也是「欠银行的钱」：不扣它，抵押就等于把钱从分子里抹掉。 */

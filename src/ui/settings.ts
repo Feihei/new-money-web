@@ -1,11 +1,12 @@
-/** P15c 设置面板：五档行走速度、三条音量总线与调试面板开关。 */
-import { SPEED_STEPS, type Settings } from '../app/settings';
+/** P15c 设置面板：五档行走速度、三条音量总线、右栏下格与调试面板开关。 */
+import { SPEED_STEPS, type Settings, type SidePanel } from '../app/settings';
 import { VOLUME_LABELS, type VolumeBus } from '../audio/volumes';
 import { el } from './dom';
 
 export interface SettingsCallbacks {
   onSpeed(seconds: number): void;
   onVolume(bus: VolumeBus, level: number): void;
+  onSidePanel(panel: SidePanel): void;
   onToggleDebug(): void;
   onClose(): void;
 }
@@ -63,6 +64,22 @@ export function createSettings(
     });
     panel.appendChild(volumeRow);
   }
+
+  panel.appendChild(el('div', 'field-label', '对局右栏'));
+  const sideRow = el('div', 'count-row speed-row');
+  const sideOptions: readonly { value: SidePanel; label: string; title: string }[] = [
+    { value: 'map', label: '小地图', title: '棋盘环线与四人的位置' },
+    { value: 'date', label: '日期', title: '今天几月几号、星期与股市开休' },
+  ];
+  for (const opt of sideOptions) {
+    const current = settings.sidePanel === opt.value;
+    const btn = el('button', 'count-option', current ? `● ${opt.label}` : opt.label);
+    if (current) btn.classList.add('selected');
+    btn.title = opt.title;
+    btn.addEventListener('click', () => cb.onSidePanel(opt.value));
+    sideRow.appendChild(btn);
+  }
+  panel.appendChild(sideRow);
 
   panel.appendChild(el('div', 'field-label', '调试面板（只读）'));
   const debugRow = el('div', 'settings-row');

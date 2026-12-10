@@ -392,7 +392,7 @@ body {
 
 .debug-panel {
   position: absolute;
-  top: 64px;
+  top: 84px;
   left: 12px;
   width: min(360px, 46vw);
   max-height: 42vh;
@@ -427,20 +427,301 @@ body {
   font-size: 14px;
 }
 
+/* ---------- 右侧栏：上方当前角色，下方日期 / 小地图 ---------- */
+
+.hud-side {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 96px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.hud-cell {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(20, 25, 31, 0.86);
+}
+
+.char-cell {
+  padding: 10px 12px 8px;
+}
+
+.char-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.char-avatar {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 9px;
+  border: 2px solid var(--line);
+  background-color: var(--panel-2);
+  background-size: 800% 100%;
+  background-position: 0% 0%;
+  background-repeat: no-repeat;
+}
+
+.char-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.char-name {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.char-sub {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.char-figures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 6px;
+  margin-top: 8px;
+}
+
+.fig {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  border: 1px solid rgba(51, 60, 71, 0.6);
+}
+
+.fig-label {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.fig-value {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fig-value.cash {
+  color: var(--ok);
+}
+
+.fig-value.points {
+  color: var(--accent);
+}
+
+.fig-value.assets {
+  color: var(--text);
+}
+
+.char-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.char-place {
+  color: var(--accent);
+}
+
+.lower-cell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  overflow: hidden;
+}
+
+.lower-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.lower-title {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.minimap-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.minimap-wrap.hidden,
+.date-view.hidden {
+  display: none;
+}
+
+.minimap {
+  width: 100%;
+  height: 100%;
+}
+
+.minimap .mm-loop {
+  fill: none;
+  stroke: rgba(232, 237, 242, 0.32);
+  stroke-width: 0.5;
+  stroke-linejoin: round;
+}
+
+.minimap .mm-land {
+  fill: rgba(232, 237, 242, 0.07);
+  stroke: rgba(232, 237, 242, 0.16);
+  stroke-width: 0.06;
+}
+
+.minimap .mm-mark {
+  stroke: rgba(0, 0, 0, 0.35);
+  stroke-width: 0.1;
+}
+
+.minimap .mm-dot {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 0.14;
+}
+
+.minimap .mm-dot.current {
+  stroke: #ffffff;
+  stroke-width: 0.24;
+}
+
+.date-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.date-big {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-sub {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.date-badges {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.date-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.date-badge.open {
+  color: var(--ok);
+  border-color: rgba(63, 174, 106, 0.5);
+}
+
+.date-badge.halt {
+  color: var(--danger);
+  border-color: rgba(224, 82, 82, 0.5);
+}
+
 .topbar {
   position: absolute;
   top: 12px;
   left: 12px;
-  right: 12px;
+  right: 324px;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 5px 10px;
   border-radius: 12px;
   background: rgba(20, 25, 31, 0.82);
   border: 1px solid var(--line);
   pointer-events: auto;
+  overflow: hidden;
+}
+
+/* ---------- 顶部图标菜单（大富翁4 那一排） ---------- */
+
+.icon-menu {
+  display: flex;
+  gap: 4px;
+}
+
+.icon-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 52px;
+  height: 48px;
+  padding: 3px 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  color: var(--text);
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .chip {
@@ -449,69 +730,11 @@ body {
   background: var(--panel-2);
   border: 1px solid var(--line);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .dim-chip {
   color: var(--dim);
-}
-
-.player-row {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
-  flex-wrap: wrap;
-}
-
-.player-chip {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  font-size: 13px;
-}
-
-.player-chip.current {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.4);
-}
-
-.player-chip.bankrupt {
-  opacity: 0.45;
-  text-decoration: line-through;
-}
-
-.player-name {
-  font-weight: 600;
-}
-
-.player-cash {
-  color: var(--ok);
-}
-
-.player-meta {
-  color: var(--dim);
-  font-size: 12px;
-}
-
-.ai-tag {
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  color: var(--dim);
-}
-
-/* 窄屏（1280×720 一类）：四人的地产/点券与电脑性格让顶栏换行，
-   而证券浮层固定 top:64px，会被第二行压住。这里只收掉这两段次要读数，
-   名字与现金保留；完整读数仍在调试面板。 */
-@media (max-width: 1700px) {
-  .player-meta,
-  .ai-tag {
-    display: none;
-  }
 }
 
 .log-box {
@@ -713,13 +936,13 @@ body {
 }
 
 .market-panel {
-  top: 64px;
-  right: 12px;
+  top: 84px;
+  right: 324px;
   width: 300px;
 }
 
 .atm-panel {
-  right: 12px;
+  right: 324px;
   bottom: 100px;
   width: 260px;
 }
@@ -885,15 +1108,6 @@ body {
   background: var(--panel-2);
   color: var(--text);
   font-size: 13px;
-}
-
-.chip-action {
-  cursor: pointer;
-  color: var(--text);
-}
-
-.chip-action:hover {
-  border-color: var(--accent);
 }
 
 .btn.tiny {
