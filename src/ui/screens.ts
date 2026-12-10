@@ -295,7 +295,6 @@ export function createMenu(
   logo.addEventListener('load', () => title.classList.add('art-hidden'));
   logo.addEventListener('error', () => logo.remove());
   card.append(logo, title);
-  card.appendChild(el('div', 'menu-sub', 'Web 移植版 · 垂直切片'));
   if (notice) card.appendChild(el('div', 'menu-note', notice));
 
   const start = el('button', 'btn primary big', '新游戏');
@@ -313,7 +312,6 @@ export function createMenu(
   else settings.disabled = true;
   card.appendChild(settings);
 
-  card.appendChild(el('div', 'menu-foot', '规则层 TypeScript · 表现层 three.js · 数据与 Bevy 版同源'));
   root.appendChild(card);
   return root;
 }

@@ -108,16 +108,12 @@ body {
   background: radial-gradient(ellipse at 50% 35%, rgba(28, 34, 42, 0.82), rgba(10, 12, 15, 0.94));
 }
 
+/* 菜单不垫板：logo 与按钮直接压在背景图上 */
 .menu-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 44px 64px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: rgba(23, 28, 35, 0.92);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  gap: 18px;
 }
 
 .menu-title {
@@ -128,22 +124,11 @@ body {
   text-indent: 18px;
 }
 
-.menu-sub {
-  color: var(--dim);
-  margin-bottom: 12px;
-}
-
 .menu-note {
   max-width: 460px;
   margin: 6px auto 0;
   font-size: 13px;
   color: #ff9b8a;
-}
-
-.menu-foot {
-  margin-top: 18px;
-  font-size: 12px;
-  color: var(--dim);
 }
 
 .btn.big {
@@ -1119,9 +1104,7 @@ body {
 /* ---------- 美术素材：菜单 / 选人 / 卡面 / 地点底图 ---------- */
 
 .screen.menu {
-  background-image:
-    linear-gradient(180deg, rgba(10, 12, 15, 0.62), rgba(10, 12, 15, 0.92)),
-    url('/assets/ui/bg_title.png');
+  background-image: url('/assets/ui/bg_title.png');
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
