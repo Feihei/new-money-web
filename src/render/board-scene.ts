@@ -81,7 +81,6 @@ const ICON_PIECE_H = 0.62;
 const ICON_FEET_Y = 0.16;
 /** 被携带的定时炸弹悬在棋子头顶（参考实现同一条锚点）。 */
 const CARRIED_LIFT = 1.72;
-const CARRIED_LABEL_Y = 0.62;
 
 export interface SceneLandState {
   id: number;
@@ -123,7 +122,8 @@ const OCC_COLORS: Record<string, number> = {
   God: 0xffd34d,
 };
 
-export interface HoverInfo {
+/** 点出来的一张小提示：棋盘上不铺常驻文字，想知道这一格是什么就点它。 */
+export interface TileHint {
   title: string;
   lines: string[];
   landId?: number;
@@ -217,35 +217,6 @@ function disposeTree(root: THREE.Object3D): void {
   });
 }
 
-function labelSprite(text: string): THREE.Sprite {
-  const pad = 12;
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2d canvas unavailable');
-  const font = '600 30px "Noto Sans SC", "Microsoft YaHei", sans-serif';
-  ctx.font = font;
-  const width = Math.ceil(ctx.measureText(text).width) + pad * 2;
-  canvas.width = width;
-  canvas.height = 48;
-  ctx.font = font;
-  ctx.fillStyle = 'rgba(12, 15, 19, 0.72)';
-  ctx.beginPath();
-  ctx.roundRect(0, 0, width, 48, 10);
-  ctx.fill();
-  ctx.fillStyle = '#e8edf2';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, width / 2, 25);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
-  const sprite = new THREE.Sprite(material);
-  const scale = 0.011;
-  sprite.scale.set(width * scale, 48 * scale, 1);
-  return sprite;
-}
-
 export class BoardScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -257,6 +228,9 @@ export class BoardScene {
   private readonly occViews = new Map<string, OccView>();
   private readonly landViews = new Map<number, LandView>();
   private readonly pickTargets: THREE.Object3D[] = [];
+  /** 每一格的中心与定义：点地面时按距离找最近的那一格。 */
+  private readonly tilePicks: { def: TileDef; at: THREE.Vector3 }[] = [];
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   /** 主环每格的折线姿态；下标 = 格号。 */
   private ringFrames: TileFrame[] = [];
   /** 主环与支线的格（按 col,row）→ 姿态。 */
@@ -273,8 +247,6 @@ export class BoardScene {
   private readonly camDir = new THREE.Vector3(1, 1.15, 1).normalize();
   /** 换局后第一次同步直接对准，不从棋盘中心飞过去。 */
   private followSnap = true;
-  private hovered: THREE.Object3D | null = null;
-  private hoverInfo: HoverInfo | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -341,11 +313,10 @@ export class BoardScene {
     this.tokenViews.clear();
     this.occViews.clear();
     this.pickTargets.length = 0;
+    this.tilePicks.length = 0;
     this.ringFrames = [];
     this.frames.clear();
     this.landFrames.clear();
-    this.hovered = null;
-    this.hoverInfo = null;
     this.ring.visible = false;
   }
 
@@ -447,6 +418,7 @@ export class BoardScene {
       };
       this.ringFrames.push(frame);
       this.frames.set(cellKey(board.tiles[i]!), frame);
+      this.tilePicks.push({ def: board.tiles[i]!, at: positions[i]! });
     }
 
     // 支线同样按等步长从接入点走出去
@@ -459,6 +431,7 @@ export class BoardScene {
         const dir = stepDir(prevDef, bt);
         const at = prevAt.clone().addScaledVector(dir, cell);
         this.frames.set(cellKey(bt), { at, yaw: Math.atan2(-dir.z, dir.x), bend: false });
+        this.tilePicks.push({ def: bt, at });
         prevDef = bt;
         prevAt = at;
       }
@@ -693,7 +666,7 @@ export class BoardScene {
       base.position.set(at.x, 0.07, at.z);
       base.receiveShadow = true;
       base.castShadow = true;
-      base.userData = { tileName: tile.name, tileKind: tile.kind, landId: tile.landId };
+      base.userData = { tileCol: tile.col, tileRow: tile.row };
       this.group.add(base);
       this.pickTargets.push(base);
 
@@ -712,12 +685,6 @@ export class BoardScene {
       icon.renderOrder = 2;
       this.group.add(icon);
     }
-
-    const label = labelSprite(tile.name);
-    label.position.set(at.x, 2.15, at.z);
-    // 跟随镜头是近景取景，标签按整盘时代的尺寸会盖住半屏，收到与棋子同宽。
-    label.scale.multiplyScalar(0.45);
-    this.group.add(label);
   }
 
   /** 一块地：方格底座 + 粉笔框 + 建筑，整体随街转、摆在街外侧。 */
@@ -805,52 +772,60 @@ export class BoardScene {
     });
   }
 
-  private landTitle(landId: number): string {
-    const land = this.board?.land(landId);
-    return land?.name ?? `地块 ${landId}`;
-  }
-
-  updateHover(clientX: number, clientY: number): HoverInfo | null {
-    if (!this.board) return null;
+  /** 点击棋盘时取那一格的事实：有实体的建筑/特殊格按射线命中，空地按地面交点找最近格。 */
+  pickAt(clientX: number, clientY: number): TileHint | null {
+    const board = this.board;
+    if (!board) return null;
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.pickTargets, false);
-    const hit = hits[0];
-    if (!hit) {
-      this.hoverInfo = null;
-      return null;
+
+    const hit = this.raycaster.intersectObjects(this.pickTargets, false)[0];
+    if (hit) {
+      const data = hit.object.userData as { landId?: number; tileCol?: number; tileRow?: number };
+      if (data.landId !== undefined) {
+        const land = board.land(data.landId);
+        if (land) return this.landHint(land, clientX, clientY);
+      }
+      if (data.tileCol !== undefined && data.tileRow !== undefined) {
+        const def = board.tileAtGrid(data.tileCol, data.tileRow)?.tile;
+        if (def) return this.tileHint(def, clientX, clientY);
+      }
     }
-    const data = hit.object.userData as { tileName?: string; tileKind?: TileKind; landId?: number };
-    const landId = data.landId;
-    const land = landId === undefined ? undefined : this.board.land(landId);
-    if (land) {
-      this.hoverInfo = {
-        title: land.name,
-        lines: [
-          `${land.landType === 'commercial' ? '商业地' : '住宅地'} · 地价 $${land.price}`,
-          land.buildingKind ? `设施：${FACILITY_LABEL[land.buildingKind]}` : '可建住宅',
-        ],
-        landId: land.id,
-        clientX,
-        clientY,
-      };
-    } else if (data.tileName) {
-      this.hoverInfo = {
-        title: data.tileName,
-        lines: [KIND_LABEL[data.tileKind ?? 'neutral']],
-        clientX,
-        clientY,
-      };
-    } else {
-      this.hoverInfo = null;
+
+    const ground = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, ground)) return null;
+    let best: { def: TileDef; d: number } | undefined;
+    for (const p of this.tilePicks) {
+      const d = Math.hypot(ground.x - p.at.x, ground.z - p.at.z);
+      if (!best || d < best.d) best = { def: p.def, d };
     }
-    return this.hoverInfo;
+    if (!best || best.d > board.cellSize * 0.72) return null;
+    return this.tileHint(best.def, clientX, clientY);
   }
 
-  getHover(): HoverInfo | null {
-    return this.hoverInfo;
+  private landHint(land: LandDef, clientX: number, clientY: number): TileHint {
+    return {
+      title: land.name,
+      lines: [
+        `${land.landType === 'commercial' ? '商业地' : '住宅地'} · 地价 $${land.price}`,
+        land.buildingKind ? `设施：${FACILITY_LABEL[land.buildingKind]}` : '可建住宅',
+      ],
+      landId: land.id,
+      clientX,
+      clientY,
+    };
+  }
+
+  private tileHint(def: TileDef, clientX: number, clientY: number): TileHint {
+    const land = def.landId === undefined ? undefined : this.board?.land(def.landId);
+    if (land) return this.landHint(land, clientX, clientY);
+    const kind = KIND_LABEL[def.kind];
+    const lines: string[] = [];
+    if (def.kind === 'coupon' && def.data.coupon) lines.push(`面额 ${def.data.coupon} 点券`);
+    else if (kind !== def.name) lines.push(kind);
+    return { title: def.name, lines, clientX, clientY };
   }
 
   clearBoard(): void {
@@ -1147,17 +1122,6 @@ export class BoardScene {
       marker.castShadow = true;
       root.add(marker);
     }
-
-    const sprite = labelSprite(occ.label);
-    sprite.position.y = carried
-      ? CARRIED_LABEL_Y
-      : texture && occ.kind === 'God'
-        ? GOD_FEET_Y + GOD_PIECE_H + 0.24
-        : texture
-          ? ICON_FEET_Y + ICON_PIECE_H + 0.18
-          : 0.7;
-    sprite.scale.multiplyScalar(0.6);
-    root.add(sprite);
 
     this.group.add(root);
     return { root, key };

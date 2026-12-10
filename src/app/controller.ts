@@ -292,8 +292,17 @@ export class GameController {
       if (this.skipNow()) ev.preventDefault();
     });
     document.addEventListener('visibilitychange', () => this.audio.setHidden(document.hidden));
-    canvas.addEventListener('pointermove', (ev) => this.onPointerMove(ev));
-    canvas.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'));
+    // 棋盘不铺常驻文字：想知道某一格是什么就点它；点别处把提示收走。
+    canvas.addEventListener('pointerdown', (ev) => this.onCanvasPick(ev));
+    document.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (!(ev.target instanceof Node) || !this.canvas.contains(ev.target)) {
+          this.tooltip.classList.add('hidden');
+        }
+      },
+      true,
+    );
     this.trackMessages();
     if (import.meta.env.DEV) {
       // 冒烟用的开发入口（对应 Rust 侧的 NM_* 旋钮）：把当前玩家挪到某一格并按落格结算。
@@ -865,12 +874,9 @@ export class GameController {
     return skipped;
   }
 
-  private onPointerMove(ev: PointerEvent): void {
-    if (!this.app || !this.board) {
-      this.tooltip.classList.add('hidden');
-      return;
-    }
-    const info = this.scene.updateHover(ev.clientX, ev.clientY);
+  private onCanvasPick(ev: PointerEvent): void {
+    if (!this.app || !this.board || ev.button !== 0) return;
+    const info = this.scene.pickAt(ev.clientX, ev.clientY);
     if (!info) {
       this.tooltip.classList.add('hidden');
       return;
