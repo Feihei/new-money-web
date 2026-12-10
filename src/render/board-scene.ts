@@ -68,6 +68,10 @@ const FACILITY_LABEL: Record<BuildingKind, string> = {
 const TOKEN_SPRITE_H = 1.5;
 const TOKEN_FEET_Y = 0.16;
 
+/** 地块只剩画在草地上的粉笔框，没有底座；这是框线与地上物件共用的落脚面
+ *  （草皮在 -0.12，抬 0.01 躲开 z 竞争）。 */
+const PLOT_SURFACE_Y = -0.11;
+
 /** 跟随取景：纵向可见多少世界单位。立牌素材里人物几乎占满整帧（实测 99%），
  *  所以棋子视觉高≈TOKEN_SPRITE_H；取六倍让角色高度约占屏幕的六分之一。 */
 const FOLLOW_VIEW_HEIGHT = TOKEN_SPRITE_H * 6;
@@ -177,10 +181,10 @@ interface BuildingView {
 }
 
 interface LandView {
-  base: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  /** 粉笔框线：地块唯一的可见部分，框里直接是草地。 */
+  frame: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   tower: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
   roof: THREE.Mesh<THREE.ConeGeometry, THREE.MeshStandardMaterial>;
-  baseColor: number;
   baseHeight: number;
   towerWidth: number;
   prop: THREE.Group | null;
@@ -501,59 +505,28 @@ export class BoardScene {
     this.camera.updateMatrixWorld();
   }
 
-  /** 地块边框：有美术就用粉笔角片拼外框，没有就退回程序化虚线。
-   *
-   * 整块地随街转（`yaw`），所以角片的位置也要在土地自己的坐标系里算。
-   */
-  private addChalkFrame(cx: number, cz: number, w: number, cells: number, yaw: number): void {
-    const art = this.art;
-    if (art?.chalkCorner && cells >= 2) {
-      const q = w * 0.5;
-      const corners = [
-        [-1, -1, 0],
-        [1, -1, -Math.PI / 2],
-        [1, 1, Math.PI],
-        [-1, 1, Math.PI / 2],
-      ] as const;
-      for (const [sx, sz, angle] of corners) {
-        const piece = new THREE.Mesh(
-          new THREE.PlaneGeometry(q, q),
-          new THREE.MeshBasicMaterial({
-            map: art.chalkCorner,
-            color: 0x4a453c,
-            transparent: true,
-            depthWrite: false,
-            toneMapped: false,
-          }),
-        );
-        // YXZ：先躺平，再在平面内转一档，最后随街转
-        piece.rotation.set(-Math.PI / 2, yaw, angle, 'YXZ');
-        const ox = (sx * w) / 4;
-        const oz = (sz * w) / 4;
-        piece.position.set(
-          cx + ox * Math.cos(yaw) + oz * Math.sin(yaw),
-          0.086,
-          cz - ox * Math.sin(yaw) + oz * Math.cos(yaw),
-        );
-        piece.renderOrder = 1;
-        this.group.add(piece);
-      }
-      return;
-    }
+  /** 粉笔框线：整块地就画这一圈虚线，没有底座、没有填色，框里直接露出草地。 */
+  private addChalkFrame(
+    cx: number,
+    cz: number,
+    w: number,
+    cells: number,
+    yaw: number,
+  ): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
     const frame = new THREE.Mesh(
       new THREE.PlaneGeometry(w * 0.99, w * 0.99),
       new THREE.MeshBasicMaterial({
-        map: art?.chalkFrame ?? chalkFrameTexture(cells),
-        color: art?.chalkFrame ? 0x4a453c : 0xffffff,
+        map: chalkFrameTexture(cells),
         transparent: true,
         depthWrite: false,
         toneMapped: false,
       }),
     );
     frame.rotation.set(-Math.PI / 2, yaw, 0, 'YXZ');
-    frame.position.set(cx, 0.084, cz);
+    frame.position.set(cx, PLOT_SURFACE_Y + 0.002, cz);
     frame.renderOrder = 1;
     this.group.add(frame);
+    return frame;
   }
 
   /** 一块地的真建筑：整套模型都克隆好、只切可见性。 */
@@ -569,7 +542,7 @@ export class BoardScene {
     if (!set) return null;
 
     const root = new THREE.Group();
-    root.position.set(cx, 0.09, cz);
+    root.position.set(cx, PLOT_SURFACE_Y, cz);
     root.rotation.y = yaw;
     this.group.add(root);
 
@@ -687,49 +660,26 @@ export class BoardScene {
     }
   }
 
-  /** 一块地：方格底座 + 粉笔框 + 建筑，整体随街转、摆在街外侧。 */
+  /** 一块地：只有一圈粉笔框和地上的建筑，框内直接是草地。 */
   private addLand(land: LandDef, cell: number): void {
     const frame = this.landFrames.get(land.id);
     if (!frame) return;
     const cx = frame.at.x;
     const cz = frame.at.z;
     const w = frame.side * 0.94;
-    const baseColor = this.art
-      ? land.landType === 'commercial'
-        ? 0xcfd3c4
-        : 0xd6d2bc
-      : land.landType === 'commercial'
-        ? 0x3d5a5a
-        : 0x4a5c3f;
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(w, 0.16, w),
-      new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.9 }),
+
+    // 地块没有实体了，点击仍要认得出这一块：一块只有拾取用途的透明面
+    const pick = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, w),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
     );
-    base.position.set(cx, 0, cz);
-    base.rotation.y = frame.yaw;
-    base.receiveShadow = true;
-    base.castShadow = true;
-    base.userData = { landId: land.id };
-    this.group.add(base);
-    this.pickTargets.push(base);
+    pick.rotation.set(-Math.PI / 2, frame.yaw, 0, 'YXZ');
+    pick.position.set(cx, PLOT_SURFACE_Y, cz);
+    pick.userData = { landId: land.id };
+    this.group.add(pick);
+    this.pickTargets.push(pick);
 
-    if (this.art?.plate) {
-      const sheet = new THREE.Mesh(
-        new THREE.PlaneGeometry(w * 0.99, w * 0.99),
-        new THREE.MeshBasicMaterial({
-          map: this.art.plate,
-          transparent: true,
-          depthWrite: false,
-          toneMapped: false,
-        }),
-      );
-      sheet.rotation.set(-Math.PI / 2, frame.yaw, 0, 'YXZ');
-      sheet.position.set(cx, 0.082, cz);
-      sheet.renderOrder = 0;
-      this.group.add(sheet);
-    }
-
-    this.addChalkFrame(cx, cz, w, land.size, frame.yaw);
+    const chalk = this.addChalkFrame(cx, cz, w, land.size, frame.yaw);
 
     const baseHeight = 0.5;
     const towerWidth = w * 0.62;
@@ -737,7 +687,7 @@ export class BoardScene {
       new THREE.BoxGeometry(towerWidth, baseHeight, towerWidth),
       new THREE.MeshStandardMaterial({ color: 0x808a96, roughness: 0.75 }),
     );
-    tower.position.set(cx, 0.08 + baseHeight / 2, cz);
+    tower.position.set(cx, PLOT_SURFACE_Y + baseHeight / 2, cz);
     tower.rotation.y = frame.yaw;
     tower.castShadow = true;
     tower.receiveShadow = true;
@@ -759,10 +709,9 @@ export class BoardScene {
     const building = this.addBuilding(land, cx, cz, frame.yaw);
 
     this.landViews.set(land.id, {
-      base,
+      frame: chalk,
       tower,
       roof,
-      baseColor,
       baseHeight,
       towerWidth,
       prop: null,
@@ -850,12 +799,6 @@ export class BoardScene {
       const view = this.landViews.get(state.id);
       if (!view) continue;
       const owner = state.ownerColor ? new THREE.Color(state.ownerColor) : null;
-      if (this.art) {
-        view.base.material.color.setHex(view.baseColor);
-        // 有楼的地靠整块地的归属色说话（模型保持原色，与参考实现的描边同一个意思）
-        if (owner) view.base.material.color.lerp(owner, view.building ? 0.35 : 0.18);
-      } else if (owner) view.base.material.color.copy(owner).multiplyScalar(0.5);
-      else view.base.material.color.setHex(view.baseColor);
       if (view.building) {
         // 有真模型：方体与纸屋顶整块收起来，按等级露一栋
         view.tower.visible = false;
@@ -870,9 +813,9 @@ export class BoardScene {
         view.tower.visible = state.level > 0 || (!this.art && owner !== null);
         const height = state.level > 0 ? view.baseHeight + state.level * 0.5 : 0.26;
         view.tower.scale.y = height / view.baseHeight;
-        view.tower.position.y = 0.08 + height / 2;
+        view.tower.position.y = PLOT_SURFACE_Y + height / 2;
         view.roof.visible = view.tower.visible;
-        view.roof.position.y = 0.08 + height + 0.22;
+        view.roof.position.y = PLOT_SURFACE_Y + height + 0.22;
       }
       this.syncProp(view, state, owner);
     }
@@ -1039,6 +982,10 @@ export class BoardScene {
     root.position.set(cx, 0, cz);
     root.quaternion.copy(this.camera.quaternion);
 
+    // 地块没有厚度了，贴图再按「中心对齐格心」放就会埋进草地里一半；
+    // 这里统一让底边落在格心（框心），整张图露在草地之上。
+    const layerY = PLOT_SURFACE_Y + size / 2;
+
     const layer = (map: THREE.Texture, tint: THREE.Color | null, order: number, z: number) => {
       const material = new THREE.MeshBasicMaterial({
         map,
@@ -1050,7 +997,7 @@ export class BoardScene {
       if (tint) material.color.copy(tint);
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
       mesh.scale.set(size, size, 1);
-      mesh.position.set(0, 0.1 + size / 2, z);
+      mesh.position.set(0, layerY, z);
       mesh.renderOrder = order;
       root.add(mesh);
       return mesh;

@@ -149,30 +149,21 @@ export function textureOf(rel: string): THREE.Texture | null {
 /** 棋盘全套贴图；任一张缺失只让那一处退回几何。 */
 export interface BoardArt {
   grass: THREE.Texture | null;
-  plate: THREE.Texture | null;
   road: THREE.Texture | null;
-  chalkFrame: THREE.Texture | null;
-  chalkCorner: THREE.Texture | null;
   discs: Partial<Record<TileKind, THREE.Texture>>;
   /** 神明与道路放置物立牌，键是 `pieceKeyOf` 的返回值。 */
   pieces: Map<string, THREE.Texture>;
 }
 
 const GRASS = 'textures/road/grass.png';
-const PLATE = 'textures/board/plate.png';
 const ROAD_UNIT = 'textures/road/units/straight_orth.png';
-const CHALK_FRAME = 'textures/board/chalk_frame.png';
-const CHALK_CORNER = 'textures/board/chalk_corner.png';
 
 export async function loadBoardArt(): Promise<BoardArt> {
   const discKinds = Object.keys(DISC_FILE) as Exclude<TileKind, 'property' | 'road'>[];
   const pieceKeys = [...Object.values(GOD_FILE), ...Object.values(OCC_FILE)];
   await loadImages([
     GRASS,
-    PLATE,
     ROAD_UNIT,
-    CHALK_FRAME,
-    CHALK_CORNER,
     ...discKinds.map((kind) => `textures/disc/${DISC_FILE[kind]}.png`),
     ...pieceKeys.map((key) => `pieces/${key}.png`),
   ]);
@@ -188,10 +179,7 @@ export async function loadBoardArt(): Promise<BoardArt> {
   }
   return {
     grass: textureOf(GRASS),
-    plate: textureOf(PLATE),
     road: textureOf(ROAD_UNIT),
-    chalkFrame: textureOf(CHALK_FRAME),
-    chalkCorner: textureOf(CHALK_CORNER),
     discs,
     pieces,
   };

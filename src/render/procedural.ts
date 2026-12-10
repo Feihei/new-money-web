@@ -133,7 +133,7 @@ export function chalkFrameTexture(cells: number): THREE.CanvasTexture {
   const size = cells > 1 ? 512 : 256;
   return cached(`chalk-${cells}`, size, (ctx) => {
     const inset = size * 0.055;
-    const line = size * 0.012;
+    const line = size * 0.016;
     ctx.lineCap = 'round';
     for (let pass = 0; pass < 3; pass++) {
       ctx.strokeStyle = pass === 0 ? 'rgba(224, 231, 222, 0.62)' : 'rgba(224, 231, 222, 0.24)';
