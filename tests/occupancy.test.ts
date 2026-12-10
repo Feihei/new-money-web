@@ -9,6 +9,7 @@ import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { CardSet } from '../src/core/game/cards';
 import { Inventory, ITEM_LABEL, ITEM_KINDS, type ItemKind } from '../src/core/game/items';
 import { BuildingLevel, Owner } from '../src/core/game/land';
+import { PendingDecision } from '../src/core/game/pending';
 import { Msg } from '../src/core/game/msgs';
 import {
   BOMB_STEPS,
@@ -133,6 +134,27 @@ function remote(g: Game, player: Entity, steps: number): void {
   step(g, 3);
 }
 
+/** 把回合推下去，直到指定玩家进入 `WaitRoll`（落格窗口一律「办完 / 不买」）。 */
+function untilWaitRoll(g: Game, player: Entity): void {
+  for (let i = 0; i < 400; i++) {
+    const w = g.app.world;
+    const ph = phase(w);
+    if (ph === 'WaitRoll' && g.order.current() === player) return;
+    if (ph === 'WaitRoll') {
+      w.send(Msg.RequestRoll, { player: g.order.current()!, dice: 0 });
+    } else if (ph === 'WaitDecision') {
+      const active = w.res(PendingDecision).active();
+      if (active) {
+        const [asked, about] = active;
+        const action = about.kind === 'Buy' || about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+        w.send(Msg.DecisionChosen, { player: asked, action });
+      }
+    }
+    step(g);
+  }
+  throw new Error(`没有等到玩家 ${player} 的 WaitRoll`);
+}
+
 const tileOf = (g: Game, p: Entity): number => g.app.world.get(p, TokenPosition)!.tile;
 const detentionOf = (g: Game, p: Entity): Detention | undefined => g.app.world.get(p, Detention);
 
@@ -215,7 +237,7 @@ describe('放置物口径', () => {
 });
 
 describe('路障', () => {
-  it('截断剩余步数：走到路障那一格停下，DiceRolled.steps 仍是骰面（含放置者自己）', () => {
+  it('挡一次即消失：截断剩余步数、走到路障格停下，DiceRolled.steps 仍是骰面（含放置者自己）', () => {
     const g = makeGame();
     const w = g.app.world;
     waitRoll(g);
@@ -229,14 +251,37 @@ describe('路障', () => {
     expect(g.ev.of(Msg.ItemPlaced)).toEqual([{ player: p0, item: 'Roadblock', tile: at }]);
     remote(g, p0, 5);
 
-    // 路障格保留、后面的 3 格一步都不走
+    // 路障格保留到这一脚：后面的 3 格一步都不走；拦完就散
     expect(tileOf(g, p0)).toBe(at);
     expect(g.ev.of(Msg.DiceRolled)[0]!.steps).toBe(5);
     expect(g.ev.of(Msg.DiceRolled)[0]!.to).toBe(5);
     expect(g.ev.of(Msg.TileStepped).map((s) => s.tile)).toEqual(
       Array.from({ length: at }, (_, i) => i + 1),
     );
-    expect(occupancyOnTile(w, at)?.[1].kind).toBe('Roadblock');
+    expect(occupancyOnTile(w, at)).toBeUndefined();
+  });
+
+  it('拦下第一个人之后就散了：第二个人再走到那一格不再停下', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    waitRoll(g);
+    const p0 = g.order.current()!;
+    const p1 = g.players.find((p) => p !== p0)!;
+    pose(g, p0, 0);
+    pose(g, p1, 0);
+
+    const at = 1; // 南京路：干净路面，落格只会弹买地报价
+    place(g, p0, 'Roadblock', at);
+    give(g, p0, 'RemoteDice');
+    remote(g, p0, 5);
+    expect(tileOf(g, p0)).toBe(at);
+    expect(occupancyOnTile(w, at)).toBeUndefined();
+
+    untilWaitRoll(g, p1);
+    give(g, p1, 'RemoteDice');
+    remote(g, p1, 6);
+    // 路障已经散了：P1 一路走到 6 号格，不在 1 号停下
+    expect(tileOf(g, p1)).toBe(6);
   });
 });
 

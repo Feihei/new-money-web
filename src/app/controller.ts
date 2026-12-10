@@ -71,6 +71,7 @@ import { canSave, captureSnapshot, SAVE_DENY_LABEL } from '../core/game/snapshot
 import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
 import { MarketClock, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
+import { PerformanceHold } from '../core/game/turn';
 import { readSave, writeSave } from './save';
 import { applyQuerySettings, applyWalkSpeed, loadSettings, saveSettings, type Settings } from './settings';
 import { BoardScene, type SceneOccupancyState } from '../render/board-scene';
@@ -131,7 +132,7 @@ const BOARD_OPTIONS: BoardOption[] = [
 
 /** 道具浮层里那一句说明（与规则层同一份口径，只是换了人话）。 */
 const ITEM_DESC: Record<ItemKind, string> = {
-  Roadblock: '谁走到就停，不消耗——包括你自己。掷骰前放，放在前方 6 格内。',
+  Roadblock: '谁走到就停，拦下一次后消失——包括你自己。掷骰前放，放在前方 6 格内。',
   Mine: '踩到的人住院 3 天、载具报废；自己踩也炸。',
   TimeBomb: '拾取后累计走满 38 步爆炸：当格建筑降 1 级，当格所有人住院 5 天。',
   RemoteDice: '掷骰前用一颗，指定本回合走 1..6 格（乌龟仍会夹到 1 格）。',
@@ -240,7 +241,6 @@ export class GameController {
   private charactersLoaded = false;
   private mapPins: readonly MapPin[] = [];
   private dialogue: Record<string, Record<string, string>> = {};
-  private caption: { name: string; line: string; until: number } | null = null;
   private stockSet: StockSet | undefined;
   private holidaySet: HolidaySet | undefined;
   private fateCards: CardSet | undefined;
@@ -660,7 +660,6 @@ export class GameController {
     this.handles = undefined;
     this.hud = undefined;
     this.human = undefined;
-    this.caption = null;
     this.visualTiles.clear();
     this.scene.clearBoard();
     this.tooltip.classList.add('hidden');
@@ -677,9 +676,18 @@ export class GameController {
     if (app && world) {
       const rules = world.tryRes(GameRules);
       if (rules) applyWalkSpeed(rules, this.settings);
+      // 台词闸（对齐 Bevy 的 PerformanceHold）：队列里还有台词要念，本帧不推进回合机。
+      const hold = world.tryRes(PerformanceHold);
+      if (hold) hold.value = this.audio.voicePending;
       app.update(dt);
       this.collectMessages();
-      this.scene.sync(this.landStates(), this.playerStates(), Math.min(dt, 0.05));
+      const speaking = this.audio.speaking;
+      this.scene.sync(
+        this.landStates(),
+        this.playerStates(),
+        Math.min(dt, 0.05),
+        speaking?.speaker ?? undefined,
+      );
       this.scene.syncOccupancy(this.occupancyStates());
       const hud = this.hud;
       if (hud) hud.update(this.hudState());
@@ -717,11 +725,8 @@ export class GameController {
 
   private voiceOfPlayer(e: Entity | undefined, event: VoiceEvent): void {
     const id = this.voiceIdOf(e);
-    this.audio.say(id, event);
     const line = id === null ? undefined : this.dialogue[id]?.[event];
-    if (line !== undefined && e !== undefined) {
-      this.caption = { name: this.nameOf(e), line, until: performance.now() + 4200 };
-    }
+    this.audio.say(id, event, e ?? null, e === undefined ? '' : this.nameOf(e), line ?? '');
   }
 
   private requestRoll(): void {
@@ -1049,8 +1054,8 @@ export class GameController {
       debug: this.settings.debugPanel ? this.debugLines(world, handles) : null,
       over: ph === 'Over' ? { winner: this.winnerName() } : null,
       caption:
-        this.caption !== null && performance.now() < this.caption.until
-          ? { name: this.caption.name, line: this.caption.line }
+        this.audio.speaking !== null && this.audio.speaking.text !== ''
+          ? { name: this.audio.speaking.name, line: this.audio.speaking.text }
           : null,
     };
   }

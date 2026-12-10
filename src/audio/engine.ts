@@ -63,6 +63,10 @@ const EVENT_TRACKS: Record<EventTrack, string> = {
 interface VoiceRequest {
   key: string;
   event: VoiceEvent;
+  /** 说话的人（场景里的棋子实体）；只给镜头与字幕用，音频本体不读它。 */
+  speaker: number | null;
+  name: string;
+  text: string;
 }
 
 export class AudioEngine {
@@ -77,6 +81,7 @@ export class AudioEngine {
   private worldIndex = 0;
   private voice: HTMLAudioElement | null = null;
   private voiceQueue: VoiceRequest[] = [];
+  private voiceCurrent: VoiceRequest | null = null;
   private voicePlaying = false;
   private missingVoice = new Set<string>();
   private lastSfx = new Map<SfxKey, number>();
@@ -130,6 +135,19 @@ export class AudioEngine {
     return this.voicePlaying;
   }
 
+  /** 台词队列里还有东西要念（正在念的 + 排队的）：表现层拿它按回合机。 */
+  get voicePending(): boolean {
+    // 还没解锁就没人念得出声，此时按闸只会让回合机永远停住。
+    return this.unlocked && (this.voicePlaying || this.voiceQueue.length > 0);
+  }
+
+  /** 此刻正在念的那一句；字幕与镜头焦点都读它，念完立刻为 null。 */
+  get speaking(): { speaker: number | null; name: string; text: string } | null {
+    const line = this.voiceCurrent;
+    if (!line) return null;
+    return { speaker: line.speaker, name: line.name, text: line.text };
+  }
+
   playSfx(key: SfxKey): void {
     if (!this.unlocked) this.unlock();
     const ctx = this.ctx;
@@ -143,12 +161,18 @@ export class AudioEngine {
     this.renderSfx(key, ctx, out);
   }
 
-  say(key: string | null | undefined, event: VoiceEvent): void {
+  say(
+    key: string | null | undefined,
+    event: VoiceEvent,
+    speaker: number | null = null,
+    name = '',
+    text = '',
+  ): void {
     if (!key) return;
     const full = `${key}/${event}`;
     if (this.missingVoice.has(full)) return;
     if (this.voiceQueue.length >= 8) return;
-    this.voiceQueue.push({ key, event });
+    this.voiceQueue.push({ key, event, speaker, name, text });
     this.pumpVoice();
   }
 
@@ -162,14 +186,19 @@ export class AudioEngine {
       el.pause();
     }
     this.voicePlaying = false;
+    this.voiceCurrent = null;
     this.pumpVoice();
   }
 
   private pumpVoice(): void {
     if (this.voicePlaying || !this.unlocked) return;
     const next = this.voiceQueue.shift();
-    if (!next) return;
+    if (!next) {
+      this.voiceCurrent = null;
+      return;
+    }
     this.voicePlaying = true;
+    this.voiceCurrent = next;
     const el = this.voice ?? new Audio();
     this.voice = el;
     el.onended = null;
@@ -178,15 +207,20 @@ export class AudioEngine {
     el.volume = gainOf(this.levels.voice);
     el.onended = () => {
       this.voicePlaying = false;
+      this.voiceCurrent = null;
       this.pumpVoice();
     };
     el.onerror = () => {
       this.missingVoice.add(`${next.key}/${next.event}`);
       this.voicePlaying = false;
+      this.voiceCurrent = null;
       this.pumpVoice();
     };
     void el.play().catch(() => {
+      // 起播被拒（自动播放策略）不能让队列把回合机闸死：跳过这一条，接着试下一条。
       this.voicePlaying = false;
+      this.voiceCurrent = null;
+      this.pumpVoice();
     });
   }
 

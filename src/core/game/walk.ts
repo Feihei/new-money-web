@@ -69,7 +69,8 @@ export function planWalk(
  * 逐格推进：补齐应到步数，每步一条 `TileStepped`；队列走空即到站并转入 `Landed`。
  *
  * P5 起走步循环还负责**道路放置物**：地雷/恶犬/定时炸弹的触发在这里清空剩余路径并停住，
- * 只做与「还能不能走」有关的状态改动；住院与拆房由 `resolveHaltSystem` 在 `Halted` 阶段应用。
+ * 路障在这里拦下最后一步并当场消耗；只做与「还能不能走」有关的状态改动；
+ * 住院与拆房由 `resolveHaltSystem` 在 `Halted` 阶段应用。
  */
 export const walkStepSystem: SysFn = (w) => {
   const clock = w.res(WalkClock);
@@ -110,11 +111,11 @@ export const walkStepSystem: SysFn = (w) => {
             bomb = oe;
             break;
           case 'Roadblock':
-            // 掷骰入队时已经截断；小偷是唯一能穿过去的人 —— 他顺手把路障搬走
-            if (thief) {
-              w.cmd.despawn(oe);
-              w.send(Msg.ItemThieved, { thief: e, item: 'Roadblock', tile });
-            }
+            // 挡一次即消失（2026-12-09 口径）：路径在掷骰入队时已截断到这一格，
+            // 走到这里就是「被它拦下」的那一下，拦完就散。
+            // 小偷例外：他不被挡，顺手把路障搬走（消息给雇主收货）。
+            w.cmd.despawn(oe);
+            if (thief) w.send(Msg.ItemThieved, { thief: e, item: 'Roadblock', tile });
             break;
           case 'Chest':
             break;

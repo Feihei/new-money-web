@@ -863,7 +863,14 @@ export class BoardScene {
     return frame ? frame.at.clone() : undefined;
   }
 
-  sync(lands: readonly SceneLandState[], players: readonly ScenePlayerState[], dt: number): void {
+  /** `focus` 是「此刻在说话的人」（台词优先，对齐 Bevy 的镜头焦点评级）；
+   *  没人说话时回到当前回合的棋子。 */
+  sync(
+    lands: readonly SceneLandState[],
+    players: readonly ScenePlayerState[],
+    dt: number,
+    focus?: number,
+  ): void {
     for (const state of lands) {
       const view = this.landViews.get(state.id);
       if (!view) continue;
@@ -955,10 +962,13 @@ export class BoardScene {
     }
     if (!players.some((p) => p.current)) this.ring.visible = false;
 
-    // 镜头跟着当前棋子的视觉位置走（不是逻辑格号）：跟插值后的位置，镜头才不会甩在棋子前面。
-    const active = players.find((p) => p.current && this.tokenViews.has(p.id));
-    if (active) {
-      const at = this.tokenViews.get(active.id)!.current;
+    // 镜头焦点的优先级：说话的人 > 当前回合的人。跟的是插值后的视觉位置
+    // （不是逻辑格号）：跟插值后的位置，镜头才不会甩在棋子前面。
+    const followed =
+      (focus !== undefined ? players.find((p) => p.id === focus && this.tokenViews.has(p.id)) : undefined) ??
+      players.find((p) => p.current && this.tokenViews.has(p.id));
+    if (followed) {
+      const at = this.tokenViews.get(followed.id)!.current;
       if (this.followSnap) {
         this.focus.copy(at);
         this.followSnap = false;
