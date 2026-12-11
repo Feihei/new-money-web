@@ -361,7 +361,7 @@ export function createSetup(
   onBack: () => void,
   pins: readonly MapPin[] = [],
 ): { root: HTMLElement; setBusy(busy: boolean): void; setError(text: string): void } {
-  let boardId = boards[0]?.id ?? 'prototype';
+  let boardId = boards[0]?.id ?? 'shanghai';
   let playerCount = 2;
   /** 每个座位一个角色 id；`null` 是空座。座位 0 永远是真人。 */
   let seats: (string | null)[] = [];

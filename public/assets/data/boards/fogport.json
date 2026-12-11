@@ -1,0 +1,1039 @@
+{
+ "board_name": "fogport",
+ "start_cash": 150000,
+ "cell_size": 2.0,
+ "grid_cols": 24,
+ "grid_rows": 22,
+ "loop": [
+  {
+   "id": 0,
+   "col": 5,
+   "row": 6,
+   "type": "bank",
+   "name": "雾港银行"
+  },
+  {
+   "id": 1,
+   "col": 6,
+   "row": 6,
+   "type": "property",
+   "name": "泊位一号码头",
+   "land_id": 0
+  },
+  {
+   "id": 2,
+   "col": 7,
+   "row": 6,
+   "type": "property",
+   "name": "鱼市街",
+   "land_id": 1
+  },
+  {
+   "id": 3,
+   "col": 8,
+   "row": 6,
+   "type": "property",
+   "name": "缆绳巷",
+   "land_id": 2
+  },
+  {
+   "id": 4,
+   "col": 9,
+   "row": 7,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 30,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 5,
+   "col": 10,
+   "row": 8,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 40,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 6,
+   "col": 11,
+   "row": 7,
+   "type": "shop",
+   "name": "码头百货",
+   "data": {
+    "stock": "stock_003"
+   }
+  },
+  {
+   "id": 7,
+   "col": 12,
+   "row": 6,
+   "type": "arcade",
+   "name": "雾港游乐场"
+  },
+  {
+   "id": 8,
+   "col": 13,
+   "row": 6,
+   "type": "property",
+   "name": "灯塔码头商场",
+   "land_id": 3
+  },
+  {
+   "id": 9,
+   "col": 14,
+   "row": 6,
+   "type": "property",
+   "name": "灯塔码头商场",
+   "land_id": 3
+  },
+  {
+   "id": 10,
+   "col": 15,
+   "row": 6,
+   "type": "property",
+   "name": "潮声巷",
+   "land_id": 4
+  },
+  {
+   "id": 11,
+   "col": 16,
+   "row": 6,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 12,
+   "col": 16,
+   "row": 7,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 13,
+   "col": 16,
+   "row": 8,
+   "type": "property",
+   "name": "钟楼大街",
+   "land_id": 5
+  },
+  {
+   "id": 14,
+   "col": 16,
+   "row": 9,
+   "type": "property",
+   "name": "铜钟巷",
+   "land_id": 6
+  },
+  {
+   "id": 15,
+   "col": 16,
+   "row": 10,
+   "type": "property",
+   "name": "鸽子广场",
+   "land_id": 7
+  },
+  {
+   "id": 16,
+   "col": 15,
+   "row": 11,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
+   "id": 17,
+   "col": 14,
+   "row": 12,
+   "type": "company",
+   "name": "雾港航运",
+   "data": {
+    "stock": "stock_001",
+    "fee": {
+     "per_step": {
+      "rate": 140,
+      "requires_mount": false
+     }
+    }
+   }
+  },
+  {
+   "id": 18,
+   "col": 15,
+   "row": 13,
+   "type": "magic",
+   "name": "魔法屋"
+  },
+  {
+   "id": 19,
+   "col": 16,
+   "row": 14,
+   "type": "news",
+   "name": "新闻中心"
+  },
+  {
+   "id": 20,
+   "col": 16,
+   "row": 15,
+   "type": "property",
+   "name": "铁桥南路",
+   "land_id": 8
+  },
+  {
+   "id": 21,
+   "col": 16,
+   "row": 16,
+   "type": "property",
+   "name": "铆钉街",
+   "land_id": 9
+  },
+  {
+   "id": 22,
+   "col": 16,
+   "row": 17,
+   "type": "property",
+   "name": "铁桥饭店",
+   "land_id": 10
+  },
+  {
+   "id": 23,
+   "col": 16,
+   "row": 18,
+   "type": "property",
+   "name": "铁桥饭店",
+   "land_id": 10
+  },
+  {
+   "id": 24,
+   "col": 15,
+   "row": 18,
+   "type": "property",
+   "name": "云梯巷",
+   "land_id": 11
+  },
+  {
+   "id": 25,
+   "col": 14,
+   "row": 18,
+   "type": "property",
+   "name": "石阶街",
+   "land_id": 12
+  },
+  {
+   "id": 26,
+   "col": 13,
+   "row": 18,
+   "type": "property",
+   "name": "雾灯路",
+   "land_id": 13
+  },
+  {
+   "id": 27,
+   "col": 12,
+   "row": 18,
+   "type": "property",
+   "name": "天桥道",
+   "land_id": 14
+  },
+  {
+   "id": 28,
+   "col": 11,
+   "row": 17,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 50,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 29,
+   "col": 10,
+   "row": 16,
+   "type": "lottery",
+   "name": "彩票中心"
+  },
+  {
+   "id": 30,
+   "col": 9,
+   "row": 17,
+   "type": "jail",
+   "name": "看守所",
+   "branch": {
+    "type": "jail",
+    "tiles": [
+     {
+      "col": 9,
+      "row": 16,
+      "type": "jail",
+      "name": "看守所",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "id": 31,
+   "col": 8,
+   "row": 18,
+   "type": "shop",
+   "name": "潮汐百货",
+   "data": {
+    "stock": "stock_004"
+   }
+  },
+  {
+   "id": 32,
+   "col": 7,
+   "row": 18,
+   "type": "property",
+   "name": "潮汐路",
+   "land_id": 15
+  },
+  {
+   "id": 33,
+   "col": 6,
+   "row": 18,
+   "type": "property",
+   "name": "贝壳街",
+   "land_id": 16
+  },
+  {
+   "id": 34,
+   "col": 5,
+   "row": 18,
+   "type": "property",
+   "name": "海风巷",
+   "land_id": 17
+  },
+  {
+   "id": 35,
+   "col": 4,
+   "row": 18,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 36,
+   "col": 4,
+   "row": 17,
+   "type": "property",
+   "name": "南屏晚街",
+   "land_id": 18
+  },
+  {
+   "id": 37,
+   "col": 4,
+   "row": 16,
+   "type": "property",
+   "name": "旧城墙",
+   "land_id": 19
+  },
+  {
+   "id": 38,
+   "col": 4,
+   "row": 15,
+   "type": "property",
+   "name": "灯笼巷",
+   "land_id": 20
+  },
+  {
+   "id": 39,
+   "col": 4,
+   "row": 14,
+   "type": "property",
+   "name": "雨棚街",
+   "land_id": 21
+  },
+  {
+   "id": 40,
+   "col": 5,
+   "row": 13,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
+   "id": 41,
+   "col": 6,
+   "row": 12,
+   "type": "company",
+   "name": "雾港地产",
+   "data": {
+    "stock": "stock_002",
+    "fee": {
+     "random_stay": {
+      "sides": 6,
+      "per_day": 420
+     }
+    }
+   }
+  },
+  {
+   "id": 42,
+   "col": 5,
+   "row": 11,
+   "type": "hospital",
+   "name": "雾港医院",
+   "branch": {
+    "type": "hospital",
+    "tiles": [
+     {
+      "col": 6,
+      "row": 11,
+      "type": "hospital",
+      "name": "雾港医院",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "id": 43,
+   "col": 4,
+   "row": 10,
+   "type": "magic",
+   "name": "魔法屋"
+  },
+  {
+   "id": 44,
+   "col": 4,
+   "row": 9,
+   "type": "property",
+   "name": "中央广场",
+   "land_id": 22
+  },
+  {
+   "id": 45,
+   "col": 4,
+   "row": 8,
+   "type": "property",
+   "name": "钟摆街",
+   "land_id": 23
+  },
+  {
+   "id": 46,
+   "col": 4,
+   "row": 7,
+   "type": "property",
+   "name": "梧桐道",
+   "land_id": 24
+  },
+  {
+   "id": 47,
+   "col": 4,
+   "row": 6,
+   "type": "property",
+   "name": "雾都大道",
+   "land_id": 25
+  }
+ ],
+ "lands": [
+  {
+   "id": 0,
+   "col": 6,
+   "row": 5,
+   "size": 1,
+   "name": "泊位一号码头",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 7000,
+   "rent": [
+    280,
+    840,
+    1960,
+    3920,
+    6720,
+    11200
+   ],
+   "upgrade_cost": 3500
+  },
+  {
+   "id": 1,
+   "col": 7,
+   "row": 5,
+   "size": 1,
+   "name": "鱼市街",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 8000,
+   "rent": [
+    320,
+    960,
+    2240,
+    4480,
+    7680,
+    12800
+   ],
+   "upgrade_cost": 4000
+  },
+  {
+   "id": 2,
+   "col": 8,
+   "row": 5,
+   "size": 1,
+   "name": "缆绳巷",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 3,
+   "col": 13,
+   "row": 4,
+   "size": 2,
+   "name": "灯塔码头商场",
+   "owner": null,
+   "level": 0,
+   "group": "eastbank",
+   "land_type": "commercial",
+   "price": 14000,
+   "rent": [
+    560,
+    1680,
+    3920,
+    7840,
+    13440,
+    22400
+   ],
+   "upgrade_cost": 7000,
+   "building_kind": "mall",
+   "fee": {
+    "random_amount": {
+     "sides": 6,
+     "tiers": [
+      300,
+      600,
+      900,
+      1200,
+      1800,
+      2400
+     ]
+    }
+   }
+  },
+  {
+   "id": 4,
+   "col": 15,
+   "row": 5,
+   "size": 1,
+   "name": "潮声巷",
+   "owner": null,
+   "level": 0,
+   "group": "eastbank",
+   "land_type": "residential",
+   "price": 10000,
+   "rent": [
+    400,
+    1200,
+    2800,
+    5600,
+    9600,
+    16000
+   ],
+   "upgrade_cost": 5000
+  },
+  {
+   "id": 5,
+   "col": 17,
+   "row": 8,
+   "size": 1,
+   "name": "钟楼大街",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 14000,
+   "rent": [
+    560,
+    1680,
+    3920,
+    7840,
+    13440,
+    22400
+   ],
+   "upgrade_cost": 7000
+  },
+  {
+   "id": 6,
+   "col": 17,
+   "row": 9,
+   "size": 1,
+   "name": "铜钟巷",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 12000,
+   "rent": [
+    480,
+    1440,
+    3360,
+    6720,
+    11520,
+    19200
+   ],
+   "upgrade_cost": 6000
+  },
+  {
+   "id": 7,
+   "col": 17,
+   "row": 10,
+   "size": 1,
+   "name": "鸽子广场",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 15000,
+   "rent": [
+    600,
+    1800,
+    4200,
+    8400,
+    14400,
+    24000
+   ],
+   "upgrade_cost": 7500
+  },
+  {
+   "id": 8,
+   "col": 17,
+   "row": 15,
+   "size": 1,
+   "name": "铁桥南路",
+   "owner": null,
+   "level": 0,
+   "group": "ironbridge",
+   "land_type": "residential",
+   "price": 13000,
+   "rent": [
+    520,
+    1560,
+    3640,
+    7280,
+    12480,
+    20800
+   ],
+   "upgrade_cost": 6500
+  },
+  {
+   "id": 9,
+   "col": 17,
+   "row": 16,
+   "size": 1,
+   "name": "铆钉街",
+   "owner": null,
+   "level": 0,
+   "group": "ironbridge",
+   "land_type": "residential",
+   "price": 14000,
+   "rent": [
+    560,
+    1680,
+    3920,
+    7840,
+    13440,
+    22400
+   ],
+   "upgrade_cost": 7000
+  },
+  {
+   "id": 10,
+   "col": 17,
+   "row": 17,
+   "size": 2,
+   "name": "铁桥饭店",
+   "owner": null,
+   "level": 0,
+   "group": "ironbridge",
+   "land_type": "commercial",
+   "price": 17000,
+   "rent": [
+    680,
+    2040,
+    4760,
+    9520,
+    16320,
+    27200
+   ],
+   "upgrade_cost": 8500,
+   "building_kind": "hotel",
+   "fee": {
+    "random_stay": {
+     "sides": 4,
+     "per_day": 800
+    }
+   }
+  },
+  {
+   "id": 11,
+   "col": 15,
+   "row": 19,
+   "size": 1,
+   "name": "云梯巷",
+   "owner": null,
+   "level": 0,
+   "group": "cloudstair",
+   "land_type": "residential",
+   "price": 12000,
+   "rent": [
+    480,
+    1440,
+    3360,
+    6720,
+    11520,
+    19200
+   ],
+   "upgrade_cost": 6000
+  },
+  {
+   "id": 12,
+   "col": 14,
+   "row": 19,
+   "size": 1,
+   "name": "石阶街",
+   "owner": null,
+   "level": 0,
+   "group": "cloudstair",
+   "land_type": "residential",
+   "price": 11000,
+   "rent": [
+    440,
+    1320,
+    3080,
+    6160,
+    10560,
+    17600
+   ],
+   "upgrade_cost": 5500
+  },
+  {
+   "id": 13,
+   "col": 13,
+   "row": 19,
+   "size": 1,
+   "name": "雾灯路",
+   "owner": null,
+   "level": 0,
+   "group": "cloudstair",
+   "land_type": "residential",
+   "price": 13000,
+   "rent": [
+    520,
+    1560,
+    3640,
+    7280,
+    12480,
+    20800
+   ],
+   "upgrade_cost": 6500
+  },
+  {
+   "id": 14,
+   "col": 12,
+   "row": 19,
+   "size": 1,
+   "name": "天桥道",
+   "owner": null,
+   "level": 0,
+   "group": "cloudstair",
+   "land_type": "residential",
+   "price": 10000,
+   "rent": [
+    400,
+    1200,
+    2800,
+    5600,
+    9600,
+    16000
+   ],
+   "upgrade_cost": 5000
+  },
+  {
+   "id": 15,
+   "col": 7,
+   "row": 19,
+   "size": 1,
+   "name": "潮汐路",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 16,
+   "col": 6,
+   "row": 19,
+   "size": 1,
+   "name": "贝壳街",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 10000,
+   "rent": [
+    400,
+    1200,
+    2800,
+    5600,
+    9600,
+    16000
+   ],
+   "upgrade_cost": 5000
+  },
+  {
+   "id": 17,
+   "col": 5,
+   "row": 19,
+   "size": 1,
+   "name": "海风巷",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 11000,
+   "rent": [
+    440,
+    1320,
+    3080,
+    6160,
+    10560,
+    17600
+   ],
+   "upgrade_cost": 5500
+  },
+  {
+   "id": 18,
+   "col": 3,
+   "row": 17,
+   "size": 1,
+   "name": "南屏晚街",
+   "owner": null,
+   "level": 0,
+   "group": "southgate",
+   "land_type": "residential",
+   "price": 16000,
+   "rent": [
+    640,
+    1920,
+    4480,
+    8960,
+    15360,
+    25600
+   ],
+   "upgrade_cost": 8000
+  },
+  {
+   "id": 19,
+   "col": 3,
+   "row": 16,
+   "size": 1,
+   "name": "旧城墙",
+   "owner": null,
+   "level": 0,
+   "group": "southgate",
+   "land_type": "residential",
+   "price": 15000,
+   "rent": [
+    600,
+    1800,
+    4200,
+    8400,
+    14400,
+    24000
+   ],
+   "upgrade_cost": 7500
+  },
+  {
+   "id": 20,
+   "col": 3,
+   "row": 15,
+   "size": 1,
+   "name": "灯笼巷",
+   "owner": null,
+   "level": 0,
+   "group": "southgate",
+   "land_type": "residential",
+   "price": 14000,
+   "rent": [
+    560,
+    1680,
+    3920,
+    7840,
+    13440,
+    22400
+   ],
+   "upgrade_cost": 7000
+  },
+  {
+   "id": 21,
+   "col": 3,
+   "row": 14,
+   "size": 1,
+   "name": "雨棚街",
+   "owner": null,
+   "level": 0,
+   "group": "southgate",
+   "land_type": "residential",
+   "price": 17000,
+   "rent": [
+    680,
+    2040,
+    4760,
+    9520,
+    16320,
+    27200
+   ],
+   "upgrade_cost": 8500
+  },
+  {
+   "id": 22,
+   "col": 3,
+   "row": 9,
+   "size": 1,
+   "name": "中央广场",
+   "owner": null,
+   "level": 0,
+   "group": "central",
+   "land_type": "residential",
+   "price": 24000,
+   "rent": [
+    960,
+    2880,
+    6720,
+    13440,
+    23040,
+    38400
+   ],
+   "upgrade_cost": 12000
+  },
+  {
+   "id": 23,
+   "col": 3,
+   "row": 8,
+   "size": 1,
+   "name": "钟摆街",
+   "owner": null,
+   "level": 0,
+   "group": "central",
+   "land_type": "residential",
+   "price": 20000,
+   "rent": [
+    800,
+    2400,
+    5600,
+    11200,
+    19200,
+    32000
+   ],
+   "upgrade_cost": 10000
+  },
+  {
+   "id": 24,
+   "col": 3,
+   "row": 7,
+   "size": 1,
+   "name": "梧桐道",
+   "owner": null,
+   "level": 0,
+   "group": "central",
+   "land_type": "residential",
+   "price": 22000,
+   "rent": [
+    880,
+    2640,
+    6160,
+    12320,
+    21120,
+    35200
+   ],
+   "upgrade_cost": 11000
+  },
+  {
+   "id": 25,
+   "col": 3,
+   "row": 6,
+   "size": 1,
+   "name": "雾都大道",
+   "owner": null,
+   "level": 0,
+   "group": "central",
+   "land_type": "residential",
+   "price": 26000,
+   "rent": [
+    1040,
+    3120,
+    7280,
+    14560,
+    24960,
+    41600
+   ],
+   "upgrade_cost": 13000
+  }
+ ],
+ "street_labels": {
+  "oldport": "老码头",
+  "eastbank": "雾港东岸",
+  "clocktower": "钟楼区",
+  "ironbridge": "铁桥区",
+  "cloudstair": "云梯区",
+  "tidebay": "潮汐湾",
+  "southgate": "南屏区",
+  "central": "中央区"
+ },
+ "facility_fees": {
+  "mall": {
+   "random_amount": {
+    "sides": 6,
+    "tiers": [
+     300,
+     600,
+     900,
+     1200,
+     1800,
+     2400
+    ]
+   }
+  },
+  "hotel": {
+   "random_stay": {
+    "sides": 4,
+    "per_day": 800
+   }
+  },
+  "gas_station": {
+   "per_step": {
+    "rate": 150,
+    "requires_mount": true
+   }
+  }
+ }
+}

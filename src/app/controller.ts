@@ -126,9 +126,8 @@ interface Tracked {
 }
 
 const BOARD_OPTIONS: BoardOption[] = [
-  { id: 'prototype', label: '演示盘', note: '8×8 · 6 块地 · 垂直切片' },
-  { id: 'taiwan', label: '台湾', note: '100 格 · 16 条街' },
-  { id: 'china', label: '中国大陆', note: '140 格 · 20 条街' },
+  { id: 'shanghai', label: '上海', note: '48 格 · 8 条街 · 外滩与陆家嘴' },
+  { id: 'fogport', label: '雾港', note: '48 格 · 8 条街 · 虚构港城' },
 ];
 
 /** 道具浮层里那一句说明（与规则层同一份口径，只是换了人话）。 */
@@ -240,7 +239,7 @@ export class GameController {
   private log: string[] = [];
   private lastDice: { faces: number[]; steps: number } | null = null;
   private winner: Entity | null | undefined;
-  private lastBoardId = 'prototype';
+  private lastBoardId = 'shanghai';
   private lastCount = 2;
   private lastRoster: string[] = [];
   private characters: CharacterOption[] = [];

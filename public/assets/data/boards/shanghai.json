@@ -1,0 +1,1043 @@
+{
+ "board_name": "shanghai",
+ "start_cash": 200000,
+ "cell_size": 2.0,
+ "grid_cols": 24,
+ "grid_rows": 22,
+ "loop": [
+  {
+   "id": 0,
+   "col": 6,
+   "row": 6,
+   "type": "bank",
+   "name": "上海银行"
+  },
+  {
+   "id": 1,
+   "col": 7,
+   "row": 6,
+   "type": "property",
+   "name": "虹口足球场",
+   "land_id": 0
+  },
+  {
+   "id": 2,
+   "col": 8,
+   "row": 6,
+   "type": "property",
+   "name": "虹口足球场",
+   "land_id": 0
+  },
+  {
+   "id": 3,
+   "col": 9,
+   "row": 6,
+   "type": "property",
+   "name": "多伦路",
+   "land_id": 1
+  },
+  {
+   "id": 4,
+   "col": 10,
+   "row": 6,
+   "type": "property",
+   "name": "四川北路",
+   "land_id": 2
+  },
+  {
+   "id": 5,
+   "col": 11,
+   "row": 7,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 30,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 6,
+   "col": 12,
+   "row": 8,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 40,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 7,
+   "col": 13,
+   "row": 7,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 50,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 8,
+   "col": 14,
+   "row": 6,
+   "type": "shop",
+   "name": "南京东路百货",
+   "data": {
+    "stock": "stock_004"
+   }
+  },
+  {
+   "id": 9,
+   "col": 15,
+   "row": 6,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 10,
+   "col": 16,
+   "row": 6,
+   "type": "property",
+   "name": "四平路",
+   "land_id": 3
+  },
+  {
+   "id": 11,
+   "col": 17,
+   "row": 6,
+   "type": "property",
+   "name": "国定路",
+   "land_id": 4
+  },
+  {
+   "id": 12,
+   "col": 18,
+   "row": 6,
+   "type": "property",
+   "name": "大学路",
+   "land_id": 5
+  },
+  {
+   "id": 13,
+   "col": 19,
+   "row": 6,
+   "type": "property",
+   "name": "淞沪路",
+   "land_id": 6
+  },
+  {
+   "id": 14,
+   "col": 19,
+   "row": 7,
+   "type": "property",
+   "name": "南京西路",
+   "land_id": 7
+  },
+  {
+   "id": 15,
+   "col": 19,
+   "row": 8,
+   "type": "property",
+   "name": "愚园路",
+   "land_id": 8
+  },
+  {
+   "id": 16,
+   "col": 19,
+   "row": 9,
+   "type": "property",
+   "name": "静安寺路",
+   "land_id": 9
+  },
+  {
+   "id": 17,
+   "col": 19,
+   "row": 10,
+   "type": "property",
+   "name": "常德路",
+   "land_id": 10
+  },
+  {
+   "id": 18,
+   "col": 18,
+   "row": 11,
+   "type": "arcade",
+   "name": "外滩游乐场"
+  },
+  {
+   "id": 19,
+   "col": 17,
+   "row": 12,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
+   "id": 20,
+   "col": 18,
+   "row": 13,
+   "type": "company",
+   "name": "申城科技",
+   "data": {
+    "stock": "stock_001",
+    "fee": {
+     "per_step": {
+      "rate": 120,
+      "requires_mount": false
+     }
+    }
+   }
+  },
+  {
+   "id": 21,
+   "col": 19,
+   "row": 14,
+   "type": "magic",
+   "name": "魔法屋"
+  },
+  {
+   "id": 22,
+   "col": 19,
+   "row": 15,
+   "type": "property",
+   "name": "中山东一路",
+   "land_id": 11
+  },
+  {
+   "id": 23,
+   "col": 19,
+   "row": 16,
+   "type": "property",
+   "name": "外滩",
+   "land_id": 12
+  },
+  {
+   "id": 24,
+   "col": 18,
+   "row": 16,
+   "type": "property",
+   "name": "淮海中路",
+   "land_id": 13
+  },
+  {
+   "id": 25,
+   "col": 17,
+   "row": 16,
+   "type": "property",
+   "name": "衡山路",
+   "land_id": 14
+  },
+  {
+   "id": 26,
+   "col": 16,
+   "row": 16,
+   "type": "property",
+   "name": "武康路",
+   "land_id": 15
+  },
+  {
+   "id": 27,
+   "col": 15,
+   "row": 16,
+   "type": "property",
+   "name": "复兴西路",
+   "land_id": 16
+  },
+  {
+   "id": 28,
+   "col": 14,
+   "row": 16,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 29,
+   "col": 13,
+   "row": 15,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 60,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 30,
+   "col": 12,
+   "row": 14,
+   "type": "lottery",
+   "name": "彩票中心"
+  },
+  {
+   "id": 31,
+   "col": 11,
+   "row": 15,
+   "type": "news",
+   "name": "新闻中心"
+  },
+  {
+   "id": 32,
+   "col": 10,
+   "row": 16,
+   "type": "company",
+   "name": "浦江地产",
+   "data": {
+    "stock": "stock_002",
+    "fee": {
+     "random_stay": {
+      "sides": 6,
+      "per_day": 400
+     }
+    }
+   }
+  },
+  {
+   "id": 33,
+   "col": 9,
+   "row": 16,
+   "type": "property",
+   "name": "豫园路",
+   "land_id": 17
+  },
+  {
+   "id": 34,
+   "col": 8,
+   "row": 16,
+   "type": "property",
+   "name": "福佑路",
+   "land_id": 18
+  },
+  {
+   "id": 35,
+   "col": 7,
+   "row": 16,
+   "type": "property",
+   "name": "豫园饭店",
+   "land_id": 19
+  },
+  {
+   "id": 36,
+   "col": 6,
+   "row": 16,
+   "type": "property",
+   "name": "豫园饭店",
+   "land_id": 19
+  },
+  {
+   "id": 37,
+   "col": 5,
+   "row": 16,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 38,
+   "col": 5,
+   "row": 15,
+   "type": "property",
+   "name": "世纪大道",
+   "land_id": 20
+  },
+  {
+   "id": 39,
+   "col": 5,
+   "row": 14,
+   "type": "property",
+   "name": "陆家嘴环路",
+   "land_id": 21
+  },
+  {
+   "id": 40,
+   "col": 5,
+   "row": 13,
+   "type": "property",
+   "name": "滨江大道",
+   "land_id": 22
+  },
+  {
+   "id": 41,
+   "col": 5,
+   "row": 12,
+   "type": "property",
+   "name": "张杨路",
+   "land_id": 23
+  },
+  {
+   "id": 42,
+   "col": 6,
+   "row": 11,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
+   "id": 43,
+   "col": 7,
+   "row": 10,
+   "type": "shop",
+   "name": "豫园百货",
+   "data": {
+    "stock": "stock_003"
+   }
+  },
+  {
+   "id": 44,
+   "col": 6,
+   "row": 9,
+   "type": "jail",
+   "name": "看守所",
+   "branch": {
+    "type": "jail",
+    "tiles": [
+     {
+      "col": 7,
+      "row": 9,
+      "type": "jail",
+      "name": "看守所",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "id": 45,
+   "col": 5,
+   "row": 8,
+   "type": "hospital",
+   "name": "仁济医院",
+   "branch": {
+    "type": "hospital",
+    "tiles": [
+     {
+      "col": 4,
+      "row": 8,
+      "type": "hospital",
+      "name": "仁济医院",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "id": 46,
+   "col": 5,
+   "row": 7,
+   "type": "property",
+   "name": "陆家嘴天桥",
+   "land_id": 24
+  },
+  {
+   "id": 47,
+   "col": 5,
+   "row": 6,
+   "type": "property",
+   "name": "东方明珠",
+   "land_id": 25
+  }
+ ],
+ "lands": [
+  {
+   "id": 0,
+   "col": 7,
+   "row": 4,
+   "size": 2,
+   "name": "虹口足球场",
+   "owner": null,
+   "level": 0,
+   "group": "hongkou",
+   "land_type": "commercial",
+   "price": 12000,
+   "rent": [
+    480,
+    1440,
+    3360,
+    6720,
+    11520,
+    19200
+   ],
+   "upgrade_cost": 6000,
+   "building_kind": "mall",
+   "fee": {
+    "random_amount": {
+     "sides": 6,
+     "tiers": [
+      300,
+      600,
+      900,
+      1200,
+      1800,
+      2400
+     ]
+    }
+   }
+  },
+  {
+   "id": 1,
+   "col": 9,
+   "row": 5,
+   "size": 1,
+   "name": "多伦路",
+   "owner": null,
+   "level": 0,
+   "group": "hongkou",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 2,
+   "col": 10,
+   "row": 5,
+   "size": 1,
+   "name": "四川北路",
+   "owner": null,
+   "level": 0,
+   "group": "hongkou",
+   "land_type": "residential",
+   "price": 10000,
+   "rent": [
+    400,
+    1200,
+    2800,
+    5600,
+    9600,
+    16000
+   ],
+   "upgrade_cost": 5000
+  },
+  {
+   "id": 3,
+   "col": 16,
+   "row": 5,
+   "size": 1,
+   "name": "四平路",
+   "owner": null,
+   "level": 0,
+   "group": "yangpu",
+   "land_type": "residential",
+   "price": 10000,
+   "rent": [
+    400,
+    1200,
+    2800,
+    5600,
+    9600,
+    16000
+   ],
+   "upgrade_cost": 5000
+  },
+  {
+   "id": 4,
+   "col": 17,
+   "row": 5,
+   "size": 1,
+   "name": "国定路",
+   "owner": null,
+   "level": 0,
+   "group": "yangpu",
+   "land_type": "residential",
+   "price": 11000,
+   "rent": [
+    440,
+    1320,
+    3080,
+    6160,
+    10560,
+    17600
+   ],
+   "upgrade_cost": 5500
+  },
+  {
+   "id": 5,
+   "col": 18,
+   "row": 5,
+   "size": 1,
+   "name": "大学路",
+   "owner": null,
+   "level": 0,
+   "group": "yangpu",
+   "land_type": "residential",
+   "price": 12000,
+   "rent": [
+    480,
+    1440,
+    3360,
+    6720,
+    11520,
+    19200
+   ],
+   "upgrade_cost": 6000
+  },
+  {
+   "id": 6,
+   "col": 19,
+   "row": 5,
+   "size": 1,
+   "name": "淞沪路",
+   "owner": null,
+   "level": 0,
+   "group": "yangpu",
+   "land_type": "residential",
+   "price": 13000,
+   "rent": [
+    520,
+    1560,
+    3640,
+    7280,
+    12480,
+    20800
+   ],
+   "upgrade_cost": 6500
+  },
+  {
+   "id": 7,
+   "col": 20,
+   "row": 7,
+   "size": 1,
+   "name": "南京西路",
+   "owner": null,
+   "level": 0,
+   "group": "jingan",
+   "land_type": "residential",
+   "price": 20000,
+   "rent": [
+    800,
+    2400,
+    5600,
+    11200,
+    19200,
+    32000
+   ],
+   "upgrade_cost": 10000
+  },
+  {
+   "id": 8,
+   "col": 20,
+   "row": 8,
+   "size": 1,
+   "name": "愚园路",
+   "owner": null,
+   "level": 0,
+   "group": "jingan",
+   "land_type": "residential",
+   "price": 18000,
+   "rent": [
+    720,
+    2160,
+    5040,
+    10080,
+    17280,
+    28800
+   ],
+   "upgrade_cost": 9000
+  },
+  {
+   "id": 9,
+   "col": 20,
+   "row": 9,
+   "size": 1,
+   "name": "静安寺路",
+   "owner": null,
+   "level": 0,
+   "group": "jingan",
+   "land_type": "residential",
+   "price": 22000,
+   "rent": [
+    880,
+    2640,
+    6160,
+    12320,
+    21120,
+    35200
+   ],
+   "upgrade_cost": 11000
+  },
+  {
+   "id": 10,
+   "col": 20,
+   "row": 10,
+   "size": 1,
+   "name": "常德路",
+   "owner": null,
+   "level": 0,
+   "group": "jingan",
+   "land_type": "residential",
+   "price": 17000,
+   "rent": [
+    680,
+    2040,
+    4760,
+    9520,
+    16320,
+    27200
+   ],
+   "upgrade_cost": 8500
+  },
+  {
+   "id": 11,
+   "col": 20,
+   "row": 15,
+   "size": 1,
+   "name": "中山东一路",
+   "owner": null,
+   "level": 0,
+   "group": "bund",
+   "land_type": "residential",
+   "price": 30000,
+   "rent": [
+    1200,
+    3600,
+    8400,
+    16800,
+    28800,
+    48000
+   ],
+   "upgrade_cost": 15000
+  },
+  {
+   "id": 12,
+   "col": 20,
+   "row": 16,
+   "size": 1,
+   "name": "外滩",
+   "owner": null,
+   "level": 0,
+   "group": "bund",
+   "land_type": "residential",
+   "price": 32000,
+   "rent": [
+    1280,
+    3840,
+    8960,
+    17920,
+    30720,
+    51200
+   ],
+   "upgrade_cost": 16000
+  },
+  {
+   "id": 13,
+   "col": 18,
+   "row": 17,
+   "size": 1,
+   "name": "淮海中路",
+   "owner": null,
+   "level": 0,
+   "group": "xuhui",
+   "land_type": "residential",
+   "price": 22000,
+   "rent": [
+    880,
+    2640,
+    6160,
+    12320,
+    21120,
+    35200
+   ],
+   "upgrade_cost": 11000
+  },
+  {
+   "id": 14,
+   "col": 17,
+   "row": 17,
+   "size": 1,
+   "name": "衡山路",
+   "owner": null,
+   "level": 0,
+   "group": "xuhui",
+   "land_type": "residential",
+   "price": 18000,
+   "rent": [
+    720,
+    2160,
+    5040,
+    10080,
+    17280,
+    28800
+   ],
+   "upgrade_cost": 9000
+  },
+  {
+   "id": 15,
+   "col": 16,
+   "row": 17,
+   "size": 1,
+   "name": "武康路",
+   "owner": null,
+   "level": 0,
+   "group": "xuhui",
+   "land_type": "residential",
+   "price": 20000,
+   "rent": [
+    800,
+    2400,
+    5600,
+    11200,
+    19200,
+    32000
+   ],
+   "upgrade_cost": 10000
+  },
+  {
+   "id": 16,
+   "col": 15,
+   "row": 17,
+   "size": 1,
+   "name": "复兴西路",
+   "owner": null,
+   "level": 0,
+   "group": "xuhui",
+   "land_type": "residential",
+   "price": 17000,
+   "rent": [
+    680,
+    2040,
+    4760,
+    9520,
+    16320,
+    27200
+   ],
+   "upgrade_cost": 8500
+  },
+  {
+   "id": 17,
+   "col": 9,
+   "row": 17,
+   "size": 1,
+   "name": "豫园路",
+   "owner": null,
+   "level": 0,
+   "group": "huangpu",
+   "land_type": "residential",
+   "price": 24000,
+   "rent": [
+    960,
+    2880,
+    6720,
+    13440,
+    23040,
+    38400
+   ],
+   "upgrade_cost": 12000
+  },
+  {
+   "id": 18,
+   "col": 8,
+   "row": 17,
+   "size": 1,
+   "name": "福佑路",
+   "owner": null,
+   "level": 0,
+   "group": "huangpu",
+   "land_type": "residential",
+   "price": 22000,
+   "rent": [
+    880,
+    2640,
+    6160,
+    12320,
+    21120,
+    35200
+   ],
+   "upgrade_cost": 11000
+  },
+  {
+   "id": 19,
+   "col": 6,
+   "row": 17,
+   "size": 2,
+   "name": "豫园饭店",
+   "owner": null,
+   "level": 0,
+   "group": "huangpu",
+   "land_type": "commercial",
+   "price": 26000,
+   "rent": [
+    1040,
+    3120,
+    7280,
+    14560,
+    24960,
+    41600
+   ],
+   "upgrade_cost": 13000,
+   "building_kind": "hotel",
+   "fee": {
+    "random_stay": {
+     "sides": 4,
+     "per_day": 800
+    }
+   }
+  },
+  {
+   "id": 20,
+   "col": 4,
+   "row": 15,
+   "size": 1,
+   "name": "世纪大道",
+   "owner": null,
+   "level": 0,
+   "group": "pudong",
+   "land_type": "residential",
+   "price": 20000,
+   "rent": [
+    800,
+    2400,
+    5600,
+    11200,
+    19200,
+    32000
+   ],
+   "upgrade_cost": 10000
+  },
+  {
+   "id": 21,
+   "col": 4,
+   "row": 14,
+   "size": 1,
+   "name": "陆家嘴环路",
+   "owner": null,
+   "level": 0,
+   "group": "pudong",
+   "land_type": "residential",
+   "price": 24000,
+   "rent": [
+    960,
+    2880,
+    6720,
+    13440,
+    23040,
+    38400
+   ],
+   "upgrade_cost": 12000
+  },
+  {
+   "id": 22,
+   "col": 4,
+   "row": 13,
+   "size": 1,
+   "name": "滨江大道",
+   "owner": null,
+   "level": 0,
+   "group": "pudong",
+   "land_type": "residential",
+   "price": 18000,
+   "rent": [
+    720,
+    2160,
+    5040,
+    10080,
+    17280,
+    28800
+   ],
+   "upgrade_cost": 9000
+  },
+  {
+   "id": 23,
+   "col": 4,
+   "row": 12,
+   "size": 1,
+   "name": "张杨路",
+   "owner": null,
+   "level": 0,
+   "group": "pudong",
+   "land_type": "residential",
+   "price": 16000,
+   "rent": [
+    640,
+    1920,
+    4480,
+    8960,
+    15360,
+    25600
+   ],
+   "upgrade_cost": 8000
+  },
+  {
+   "id": 24,
+   "col": 4,
+   "row": 7,
+   "size": 1,
+   "name": "陆家嘴天桥",
+   "owner": null,
+   "level": 0,
+   "group": "lujiazui",
+   "land_type": "residential",
+   "price": 35000,
+   "rent": [
+    1400,
+    4200,
+    9800,
+    19600,
+    33600,
+    56000
+   ],
+   "upgrade_cost": 17500
+  },
+  {
+   "id": 25,
+   "col": 4,
+   "row": 6,
+   "size": 1,
+   "name": "东方明珠",
+   "owner": null,
+   "level": 0,
+   "group": "lujiazui",
+   "land_type": "residential",
+   "price": 40000,
+   "rent": [
+    1600,
+    4800,
+    11200,
+    22400,
+    38400,
+    64000
+   ],
+   "upgrade_cost": 20000
+  }
+ ],
+ "street_labels": {
+  "hongkou": "虹口",
+  "yangpu": "杨浦",
+  "jingan": "静安",
+  "bund": "外滩",
+  "xuhui": "徐汇",
+  "huangpu": "黄浦",
+  "pudong": "浦东",
+  "lujiazui": "陆家嘴"
+ },
+ "facility_fees": {
+  "mall": {
+   "random_amount": {
+    "sides": 6,
+    "tiers": [
+     300,
+     600,
+     900,
+     1200,
+     1800,
+     2400
+    ]
+   }
+  },
+  "hotel": {
+   "random_stay": {
+    "sides": 4,
+    "per_day": 800
+   }
+  },
+  "gas_station": {
+   "per_step": {
+    "rate": 150,
+    "requires_mount": true
+   }
+  }
+ }
+}

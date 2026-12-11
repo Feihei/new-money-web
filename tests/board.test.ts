@@ -6,8 +6,8 @@ const load = (name: string): BoardDef =>
   parseBoard(readFileSync(new URL(`../public/assets/data/boards/${name}.json`, import.meta.url), 'utf8'));
 
 describe('board data', () => {
-  it('loads and validates all three boards', () => {
-    const boards = ['prototype', 'taiwan', 'china'].map(load);
+  it('loads and validates the fixture plus both city boards', () => {
+    const boards = ['prototype', 'shanghai', 'fogport'].map(load);
     for (const b of boards) {
       const errs = b.validate();
       expect(errs, `${b.name}: ${errs.join(' / ')}`).toEqual([]);
@@ -15,18 +15,34 @@ describe('board data', () => {
     expect(boards[0]!.loopLen()).toBe(21);
     expect(boards[0]!.lands.length).toBe(6);
     expect(boards[0]!.startCash).toBe(20_000);
-    expect(boards[1]!.loopLen()).toBe(100);
-    expect(boards[1]!.lands.length).toBe(75);
-    expect(boards[2]!.loopLen()).toBe(140);
-    expect(boards[2]!.lands.length).toBe(107);
+    for (const city of boards.slice(1)) {
+      expect(city.loopLen()).toBe(48);
+      expect(city.lands.length).toBe(26);
+    }
+    expect(boards[1]!.name).toBe('shanghai');
+    expect(boards[2]!.name).toBe('fogport');
+  });
+
+  it('city boards keep special tiles frequent enough to breathe', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const b = load(name);
+      const kinds = b.tiles.map((t) => t.kind);
+      const property = kinds.filter((k) => k === 'property').length;
+      const coupon = kinds.filter((k) => k === 'coupon').length;
+      // 地产不超过六成：整圈要有点券/小游戏/商店这些非地产格。
+      expect(property / b.loopLen(), name).toBeLessThanOrEqual(0.62);
+      expect(coupon, name).toBeGreaterThanOrEqual(3);
+      expect(kinds.filter((k) => k === 'arcade').length, name).toBe(1);
+      expect(kinds.filter((k) => k === 'shop').length, name).toBeGreaterThanOrEqual(1);
+    }
   });
 
   it('wraps indexes with rem_euclid semantics', () => {
-    const b = load('taiwan');
-    expect(b.wrapped(-1)).toBe(99);
-    expect(b.wrapped(100)).toBe(0);
-    expect(b.wrapped(250)).toBe(50);
-    expect(b.tile(-1)!.id).toBe(99);
+    const b = load('shanghai');
+    expect(b.wrapped(-1)).toBe(47);
+    expect(b.wrapped(48)).toBe(0);
+    expect(b.wrapped(100)).toBe(4);
+    expect(b.tile(-1)!.id).toBe(47);
   });
 
   it('walk_path follows the heading sign and length', () => {
@@ -47,7 +63,7 @@ describe('board data', () => {
   });
 
   it('finds branches and lands', () => {
-    const b = load('taiwan');
+    const b = load('shanghai');
     const jail = b.branchEnd('jail');
     expect(jail?.kind).toBe('jail');
     expect(b.branchJunction('hospital')?.branch?.tiles.length).toBeGreaterThan(0);
@@ -57,11 +73,11 @@ describe('board data', () => {
       else expect(b.landForTile(t.id)).toBeUndefined();
     }
     const first = b.tiles.find((t) => t.kind === 'property')!;
-    expect(b.tilesBoundToLand(first.landId!).length).toBe(1);
+    expect(b.tilesBoundToLand(first.landId!).length).toBe(b.land(first.landId!)!.size);
   });
 
   it('every 2x2 commercial land is shared by two road tiles', () => {
-    for (const name of ['taiwan', 'china']) {
+    for (const name of ['shanghai', 'fogport']) {
       const b = load(name);
       for (const l of b.lands.filter((x) => x.size === 2)) {
         expect(b.tilesBoundToLand(l.id).length, `${name} land ${l.id}`).toBe(2);
@@ -80,7 +96,7 @@ describe('board data', () => {
   });
 
   it('tile_at_grid finds ring and branch cells', () => {
-    const b = load('taiwan');
+    const b = load('shanghai');
     const t = b.tiles[5]!;
     expect(b.tileAtGrid(t.col, t.row)?.index).toBe(5);
     const bt = b.branchEnd('jail')!;
