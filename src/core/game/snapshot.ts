@@ -122,6 +122,11 @@ export interface SessionSnapshot {
   priceIndex: number;
   epoch: GameDateSnapshot;
   lastNews: number | null;
+  /** 节日防重位：读档回到同一天不能重发礼物/红包。旧档缺省按 `null`。 */
+  lastGiftYear?: number | null;
+  lastEnvelopeYear?: number | null;
+  /** 银行储备；旧档缺省按存款总额重算。 */
+  bankVault?: number;
   suspensions: SuspensionSnapshot;
 }
 
@@ -150,7 +155,8 @@ export interface PlayerSnapshot {
   controller: AiProfile | null;
   cash: number;
   points: number;
-  bank: { deposit: number; loan: number };
+  /** `financing` 是 P10d② 加的；旧档缺省按 0。 */
+  bank: { deposit: number; loan: number; financing?: number };
   holdings: [string, number][];
   hand: string[];
   inventory: [ItemKind, number][];
@@ -330,6 +336,9 @@ export function captureSnapshot(w: World): GameSnapshot {
       priceIndex: session.priceIndex,
       epoch: dateSnapshot(session.epoch),
       lastNews: session.lastNews,
+      lastGiftYear: session.lastGiftYear,
+      lastEnvelopeYear: session.lastEnvelopeYear,
+      bankVault: session.bankVault,
       suspensions: {
         StockMarket: session.suspensions.daysLeft('StockMarket'),
         Bank: session.suspensions.daysLeft('Bank'),
@@ -377,7 +386,7 @@ function capturePlayers(w: World): PlayerSnapshot[] {
       controller: controller?.profile ? { ...controller.profile } : null,
       cash: wallet.cash,
       points: points.points,
-      bank: { deposit: bank.deposit, loan: bank.loan },
+      bank: { deposit: bank.deposit, loan: bank.loan, financing: bank.financing },
       holdings: holdings
         .entries()
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))

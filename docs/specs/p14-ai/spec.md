@@ -4,8 +4,8 @@
 > `reference/game_core/tests/ai.rs`。
 >
 > 本文只写**本仓库（TS/ECS 切片）要落什么**。参考实现里那些依赖 TS 尚无模型的窗口
-> （`Pending::Build`／`Shop`／`CompanyNotice`／`ServiceNotice`／`BlessBuild`）**不补窗口、只记账**，
-> 见第 2 节。
+> （`Pending::Build`／`CompanyNotice`／`ServiceNotice`／`BlessBuild`）**不补窗口、只记账**，
+> 见第 2 节。百货柜台（`Pending::Shop`）已在后续补上，AI 目前只学会「逛完离开」。
 
 ---
 
@@ -20,11 +20,11 @@
    跑到 `Over`，中途不停摆。
 2. **AI 会用卡、会绕路障、会在拍卖里出价、会进魔法屋按性格选、会买地/加盖/理财/押地**。
 3. **不阻塞回合机**：`WaitRoll` 的掷骰/停留、`WaitDecision` 的答卷两条出口都有人发；
-   `greedy` 对 12 个 `Pending` 变体穷尽作答。
+   `greedy` 对 13 个 `Pending` 变体穷尽作答。
 4. **同种子同轨迹**：AI 的随机性只走第 20 条子流 `rng.pickAi()`（`NM_AI` 之外不新增流）。
 5. **画面读得出「轮到谁在想」**：HUD 每张电脑卡带 `电脑·性格`，提示行写谁在想。
 
-**不做**：不改 P13 的被动门/魔法屋判据；不新增 `Pending` 变体；不补百货/商业建设窗口。
+**不做**：不改 P13 的被动门/魔法屋判据；不新增 `Pending` 变体；不补商业建设/收据窗口。
 
 ---
 
@@ -32,9 +32,9 @@
 
 | 参考 | TS 今天 | P14 的决定 |
 |---|---|---|
-| `Pending` 17 变体 | **12 变体**：`Buy` `Upgrade` `RentNotice` `Card` `BankTeller` `RemoteBuild` `Lottery` `Minigame` `Bail` `Passive` `Auction` `MagicSpell` | `greedy` 对 12 变体穷尽；打分 9 格（见第 5 节） |
+| `Pending` 17 变体 | **13 变体**：`Buy` `Upgrade` `RentNotice` `Card` `BankTeller` `Shop` `RemoteBuild` `Lottery` `Minigame` `Bail` `Passive` `Auction` `MagicSpell` | `greedy` 对 13 变体穷尽；打分 9 格（见第 5 节） |
 | `Pending::Build`（商业设施选型） | **没有**：`offerOwnLand` 对商业地直接返回 false，全仓无 `BuildRequested` | 不做 AI 建设；`Build` 相关表不写（写了就是死代码） |
-| `Pending::Shop`（百货买卡） | **没有**：`LandingDomain` 有 `'Shop'` 但无结算 system | 不做 |
+| `Pending::Shop`（百货买卡） | **已补**：`settleShopLanding` 摆货架、`shopOpSystem` 买卖 | AI 只答「离开」；参考实现的 `shop_table`（会挑一张买）尚未移植 |
 | `Pending::CompanyNotice`/`ServiceNotice` | **没有**：公司/服务费直接走门与收据，不挂窗口 | 不做 |
 | `Pending::BlessBuild` | **没有**：天使落脚直接 `bless`，不选型 | 不做 |
 | `Affair::{Event,Bill}` | TS 多一档 **`Ritual`**（P13 女巫） | `affair_value` 必须表态 `Ritual`（坐牢/住院/停留＝`MAGIC_DAYS`，转向＝0） |
@@ -309,8 +309,8 @@ export class Candidates {
 
 用 `prototype` 盘、`GameRules.instant()`、固定种子；不依赖表现层。
 
-1. `greedy` 穷尽 12 变体：`Minigame` 的 `Score>0` 且 `= floor(perfect/2)`；`Auction` 是 `Raise`；
-   `Passive` 是 `Decline`；`Lottery` 是 `Ticket`；`Buy` 是 `Accept`；`MagicSpell` 是 `Acknowledge`。
+1. `greedy` 穷尽 13 变体：`Minigame` 的 `Score>0` 且 `= floor(perfect/2)`；`Auction` 是 `Raise`；
+   `Passive` 是 `Decline`；`Lottery` 是 `Ticket`；`Buy` 是 `Accept`；`MagicSpell`/`Shop` 是 `Acknowledge`。
 2. 三档预设：`buy/debt/stock/build/harm` 严格递减，`fumble` 严格递增；全部落在 0..=1。
 3. 候选表：5 分赢 1 分；`fumble` 取第二名；只有一条时不越界；同分按加入顺序。
 4. `leverage(0)=4`、`leverage(1)=28`；回本时 `plotValue` 为 0、贵一倍为负、街租叠加为正。

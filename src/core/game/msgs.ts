@@ -3,6 +3,7 @@ import { defineMessage } from '../ecs/messages';
 import type { Entity } from '../ecs/world';
 import type { LandId, Mount as MountName, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
+import type { BuildingKind } from './board';
 import type { God, GodExit } from './gods';
 import type { HaltCause } from './occupancy';
 import type { DetentionPlace, VillainKind } from './player';
@@ -131,11 +132,13 @@ export interface LandTaken {
   from: Entity | null;
 }
 
-/** 天使落脚加盖一层（不分敌我、无主地也盖）：没有付款人。 */
+/** 天使落脚加盖一层（不分敌我、无主地也盖）：没有付款人。
+ *  `kind` 非空时这一条是「天使在空商业地上免费立起的那一类设施」。 */
 export interface LandBlessed {
   player: Entity;
   land: LandId;
   newLevel: number;
+  kind: BuildingKind | null;
 }
 
 /** 恶魔落脚塌一层：`oldLevel > newLevel` 恒成立（空地塌无可塌时不发这条）。 */
@@ -518,6 +521,32 @@ export interface BankOpDone {
   amount: number;
 }
 
+/**
+ * 融资一次（P10d②，银行保险董事长特权）：`chairman` 挪用了 `amount` 的他人存款进
+ * 自己现金（记 `CashChanged` 正数），`financing` 债务同步 +`amount` 不计息。
+ * 兜底那一半也发这条 —— 「钱从现金口袋进了银行储备、换成融资债」是同一类账目事实。
+ */
+export interface FinancingDrawn {
+  chairman: Entity;
+  amount: number;
+}
+
+/** 融资被收回：`player` 的银行保险董事长身份没了，背着的 `amount` 用现金当场清算。 */
+export interface FinancingRecalled {
+  player: Entity;
+  amount: number;
+}
+
+/**
+ * 一笔融资请求：`player`（银行保险的董事长）要从 `ofPlayer` 的存款里挪 `amount`。
+ * 资格每帧重算，余额不足按实挪数成交（与证券的部分成交同一形）。
+ */
+export interface FinancingDrawRequested {
+  player: Entity;
+  ofPlayer: Entity;
+  amount: number;
+}
+
 // ===== 事件型收费（P10：商业设施与公司企业）=====
 
 /** 一笔服务费/事件费：`payee` 为 `null` 时进公司账（外部对手方）；`stayDays > 0` 表示 B 型还带离场。 */
@@ -553,6 +582,28 @@ export interface CompanyPayout {
   shares: number;
   perShare: number;
   profit: number;
+}
+
+/** 站在自己的空商业地上：建设窗口开了（付不起也开，按钮灰着）。 */
+export interface BuildOffered {
+  player: Entity;
+  land: LandId;
+  cost: number;
+}
+
+/** 建设窗口里的一笔请求：改建哪一类设施。 */
+export interface BuildRequested {
+  player: Entity;
+  land: LandId;
+  kind: BuildingKind;
+}
+
+/** 建成了：设施立在这块地上（商业地建成即 Lv1）。 */
+export interface FacilityBuilt {
+  player: Entity;
+  land: LandId;
+  kind: BuildingKind;
+  cost: number;
 }
 
 /** 踩到日产建设：升级柜台开了（不收费，窗口等「先不建」）。 */
@@ -596,6 +647,49 @@ export interface StockTradeRequested {
 /** 踩到证券格：只报到，行情已经改到每回合结束推进。 */
 export interface StockVisited {
   player: Entity;
+}
+
+// ===== 百货公司（P3d②）=====
+
+/** 柜台里的一笔买卖意图：目标卡与方向；价钱由规则层从卡面读，面板不许自己定价。 */
+export interface ShopOpRequested {
+  player: Entity;
+  side: TradeSide;
+  card: string;
+}
+
+/** 已经办成的百货交易。`points` 是实际动过的点券：买入＝卡面价，卖出＝回收价。 */
+export interface ShopOpDone {
+  player: Entity;
+  side: TradeSide;
+  card: CardBrief;
+  points: number;
+}
+
+/** 百货格绑的那只股的董事长进店白拿了一件（点券分文不动）。 */
+export interface ChairmanTook {
+  player: Entity;
+  stock: string;
+  item: string;
+}
+
+// ===== 日历事件（P2b）=====
+
+/** 圣诞礼物：一年一条，列出每位在场者收到哪张卡。 */
+export interface GiftGiven {
+  player: Entity;
+  card: CardBrief;
+}
+
+export interface GiftsGiven {
+  year: number;
+  gifts: GiftGiven[];
+}
+
+/** 春节红包：金额已在规则层落账；`0000` 是合法的空红包。 */
+export interface RedEnvelope {
+  player: Entity;
+  amount: number;
 }
 
 // ===== 新闻（P11）=====
@@ -720,6 +814,9 @@ export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   BuyOffered: defineMessage<BuyOffered>('BuyOffered'),
   LandBought: defineMessage<LandBought>('LandBought'),
   UpgradeOffered: defineMessage<UpgradeOffered>('UpgradeOffered'),
+  BuildOffered: defineMessage<BuildOffered>('BuildOffered'),
+  BuildRequested: defineMessage<BuildRequested>('BuildRequested'),
+  FacilityBuilt: defineMessage<FacilityBuilt>('FacilityBuilt'),
   LandUpgraded: defineMessage<LandUpgraded>('LandUpgraded'),
   LandTaken: defineMessage<LandTaken>('LandTaken'),
   LandBlessed: defineMessage<LandBlessed>('LandBlessed'),
@@ -772,6 +869,11 @@ export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   BankVisited: defineMessage<BankVisited>('BankVisited'),
   BankOpRequested: defineMessage<BankOpRequested>('BankOpRequested'),
   BankOpDone: defineMessage<BankOpDone>('BankOpDone'),
+  FinancingDrawRequested: defineMessage<FinancingDrawRequested>('FinancingDrawRequested'),
+  FinancingDrawn: defineMessage<FinancingDrawn>('FinancingDrawn'),
+  FinancingRecalled: defineMessage<FinancingRecalled>('FinancingRecalled'),
+  GiftsGiven: defineMessage<GiftsGiven>('GiftsGiven'),
+  RedEnvelope: defineMessage<RedEnvelope>('RedEnvelope'),
   ServiceCharged: defineMessage<ServiceCharged>('ServiceCharged'),
   InsuranceBought: defineMessage<InsuranceBought>('InsuranceBought'),
   IndemnityPaid: defineMessage<IndemnityPaid>('IndemnityPaid'),
@@ -782,6 +884,9 @@ export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   StockTraded: defineMessage<StockTraded>('StockTraded'),
   StockTradeRequested: defineMessage<StockTradeRequested>('StockTradeRequested'),
   StockVisited: defineMessage<StockVisited>('StockVisited'),
+  ShopOpRequested: defineMessage<ShopOpRequested>('ShopOpRequested'),
+  ShopOpDone: defineMessage<ShopOpDone>('ShopOpDone'),
+  ChairmanTook: defineMessage<ChairmanTook>('ChairmanTook'),
   NewsFired: defineMessage<NewsFired>('NewsFired'),
   VillainHired: defineMessage<VillainHired>('VillainHired'),
   DepositsRobbed: defineMessage<DepositsRobbed>('DepositsRobbed'),

@@ -5,10 +5,18 @@ import { Rng } from '../rng';
 import { ActiveBoard } from './active';
 import { AiCadence, AiClock, AiErrands, aiAnswerSystem, aiRollSystem, Controller } from './ai';
 import { Auction, auctionHoldSystem, auctionMoveSystem } from './auction';
-import { applyMonthEndInterestSystem, AtmAccess, bankOpSystem, grantAtmAccessSystem, settleBankLanding } from './bank';
+import {
+  applyMonthEndInterestSystem,
+  AtmAccess,
+  bankFinancingSystem,
+  bankOpSystem,
+  grantAtmAccessSystem,
+  settleBankLanding,
+} from './bank';
 import { bailOpSystem, settleBailLanding } from './bail';
 import type { BoardDef } from './board';
 import { EPOCH_YEAR, GameDate, HolidaySet } from './calendar';
+import { deliverCalendarEventsSystem } from './calendar_fx';
 import { CardSet, ItemCards } from './cards';
 import { Corrections } from './charge';
 import { CompanyLedgers, insuranceClaimSystem, remoteBuildSystem, settleCompanyLanding, tickInsuranceSystem } from './company';
@@ -25,7 +33,7 @@ import {
   topUpGodsSystem,
   wanderGodsSystem,
 } from './gods';
-import { Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
+import { buildOpSystem, Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
 import { marketTickOnTurnEndSystem, ageSuspensionsSystem, settleMarketLanding, tradeRequestSystem } from './market';
 import { NewsSet, settleNewsLandingSystem } from './news';
@@ -53,6 +61,7 @@ import { defaultSetup, spawnPlayers, type GameSetup } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { Ledger } from './settle';
+import { chairmanFreebieSystem, settleShopLanding, shopOpSystem, ShopStock } from './shop';
 import { expireLandStatusSystem } from './status';
 import { MarketClock, PriceHistory, StockId, StockPrice, StockSet } from './stock';
 import { PassiveGate, passiveAnswerSystem } from './passive';
@@ -165,6 +174,7 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new MarketClock());
   world.setRes(new AtmAccess());
   world.setRes(new CouponBoxes());
+  world.setRes(new ShopStock());
   world.setRes(new Jackpot());
   world.setRes(new ArcadeDeal());
   world.setRes(new CompanyLedgers());
@@ -233,7 +243,12 @@ export function installCore(app: App): void {
 
   app.addSystems(
     OnEnter(TurnPhase, 'TurnStart'),
-    chain(sys('begin_turn', beginTurnSystem), sys('tick_insurance', tickInsuranceSystem)),
+    chain(
+      // 节日在回合开始之前结算：一天 = 一回合，不必另找「一天的起点」
+      sys('calendar_fx', deliverCalendarEventsSystem),
+      sys('begin_turn', beginTurnSystem),
+      sys('tick_insurance', tickInsuranceSystem),
+    ),
   );
 
   app.addSystems(
@@ -281,11 +296,16 @@ export function installCore(app: App): void {
     // 排在 walk_step 之后：instant 规则下整个行走一帧走完，ATM 要在落格那一帧就位。
     sys('grant_atm_access', grantAtmAccessSystem),
     sys('bank_op', bankOpSystem).runIf(notPaused),
+    // 融资必须排在 bank_op 之后：储备透支是取款写下的，兜底要读到取款之后的储备
+    sys('bank_financing', bankFinancingSystem).runIf(notPaused),
+    sys('shop_op', shopOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
     // 保释成交当帧的出场行为（扫存款/偷点券）
     sys('on_hired', onHiredSystem).runIf(notPaused),
     sys('mortgage_op', mortgageOpSystem).runIf(notPaused),
     sys('remote_build', remoteBuildSystem).runIf(notPaused),
+    // 建设窗口（P10c）：本地选设施与天使免费选型，逐笔办、办完窗口照开
+    sys('build_op', buildOpSystem).runIf(notPaused),
     sys('lottery_op', lotteryOpSystem).runIf(notPaused),
     sys('insurance_claim', insuranceClaimSystem).runIf(notPaused),
     // 魔法屋：施法当帧提交门/拍卖（排在 decision 之前）
@@ -321,6 +341,9 @@ export function installCore(app: App): void {
       sys('settle_market', settleMarketLanding),
       sys('settle_deck', settleCardLanding),
       sys('settle_coupon', settleCouponLanding),
+      sys('settle_shop', settleShopLanding),
+      // 董事长白拿：排在换货之后，拿的就是「这一趟的货」
+      sys('chairman_freebie', chairmanFreebieSystem),
       sys('settle_bail', settleBailLanding),
       sys('settle_lottery', settleLotteryLanding),
       sys('settle_arcade', settleArcadeLanding),

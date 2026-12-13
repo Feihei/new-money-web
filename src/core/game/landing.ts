@@ -5,7 +5,8 @@ import { ActiveBoard } from './active';
 import { Auction } from './auction';
 import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
-import { canUpgrade } from './economy';
+import { FACILITY_MAX_LEVEL, facilityUpgradable } from './board';
+import { canUpgrade, upgradeFacilityDeny } from './economy';
 import type { LandView } from './economy';
 import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
@@ -126,12 +127,17 @@ export const settlePropertyLanding: SysFn = (w) => {
   const defLand = w.res(ActiveBoard).def.land(landing.land);
   if (!defLand) return;
   if (defLand.landType === 'commercial') {
-    // 商业设施收的是「这一次」的事件费，不是按月租金（P10）
-    const board = w.res(ActiveBoard).def;
-    const fee = defLand.fee ?? (defLand.buildingKind ? board.facilityFees.get(defLand.buildingKind) : undefined);
-    const proto = protoOf(fee);
+    // 商业设施收的是「这一次」的事件费，不是按月租金（P10）：
+    // 收费按**运行时设施**的类别查参数（现建的用棋盘默认那一条），等级只乘金额
+    const kind = ledger.facilityOf(landing.land);
+    if (kind === undefined) return;
+    const proto = protoOf(w.res(ActiveBoard).def.facilityFee(landing.land, kind));
     const ownerEntity = ledger.holder(view.owner);
-    if (proto && ownerEntity !== undefined) billService(w, landing.player, proto, defLand.name, ownerEntity);
+    if (proto && ownerEntity !== undefined) {
+      const level = Math.max(1, view.level);
+      const label = level > 1 ? `${defLand.name}·${level}级` : defLand.name;
+      billService(w, landing.player, proto, label, ownerEntity, null, level);
+    }
     return;
   }
   const ownerEntity = ledger.holder(view.owner);
@@ -156,7 +162,7 @@ export const settlePropertyLanding: SysFn = (w) => {
   );
 };
 
-/** 站在自己的地上：住宅 → 升级报价（商业地建设/设施升级属于后续阶段）。 */
+/** 站在自己的地上：住宅 → 升级报价；商业地 → 空置开建设窗、已建成开设施升级窗。 */
 export function offerOwnLand(
   w: World,
   ledger: Ledger,
@@ -166,7 +172,35 @@ export function offerOwnLand(
   fromLanding: boolean,
 ): boolean {
   const def = w.res(ActiveBoard).def.land(land);
-  if (!def || def.landType === 'commercial') return false;
+  if (!def) return false;
+  const pending = w.res(PendingDecision);
+  const offer = (about: Parameters<PendingDecision['offer']>[1]): void => {
+    if (fromLanding) pending.offer(player, about);
+    else pending.offerWithinTurn(player, about);
+  };
+  if (def.landType === 'commercial') {
+    const pid = ledger.idOf(player);
+    if (pid === undefined) return false;
+    // 衰神／死神在：建设与加盖这一族都办不成（与买地同一条口径）
+    if (ledger.deniedGod(player) !== undefined) return false;
+    const facility = ledger.facilityOf(land);
+    if (facility === undefined) {
+      // 空商业地：押着／查封的地连窗都不开；现金不够照样开（按钮灰着、理由写着）
+      if (view.mortgaged || view.status === 'Sealed') return false;
+      const cost = ledger.quoted({ kind: 'Build', land }, player, def.upgradeCost);
+      offer({ kind: 'Build', land });
+      w.send(Msg.BuildOffered, { player, land, cost });
+      return true;
+    }
+    // 已有设施：加油站／公园没有第二级，满级的那一类也不再报价
+    const cap = FACILITY_MAX_LEVEL[facility];
+    if (!facilityUpgradable(facility) || view.level >= cap) return false;
+    const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
+    if (upgradeFacilityDeny(view, pid, cost, ledger.balance(player), cap) !== undefined) return false;
+    offer({ kind: 'Upgrade', land });
+    w.send(Msg.UpgradeOffered, { player, land, cost });
+    return true;
+  }
   const pid = ledger.idOf(player);
   if (pid === undefined) return false;
   // 衰神／死神在：加盖必败，与买地同一条口径 —— 不报价（规则层 `Ledger.upgrade` 也拒）
@@ -175,9 +209,7 @@ export function offerOwnLand(
   if (!canUpgrade(view, pid, ledger.views(), cost, ledger.balance(player), w.res(GameRules))) {
     return false;
   }
-  const pending = w.res(PendingDecision);
-  if (fromLanding) pending.offer(player, { kind: 'Upgrade', land });
-  else pending.offerWithinTurn(player, { kind: 'Upgrade', land });
+  offer({ kind: 'Upgrade', land });
   w.send(Msg.UpgradeOffered, { player, land, cost });
   return true;
 }
@@ -193,6 +225,7 @@ export function billService(
   label: string,
   payee: Entity | null,
   company: string | null = null,
+  multiplier = 1,
 ): void {
   const sides = sidesOf(proto);
   const roll = sides > 0 ? w.res(Rng).pickService(1, sides) : 0;
@@ -205,13 +238,42 @@ export function billService(
     w,
     newJob(
       player,
-      [{ kind: 'Bill', charge: new Charge({ kind: 'Service' }, player, payee, bill.base) }],
+      [{ kind: 'Bill', charge: new Charge({ kind: 'Service' }, player, payee, bill.base * multiplier) }],
       label,
       null,
       { kind: 'Service', label, payee, company, roll, stayDays: bill.stayDays },
     ),
   );
 }
+
+/**
+ * 建设窗口的逐笔办理（`BuildRequested`）。窗口有两种来源 —— 自己站上商业地（`Build`）
+ * 与天使的免费选型（`BlessBuild`）—— 判据各走 `Ledger.buildProbe` / `blessProbe`，
+ * 办完窗口照开：`Acknowledge` 才是「先不建 / 办完了」。
+ */
+export const buildOpSystem: SysFn = (w, rt) => {
+  const pending = w.res(PendingDecision);
+  const active = pending.active();
+  if (!active) return;
+  const [asked, about] = active;
+  if (about.kind !== 'Build' && about.kind !== 'BlessBuild') return;
+  const blessing = about.kind === 'BlessBuild';
+  const ledger = w.res(Ledger);
+  for (const r of rt.read(Msg.BuildRequested)) {
+    if (r.player !== asked || r.land !== about.land) continue;
+    if (blessing) {
+      const newLevel = ledger.blessBuild(r.land, r.kind);
+      if (newLevel !== undefined) {
+        w.send(Msg.LandBlessed, { player: r.player, land: r.land, newLevel, kind: r.kind });
+      }
+      continue;
+    }
+    const cost = ledger.build(r.player, r.land, r.kind);
+    if (cost !== undefined) {
+      w.send(Msg.FacilityBuilt, { player: r.player, land: r.land, kind: r.kind, cost });
+    }
+  }
+};
 
 /** 流水线最后一段：有人等回答（含门/拍卖台还押着）就停在 `WaitDecision`，否则收摊。 */
 export const closeLandingSystem: SysFn = (w) => {
@@ -291,10 +353,13 @@ export const decisionSystem: SysFn = (w, rt) => {
       if (answer !== 'Acknowledge') return;
       break;
     case 'BankTeller':
+    case 'Shop':
     case 'RemoteBuild':
+    case 'Build':
+    case 'BlessBuild':
     case 'Lottery':
     case 'Minigame':
-      // 柜台/升级台/彩票中心是「办完」才关的窗口，游乐场是「不玩了/空手离开」：
+      // 柜台/百货/升级台/建设窗/彩票中心是「办完」才关的窗口，游乐场是「不玩了/空手离开」：
       // 另两个答复都不关窗（与 Rust 的窗口类待决同一口径）。
       if (answer !== 'Acknowledge') return;
       break;
@@ -311,11 +376,14 @@ export const decisionSystem: SysFn = (w, rt) => {
   // 神明落脚动手：落格流水线把它记下，等购买/付租这一问答完、钱各归各位，房子现在才动
   // （天使长一层；恶魔塌一层 —— 房东照塌**之前**的层数收的租，塌的这一级不抵租）。
   // 排在保释后置问之前：先动房子、再问放人，两问各自都能接到下一问。
+  // 排除 `BlessBuild` 自己：选型窗答完时待办早已清掉，这里再拦一遍是死代码。
   const mark = w.res(GodLanding);
   const queued = mark.value;
-  if (fromLanding && queued && queued[0] === asked) {
+  if (fromLanding && about.kind !== 'BlessBuild' && queued && queued[0] === asked) {
     mark.value = null;
-    applyGodLanding(w, queued[0], queued[1], queued[2]);
+    // 天使在空商业地上不改层数，而是摆出免费选型窗 —— 那一扇窗现在就是这一问，
+    // 不能接着往下跑（`pending.clear()` 会把它连同回合一起收掉）
+    if (applyGodLanding(w, queued[0], queued[1], queued[2])) return;
   }
 
   // 落脚结算完、那一格又是拘留分支的接入点时，把保释窗口接着摆出来

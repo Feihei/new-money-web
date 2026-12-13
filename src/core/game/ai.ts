@@ -21,14 +21,14 @@
  *
  * ## 穷尽留在 `greedy`
  *
- * `greedy` 对 12 个 `Pending` 变体每一格都有答案；`decide` 只显式列出**已经会算账**的 9 格，
+ * `greedy` 对 15 个 `Pending` 变体每一格都有答案；`decide` 只显式列出**已经会算账**的 12 格，
  * 其余落回 `greedy`。新增一种窗口而忘了给答案时，编译器当场在 `greedy` 里响 —— 与
  * `landing::domainOf` 同一条纪律；症状若是静默停摆，不 panic、不 warn，只是再没人行动。
  *
  * ## 与参考 Rust 的差异（TS 现状决定）
  *
- * TS 没有 `Pending::Build`／`Shop`／`CompanyNotice`／`ServiceNotice`／`BlessBuild` 这些窗口，
- * 所以不写对应的表（写了就是死代码）；`Affair` 多一档 `Ritual`（P13 女巫），必须表态；
+ * TS 没有 `Pending::CompanyNotice`／`ServiceNotice` 这些窗口，所以不写对应的表；
+ * `Affair` 多一档 `Ritual`（P13 女巫），必须表态；
  * `CardEffect` 没有 `MoveTo`。这些差异都在 `docs/specs/p14-ai/spec.md` 第 2 节记着。
  */
 import { Time, type SysFn } from '../ecs/app';
@@ -37,7 +37,7 @@ import { DIE_FACES, Rng } from '../rng';
 import { ActiveBoard } from './active';
 import { Auction } from './auction';
 import { bankLendingHalted, bankOpAllowed } from './bank';
-import { BUILDING_KINDS, type BoardDef, type BuildingKind } from './board';
+import { BUILDING_KINDS, FACILITY_MAX_LEVEL, facilityUpgradable, type BoardDef, type BuildingKind } from './board';
 import { HolidaySet } from './calendar';
 import { ItemCards, type CardDef, type CardEffect } from './cards';
 import { scale } from './charge';
@@ -46,6 +46,7 @@ import {
   calcMaxLoan,
   calculateRent,
   canUpgrade,
+  canUpgradeFacility,
   loanInterest,
   loanPlan,
   mortgageCashout,
@@ -80,6 +81,7 @@ import { GameRules, type MinigameKind } from './rules';
 import { protoOf } from './service';
 import { GameSession } from './session';
 import { Ledger } from './settle';
+import { ShopStock } from './shop';
 import { MarketClock, PriceHistory, StockId, StockPrice } from './stock';
 
 // ===== 座位与先验 =====
@@ -201,6 +203,13 @@ export class AiErrands {
    * 一次，一块地能在一次访问里被连升到顶 —— 「一次动作只做一件」就不再成立。见落地记录。
    */
   built: { player: Entity; turn: number } | null = null;
+  /**
+   * 这一趟已经买过一张了。
+   *
+   * 百货窗口买完照开（与建设、柜台同形），没有这一格 AI 会一帧一张把货架搬空 ——
+   * 而每一次动作之间本该隔着一次「想一想」。
+   */
+  shopped: { player: Entity; turn: number } | null = null;
 }
 
 // ===== 答案形状 =====
@@ -227,6 +236,8 @@ export type AiMove =
   | { kind: 'Play'; move: PlayMove }
   | { kind: 'Place'; move: PlaceMove }
   | { kind: 'RemoteBuild'; land: number }
+  | { kind: 'Build'; land: number; facility: BuildingKind }
+  | { kind: 'Buy'; card: string }
   | { kind: 'Cast'; spell: MagicSpell }
   | { kind: 'Bail'; target: Entity };
 
@@ -349,7 +360,7 @@ export function cardUse(effect: CardEffect): CardUse {
 }
 
 /**
- * 不打分的那份答案：对 **12 个 `Pending` 变体穷尽**。
+ * 不打分的那份答案：对 **15 个 `Pending` 变体穷尽**。
  *
  * 穷尽只在这里，所以「AI 会不会把回合机挂死」那张编译期网不会因为 `decide` 新增一臂而漏；
  * `decide` 里少写一臂只是「还没学会」，不是「会停住」。
@@ -372,7 +383,10 @@ export function greedy(about: Pending, rules: GameRules): AiMove {
     case 'RentNotice':
     case 'Card':
     case 'BankTeller':
+    case 'Shop':
     case 'RemoteBuild':
+    case 'Build':
+    case 'BlessBuild':
     case 'Bail':
       return { kind: 'Decide', action: 'Acknowledge' };
     default: {
@@ -534,8 +548,7 @@ class AiHand {
 
   /** 一次访问设施的平均收费（三原型各按期望值折；功能型没有尺 → 0）。 */
   private visitFee(land: number, kind: BuildingKind): number {
-    const def = this.board.land(land);
-    const proto = protoOf(def?.fee ?? this.board.facilityFees.get(kind));
+    const proto = protoOf(this.board.facilityFee(land, kind));
     if (!proto) return 0;
     switch (proto.kind) {
       case 'RandomAmount': {
@@ -633,10 +646,10 @@ class AiHand {
   // ----- 出价与升级 -----
 
   /**
-   * 加盖的净价：`[实付, 租金增量]`；办不成返回 `undefined`。
+   * 加盖的净价：`[实付, 收费增量]`；办不成返回 `undefined`。
    *
-   * 商业地在 TS 没有「选建设项」的窗口（`offerOwnLand` 直接对商业地说不），所以这里只认住宅；
-   * 写一条永远不响的商业分支就是死代码。
+   * 商业设施只看自己那一块：加油站／公园没有第二级，封顶按设施类别定；
+   * 增量是「升一级多收一份基础服务费」（收费按等级线性乘）。
    */
   upgradeUplift(subject: Entity, land: number, free: boolean): [number, number] | undefined {
     const me = this.ledger.idOf(subject);
@@ -644,10 +657,18 @@ class AiHand {
     const view = this.ledger.view(land);
     const def = this.board.land(land);
     if (!view || !def) return undefined;
-    if (view.owner !== me || view.mortgaged || view.level >= this.rules.maxBuildingLevel) return undefined;
-    if (view.status === 'Sealed') return undefined;
+    if (view.owner !== me || view.mortgaged || view.status === 'Sealed') return undefined;
     if (this.ledger.deniedGod(subject) !== undefined) return undefined;
-    if (def.landType === 'commercial') return undefined;
+    if (def.landType === 'commercial') {
+      const kind = this.ledger.facilityOf(land);
+      if (kind === undefined || !facilityUpgradable(kind)) return undefined;
+      const cap = FACILITY_MAX_LEVEL[kind];
+      if (view.level >= cap) return undefined;
+      const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
+      if (!canUpgradeFacility(view, me, cost, this.ledger.balance(subject), cap)) return undefined;
+      return [cost, this.visitFee(land, kind)];
+    }
+    if (view.level >= this.rules.maxBuildingLevel) return undefined;
     const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
     const views = this.ledger.views();
     if (!canUpgrade(view, me, views, cost, this.ledger.balance(subject), this.rules)) return undefined;
@@ -662,7 +683,7 @@ class AiHand {
     return [cost, later - now];
   }
 
-  // ----- 9 张打分表 -----
+  // ----- 11 张打分表 -----
 
   buyTable(subject: Entity, profile: AiProfile, land: number): Candidates {
     const table = new Candidates();
@@ -759,6 +780,42 @@ class AiHand {
     return table;
   }
 
+  /**
+   * 建设窗口（P10c）：五类设施同价，挑的是**访客会被收多少**。研究所与公园没有这把尺，
+   * 恒为 0 分，上不了桌。设施收的是别人的钱 —— `harm` 不够的座位不往自家地上架收银台。
+   * 已经动过土的那一回合表上只剩「先不建」：窗口办完照开，`Acknowledge` 才关。
+   */
+  buildTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    if (sameErrand(this.w.res(AiErrands).built, subject, turnOf(this.w))) return table;
+    if (profile.harm < HARM_START) return table;
+    for (const kind of BUILDING_KINDS) {
+      const probe = this.ledger.buildProbe(subject, land, kind);
+      if ('deny' in probe) continue;
+      if (!this.canAfford(subject, profile, probe.cost)) continue;
+      const fee = this.visitFee(land, kind);
+      if (fee <= 0) continue;
+      table.add(fee * profile.harm, { kind: 'Build', land, facility: kind });
+    }
+    return table;
+  }
+
+  /** 天使的免费选型窗：同一把尺，不问现金也不问归属（判据换成 `blessProbe`）。 */
+  blessBuildTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    if (sameErrand(this.w.res(AiErrands).built, subject, turnOf(this.w))) return table;
+    if (profile.harm < HARM_START) return table;
+    for (const kind of BUILDING_KINDS) {
+      if (this.ledger.blessProbe(land, kind) !== undefined) continue;
+      const fee = this.visitFee(land, kind);
+      if (fee <= 0) continue;
+      table.add(fee * profile.harm, { kind: 'Build', land, facility: kind });
+    }
+    return table;
+  }
+
   bidTable(subject: Entity, profile: AiProfile): Candidates {
     const table = new Candidates();
     table.add(0, { kind: 'Bid', what: 'Withdraw' });
@@ -809,6 +866,36 @@ class AiHand {
     const table = new Candidates();
     table.add(0.2, { kind: 'Decide', action: 'Acknowledge' });
     for (const spell of MAGIC_SPELLS) table.add(blindWeight(spell, profile.harm), { kind: 'Cast', spell });
+    return table;
+  }
+
+  /**
+   * 百货（P14d④d）：买一张**今天就用得上**的卡。
+   *
+   * 判据借的是出牌那张表（`cardAims`）——「这张卡现在值多少分」比任何标价都准：
+   * 同一条式子决定他会不会打出去，于是「买了却永远不打」在结构上不会发生。
+   * 点券除了百货与小游戏之外没有别的出口，所以价钱只当闸门（买得起），不当分数。
+   *
+   * 被动卡买不了：它们的价值是「被问到时省下多少」，而那张表要门上有事时才填得出来。
+   */
+  shopTable(subject: Entity, profile: AiProfile): Candidates {
+    const table = new Candidates();
+    table.add(0, { kind: 'Decide', action: 'Acknowledge' });
+    if (sameErrand(this.w.res(AiErrands).shopped, subject, turnOf(this.w))) return table;
+    const points = this.ledger.points(subject);
+    const set = this.w.res(ItemCards).set;
+    const shelf: { card: string; def: CardDef; price: number }[] = [];
+    for (const card of this.w.res(ShopStock).slots) {
+      const def = set.find(card);
+      if (!def || def.effects.length !== 1) continue;
+      if (def.costPoints <= points) shelf.push({ card, def, price: def.costPoints });
+    }
+    // 同分时便宜的那张先摆上桌：候选表的并列由加入次序裁决
+    shelf.sort((a, b) => a.price - b.price || (a.card < b.card ? -1 : a.card > b.card ? 1 : 0));
+    for (const { card, def } of shelf) {
+      const best = this.cardAims(subject, profile, def).reduce((at, [score]) => Math.max(at, score), 0);
+      if (best > 0) table.add(best, { kind: 'Buy', card });
+    }
     return table;
   }
 
@@ -1109,6 +1196,12 @@ class AiHand {
       case 'RemoteBuild':
         table = this.remoteBuildTable(subject, profile);
         break;
+      case 'Build':
+        table = this.buildTable(subject, profile, about.land);
+        break;
+      case 'BlessBuild':
+        table = this.blessBuildTable(subject, profile, about.land);
+        break;
       case 'Auction':
         table = this.bidTable(subject, profile);
         break;
@@ -1117,6 +1210,9 @@ class AiHand {
         break;
       case 'MagicSpell':
         table = this.spellTable(profile);
+        break;
+      case 'Shop':
+        table = this.shopTable(subject, profile);
         break;
       case 'Passive': {
         const gate = this.w.res(PassiveGate);
@@ -1210,6 +1306,14 @@ class AiHand {
       case 'RemoteBuild':
         w.send(Msg.RemoteUpgradeRequested, { player: subject, land: mv.land });
         w.res(AiErrands).built = { player: subject, turn };
+        return true;
+      case 'Build':
+        w.send(Msg.BuildRequested, { player: subject, land: mv.land, kind: mv.facility });
+        w.res(AiErrands).built = { player: subject, turn };
+        return true;
+      case 'Buy':
+        w.send(Msg.ShopOpRequested, { player: subject, side: 'Buy', card: mv.card });
+        w.res(AiErrands).shopped = { player: subject, turn };
         return true;
       case 'Cast':
         w.send(Msg.MagicSpellPicked, { player: subject, spell: mv.spell });

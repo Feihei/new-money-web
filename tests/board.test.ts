@@ -85,6 +85,14 @@ describe('board data', () => {
     }
   });
 
+  it('city boards leave at least one commercial lot empty for the build window', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const b = load(name);
+      const empty = b.lands.filter((l) => l.landType === 'commercial' && l.buildingKind === undefined);
+      expect(empty.length, name).toBeGreaterThanOrEqual(1);
+    }
+  });
+
   it('rejects a board with a broken loop', () => {
     const b = load('prototype');
     const text = readFileSync(new URL('../public/assets/data/boards/prototype.json', import.meta.url), 'utf8');

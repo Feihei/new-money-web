@@ -333,6 +333,9 @@ export class CardSet {
       seen.add(c.id);
       if (c.title.length === 0) errs.push(`卡 ${c.id} 缺 title`);
       if (c.desc.length === 0) errs.push(`卡 ${c.id} 缺 desc`);
+      if (c.type === 'item' && !(c.costPoints > 0)) {
+        errs.push(`道具卡 ${c.id} 是货架商品却没有 cost_points`);
+      }
       if (c.passive !== null && c.effects.length > 0) {
         errs.push(`被动卡 ${c.id} 不该带效果`);
       }

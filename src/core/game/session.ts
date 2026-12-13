@@ -55,6 +55,15 @@ export class GameSession {
   priceIndex = 1;
   /** 上一场播过的新闻下标；`null` = 还没播过（同场不连重读它）。 */
   lastNews: number | null = null;
+  /** 哪一年的圣诞礼物已经发过；读档回到同一天不能重发。 */
+  lastGiftYear: number | null = null;
+  /** 哪一年的春节红包已经发过（同一条防重）。 */
+  lastEnvelopeYear: number | null = null;
+  /**
+   * 银行储备（P10d②）：库里只有储户放进去的真金。存款进、取款出，允许透支为负；
+   * 差额由银行保险的董事长兜底，融资三件套挪的也是这一笔。
+   */
+  bankVault = 0;
   readonly suspensions = new Suspensions();
 
   constructor(

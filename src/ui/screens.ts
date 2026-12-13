@@ -1,6 +1,6 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
 import type { AiProfile } from '../core/game/ai';
-import type { TileKind } from '../core/game/board';
+import type { BuildingKind, TileKind } from '../core/game/board';
 import type { ItemKind } from '../core/game/items';
 import type { MagicSpell } from '../core/game/magic';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
@@ -114,14 +114,44 @@ export interface BankPlotRow {
 }
 
 /** 银行四项读数：柜台模态与 ATM 浮层共用。 */
+/** 融资的一位候选人：银行保险董事长能从谁的存款里挪钱。 */
+export interface FinancingCandidate {
+  player: number;
+  name: string;
+  deposit: number;
+}
+
 export interface BankView {
   cash: number;
   deposit: number;
   loan: number;
   maxLoan: number;
+  /** 融资债（P10d②）：挪来的他人存款，不占额度、不计息。 */
+  financing: number;
+  /** 银行储备；只有柜台里（董事长兜底时）才读得到，ATM 浮层不看它。 */
+  vault: number;
+  /** 董事长本人看到的候选人；不是董事长时为空。 */
+  financingCandidates: FinancingCandidate[];
   /** 「停止放款」还剩几天（0 = 照常营业）；只挡借，不挡存/取/还。 */
   lendingHalted: number;
   plots: BankPlotRow[];
+}
+
+/** 百货柜台上的一张卡：买（货架）或卖（手里）的价钱与灰按钮理由。 */
+export interface ShopRow {
+  id: string;
+  title: string;
+  desc: string;
+  price: number;
+  why: string | null;
+}
+
+export interface ShopView {
+  points: number;
+  /** 回收价百分比（9 折 = 90）。 */
+  buybackPercent: number;
+  stock: ShopRow[];
+  held: ShopRow[];
 }
 
 export interface MarketRow {
@@ -131,6 +161,8 @@ export interface MarketRow {
   held: number;
   /** 公司当月净额（有门面的那几只）；`null` = 这家没账，分红走市场兜底。 */
   net: number | null;
+  /** 收盘价历史（旧→新，最多 `maxPriceHistory` 条）；走势图只读这一条。 */
+  history: number[];
 }
 
 export interface MarketView {
@@ -139,6 +171,62 @@ export interface MarketView {
   why?: string;
   canTrade: boolean;
   rows: MarketRow[];
+}
+
+/**
+ * 收盘价走势（P17 的 K 线切片）：红涨绿跌，沿用 A 股的读法。
+ * 只有一个样本时只画中线，不把「开盘第一天」画成一条假趋势。
+ */
+function drawSparkline(canvas: HTMLCanvasElement, row: MarketRow): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const padX = 6;
+  const padY = 8;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(232, 237, 242, 0.10)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padX, h / 2);
+  ctx.lineTo(w - padX, h / 2);
+  ctx.stroke();
+
+  const samples = row.history.length > 0 ? row.history : [row.price];
+  if (samples.length < 2) {
+    canvas.title = '行情刚开盘：打完一回合才有走势';
+    return;
+  }
+  const lo = Math.min(...samples);
+  const hi = Math.max(...samples);
+  const span = hi - lo;
+  const rising = samples[samples.length - 1]! >= samples[0]!;
+  const color = rising ? '#e05252' : '#3fae6a';
+  const xOf = (i: number): number => padX + (i / (samples.length - 1)) * (w - padX * 2);
+  const yOf = (v: number): number =>
+    span <= 0 ? h / 2 : h - padY - ((v - lo) / span) * (h - padY * 2);
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  samples.forEach((v, i) => {
+    if (i === 0) ctx.moveTo(xOf(i), yOf(v));
+    else ctx.lineTo(xOf(i), yOf(v));
+  });
+  ctx.stroke();
+
+  ctx.lineTo(xOf(samples.length - 1), h - padY);
+  ctx.lineTo(xOf(0), h - padY);
+  ctx.closePath();
+  ctx.globalAlpha = 0.12;
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  canvas.title = `近 ${samples.length} 期 ${lo.toFixed(2)} – ${hi.toFixed(2)}，现价 ${row.price.toFixed(2)}`;
 }
 
 /** 一张卡上的一颗按钮：目标是烤进去的，`why` 非 null 即灰着（理由在 title 里）。 */
@@ -191,8 +279,17 @@ export interface ItemView {
 export type HudModal =
   | { kind: 'Buy'; land: string; price: number; cash: number }
   | { kind: 'Upgrade'; land: string; level: number; cost: number; cash: number }
+  | {
+      kind: 'Build';
+      land: string;
+      /** 天使的免费选型：钱一分不动，也不看现金。 */
+      bless: boolean;
+      cash: number;
+      rows: BuildFacilityRow[];
+    }
   | { kind: 'Rent'; payer: string; owner: string; land: string; amount: number }
   | { kind: 'Bank'; bank: BankView }
+  | { kind: 'Shop'; shop: ShopView }
   | {
       kind: 'RemoteBuild';
       cash: number;
@@ -263,6 +360,25 @@ export interface RemoteBuildRow {
   why: string | null;
 }
 
+/** 建设窗口里的一类设施：`why` 非 null 即灰着（理由在 title 里）。 */
+export interface BuildFacilityRow {
+  kind: BuildingKind;
+  label: string;
+  cost: number;
+  why: string | null;
+}
+
+/** 结算画面：名次已排好（冠军、存活）、破产垫底；`winnerId` 用来高亮那一行。 */
+export interface OverView {
+  winner: string | null;
+  winnerId: number | null;
+  rows: HudPlayer[];
+  /** 打完的回合数（显示时 +1）。 */
+  turn: number;
+  date: string | null;
+  priceIndex: number;
+}
+
 export interface HudState {
   turn: number;
   phase: TurnPhaseName;
@@ -291,7 +407,7 @@ export interface HudState {
   saveWhy: string | null;
   /** 调试面板的只读行；`null` = 关着。 */
   debug: string[] | null;
-  over: { winner: string | null } | null;
+  over: OverView | null;
   /** 正在说的那句台词（角色语音的字幕）；没有就是 `null`。 */
   caption: { name: string; line: string } | null;
 }
@@ -300,10 +416,14 @@ export interface HudCallbacks {
   onRoll(): void;
   onAnswer(action: Decision): void;
   onBankOp(op: BankOp, amount: number): void;
+  /** 银行保险的董事长从某位储户的存款里挪一笔（P10d②）。 */
+  onFinancing(ofPlayer: number, amount: number): void;
+  onShopOp(card: string, side: TradeSide): void;
   onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
   onBuyTicket(number: number): void;
   onRemoteUpgrade(land: number): void;
+  onBuild(kind: BuildingKind): void;
   onMinigameResult(score: number): void;
   onPlayCard(card: string, aim: CardAim): void;
   onPlaceItem(kind: ItemKind, tile: number): void;
@@ -694,7 +814,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     marketDate.textContent = view.date;
     clear(marketRows);
     for (const row of view.rows) {
-      const line = el('div', 'market-row');
+      const box = el('div', 'market-row');
+      const line = el('div', 'market-line');
       line.appendChild(el('span', 'market-name', row.name));
       line.appendChild(el('span', 'market-price', row.price.toFixed(2)));
       if (row.net !== null) {
@@ -710,7 +831,15 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       sell.disabled = !view.canTrade || row.held <= 0;
       sell.addEventListener('click', () => cb.onTrade(row.id, 'Sell', sharesWanted()));
       line.append(buy, sell);
-      marketRows.appendChild(line);
+      box.appendChild(line);
+
+      const spark = el('canvas', 'market-spark');
+      // 2 倍内部分辨率，CSS 再缩到 100% 宽 × 28px 高，线条在高分屏上不糊
+      spark.width = 536;
+      spark.height = 56;
+      drawSparkline(spark, row);
+      box.appendChild(spark);
+      marketRows.appendChild(box);
     }
     marketNote.textContent = view.why ?? (view.canTrade ? '' : '只能在自己掷骰前交易');
   }
@@ -1039,6 +1168,27 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       skip.addEventListener('click', () => cb.onAnswer('Decline'));
       actions.append(up, skip);
       cardEl.appendChild(actions);
+    } else if (modal.kind === 'Build') {
+      cardEl.appendChild(el('div', 'modal-title', modal.bless ? '天使赐福 · 免费立一座' : '建造设施'));
+      cardEl.appendChild(el('div', 'modal-land', modal.land));
+      const rows = el('div', 'modal-rows');
+      if (!modal.bless) rows.appendChild(row('你的现金', money(modal.cash)));
+      cardEl.appendChild(rows);
+      const ops = el('div', 'modal-ops');
+      for (const r of modal.rows) {
+        const price = modal.bless ? '免费' : money(r.cost);
+        const btn = el('button', 'btn small', `${r.label} · ${price}`);
+        btn.disabled = r.why !== null;
+        if (r.why) btn.title = r.why;
+        btn.addEventListener('click', () => cb.onBuild(r.kind));
+        ops.appendChild(btn);
+      }
+      cardEl.appendChild(ops);
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', modal.bless ? '先不立' : '建好了');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
     } else if (modal.kind === 'Rent') {
       cardEl.appendChild(el('div', 'modal-title', '支付租金'));
       cardEl.appendChild(el('div', 'modal-land', modal.land));
@@ -1172,6 +1322,8 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       rows.appendChild(row('你的现金', money(bank.cash)));
       rows.appendChild(row('存款', money(bank.deposit)));
       rows.appendChild(row('贷款', money(bank.loan)));
+      // 融资债与贷款分家：不占额度、不计息，挪用与兜底都记它
+      rows.appendChild(row('融资债', money(bank.financing)));
       rows.appendChild(
         row(
           bank.lendingHalted > 0 ? '停止放款' : '还可借',
@@ -1215,6 +1367,20 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
         refresh();
       });
       refresh();
+      // 融资（P10d②）：只有银行保险的董事长看得见这一节。整节只在有候选时出现 ——
+      // 空着的一节读起来像坏了
+      if (bank.financingCandidates.length > 0) {
+        cardEl.appendChild(el('div', 'modal-sub', `融资（挪用储户存款，不计息）· 储备 ${money(bank.vault)}`));
+        const fins = el('div', 'modal-ops');
+        for (const c of bank.financingCandidates) {
+          const btn = el('button', 'btn small', `从 ${c.name} 挪（存 ${money(c.deposit)}）`);
+          btn.disabled = c.deposit <= 0;
+          if (btn.disabled) btn.title = '这位储户没有存款';
+          btn.addEventListener('click', () => cb.onFinancing(c.player, amountOf(input)));
+          fins.appendChild(btn);
+        }
+        cardEl.appendChild(fins);
+      }
       if (bank.plots.length === 0) {
         cardEl.appendChild(el('div', 'modal-sub', '你的地产：名下没有地块'));
       } else {
@@ -1238,6 +1404,45 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
       actions.appendChild(done);
       cardEl.appendChild(actions);
+    } else if (modal.kind === 'Shop') {
+      const shop = modal.shop;
+      cardEl.appendChild(el('div', 'modal-title', '百货公司'));
+      const rows = el('div', 'modal-rows');
+      rows.appendChild(row('你的点券', String(shop.points)));
+      rows.appendChild(row('回收价', `${shop.buybackPercent}%`));
+      cardEl.appendChild(rows);
+
+      const section = (title: string, list: ShopRow[], side: TradeSide, empty: string): void => {
+        cardEl.appendChild(el('div', 'modal-sub', title));
+        if (list.length === 0) {
+          cardEl.appendChild(el('div', 'modal-sub', empty));
+          return;
+        }
+        const wrap = el('div', 'shop-list');
+        for (const it of list) {
+          const box = el('div', 'shop-item');
+          const info = el('div', 'shop-info');
+          const name = el('div', 'shop-name');
+          name.append(el('span', '', it.title), el('span', 'shop-price', `${it.price} 点券`));
+          info.append(name, el('div', 'shop-desc', it.desc));
+          const btn = el('button', 'btn small', side === 'Buy' ? '买' : '卖');
+          btn.disabled = it.why !== null;
+          if (it.why) btn.title = it.why;
+          btn.addEventListener('click', () => cb.onShopOp(it.id, side));
+          box.append(info, btn);
+          wrap.appendChild(box);
+        }
+        cardEl.appendChild(wrap);
+      };
+
+      section('这一趟的货架', shop.stock, 'Buy', '货架被买空了');
+      section('手里可以卖的', shop.held, 'Sell', '手里没有能卖的卡');
+
+      const actions = el('div', 'modal-actions');
+      const done = el('button', 'btn primary', '离开');
+      done.addEventListener('click', () => cb.onAnswer('Acknowledge'));
+      actions.appendChild(done);
+      cardEl.appendChild(actions);
     } else if (modal.kind === 'RemoteBuild') {
       cardEl.appendChild(el('div', 'modal-title', '日产建设 · 远程加盖'));
       const rows = el('div', 'modal-rows');
@@ -1246,7 +1451,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
       cardEl.appendChild(rows);
       const ops = el('div', 'modal-ops');
       if (modal.rows.length === 0) {
-        ops.appendChild(el('div', 'modal-sub', '名下还没有能加盖的住宅'));
+        ops.appendChild(el('div', 'modal-sub', '名下还没有能加盖的地块'));
       }
       for (const r of modal.rows) {
         const price = modal.chairman ? '免费两层' : money(r.cost);
@@ -1282,14 +1487,64 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     modalLayer.appendChild(cardEl);
   }
 
-  function renderOver(over: { winner: string | null } | null): void {
+  function renderOver(over: OverView | null): void {
     clear(overLayer);
     overLayer.classList.toggle('hidden', over === null);
     if (!over) return;
     const cardEl = el('div', 'over-card');
-    cardEl.appendChild(el('div', 'over-title', nz(over.winner, '无人')));
-    cardEl.appendChild(el('div', 'over-sub', over.winner ? '成为最后的赢家' : '对局结束'));
-    const actions = el('div', 'modal-actions');
+
+    const head = el('div', 'over-head');
+    head.appendChild(el('div', 'over-title', '对局结算'));
+    const meta = [`第 ${over.turn + 1} 回合`];
+    if (over.date) meta.push(over.date);
+    meta.push(`${over.rows.length} 人对局`, `物价 ${over.priceIndex.toFixed(3)}`);
+    head.appendChild(el('div', 'over-sub', meta.join(' · ')));
+    cardEl.appendChild(head);
+
+    const banner = el('div', 'over-winner');
+    banner.appendChild(el('div', 'over-crown', over.winner ? '冠军' : '对局结束'));
+    const nameEl = el('div', 'over-winner-name', nz(over.winner, '无人胜出'));
+    const winnerRow = over.rows.find((p) => p.id === over.winnerId);
+    if (winnerRow) nameEl.style.color = winnerRow.color;
+    banner.appendChild(nameEl);
+    banner.appendChild(
+      el('div', 'over-winner-sub', over.winner ? '成为最后的赢家' : '全员破产，无人胜出'),
+    );
+    cardEl.appendChild(banner);
+
+    const table = el('div', 'over-table');
+    const header = el('div', 'over-row over-row-head');
+    for (const label of ['名次', '玩家', '总资产', '现金', '存款', '地产', '点券']) {
+      header.appendChild(el('span', 'over-cell', label));
+    }
+    table.appendChild(header);
+
+    over.rows.forEach((p, i) => {
+      const row = el('div', 'over-row');
+      if (p.id === over.winnerId) row.classList.add('champion');
+      if (p.human) row.classList.add('human');
+      if (p.bankrupt) row.classList.add('out');
+      row.appendChild(el('span', 'over-cell over-rank', String(i + 1)));
+      const who = el('span', 'over-cell over-who');
+      const dot = el('span', 'over-dot');
+      dot.style.background = p.color;
+      who.appendChild(dot);
+      who.appendChild(el('span', 'over-name', p.name));
+      if (p.id === over.winnerId) who.appendChild(el('span', 'over-tag win', '冠军'));
+      if (p.human) who.appendChild(el('span', 'over-tag', '你'));
+      else if (p.ai) who.appendChild(el('span', 'over-tag', p.aiLabel ? `电脑·${p.aiLabel}` : '电脑'));
+      if (p.bankrupt) who.appendChild(el('span', 'over-tag bad', '破产'));
+      row.appendChild(who);
+      row.appendChild(el('span', 'over-cell over-num', money(p.assets)));
+      row.appendChild(el('span', 'over-cell over-num', money(p.cash)));
+      row.appendChild(el('span', 'over-cell over-num', money(p.deposit)));
+      row.appendChild(el('span', 'over-cell over-num', String(p.lands)));
+      row.appendChild(el('span', 'over-cell over-num', String(p.points)));
+      table.appendChild(row);
+    });
+    cardEl.appendChild(table);
+
+    const actions = el('div', 'modal-actions over-actions');
     const again = el('button', 'btn primary', '再来一局');
     again.addEventListener('click', () => cb.onRestart());
     const menu = el('button', 'btn', '回主菜单');
@@ -1466,6 +1721,7 @@ function sceneOf(modal: HudModal): string {
       return 'bank';
     case 'Lottery':
     case 'Auction':
+    case 'Shop':
       return 'shop';
     case 'Bail':
       return modal.place === '医院' ? 'hospital' : modal.place === '国外' ? 'travel' : 'jail';

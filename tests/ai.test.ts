@@ -19,6 +19,7 @@ import {
 } from '../src/core/game/ai';
 import { Auction } from '../src/core/game/auction';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
+import { CardSet, ItemCards } from '../src/core/game/cards';
 import { PendingDecision } from '../src/core/game/landing';
 import { Msg } from '../src/core/game/msgs';
 import { TurnOrder } from '../src/core/game/order';
@@ -28,6 +29,7 @@ import { Detention, Points, StaySentence, Villain, type PlayerSetup } from '../s
 import { Rng } from '../src/core/rng';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
+import { ShopStock } from '../src/core/game/shop';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
 const loadBoard = (name: string): BoardDef =>
@@ -51,8 +53,8 @@ interface Game {
   world: World;
 }
 
-function boot(setup: PlayerSetup[]): Game {
-  const board = loadBoard('prototype');
+function boot(setup: PlayerSetup[], boardName = 'prototype'): Game {
+  const board = loadBoard(boardName);
   const app = new App();
   installCore(app);
   const handles = beginGame(app.world, { board, seed: 7n, setup: { players: setup }, rules: GameRules.instant() });
@@ -116,7 +118,10 @@ function humanButtons(human: Entity): SysFn {
       case 'RentNotice':
       case 'Card':
       case 'BankTeller':
+      case 'Shop':
       case 'RemoteBuild':
+      case 'Build':
+      case 'BlessBuild':
       case 'Bail':
         w.send(Msg.DecisionChosen, { player: human, action: 'Acknowledge' });
         return;
@@ -134,7 +139,7 @@ function run(g: Game, frames: number): void {
 }
 
 describe('AI 基座', () => {
-  it('greedy 对 12 个窗口每一种都有答案', () => {
+  it('greedy 对 15 个窗口每一种都有答案', () => {
     const rules = new GameRules();
     const cases: [Parameters<typeof greedy>[0], AiMove['kind']][] = [
       [{ kind: 'Buy', land: 1 }, 'Decide'],
@@ -142,7 +147,10 @@ describe('AI 基座', () => {
       [{ kind: 'RentNotice', land: 1, paid: 100 }, 'Decide'],
       [{ kind: 'Card', card: null }, 'Decide'],
       [{ kind: 'BankTeller' }, 'Decide'],
+      [{ kind: 'Shop' }, 'Decide'],
       [{ kind: 'RemoteBuild' }, 'Decide'],
+      [{ kind: 'Build', land: 1 }, 'Decide'],
+      [{ kind: 'BlessBuild', land: 1 }, 'Decide'],
       [{ kind: 'Lottery' }, 'Ticket'],
       [{ kind: 'Minigame', game: 'pop_balloons' }, 'Score'],
       [{ kind: 'Bail', place: 'Jail' }, 'Decide'],
@@ -261,6 +269,15 @@ describe('AI 座位', () => {
     expect(owned.some((v) => v.level > 0)).toBe(true);
   });
 
+  it('全 AI 局在上海盘会把空商业地立起来（建设窗不再死寂）', () => {
+    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.SHARK]), 'shanghai');
+    run(g, 3000);
+    const ledger = g.world.res(Ledger);
+    const empty = g.board.lands.filter((l) => l.landType === 'commercial' && l.buildingKind === undefined);
+    expect(empty.length).toBeGreaterThan(0);
+    expect(empty.some((l) => ledger.facilityOf(l.id) !== undefined)).toBe(true);
+  });
+
   it('大佬奸不保释人：保释是害人的反面', () => {
     const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN]));
     const shark = g.handles.players[0]!;
@@ -277,6 +294,29 @@ describe('AI 座位', () => {
     expect(g.world.res(PendingDecision).active()).toBeUndefined();
     expect(g.world.has(other, Detention)).toBe(true);
     expect(g.world.get(shark, Points)!.points).toBe(5000);
+  });
+
+  it('逛百货会买一张今天用得上的卡，一回合只买一张', () => {
+    const profile = { ...AI_PROFILES.SHARK, fumble: 0 };
+    const g = boot(seats([profile, AI_PROFILES.PLAIN]));
+    const ai = g.handles.players[0]!;
+    const points = g.world.get(ai, Points)!;
+    points.points = 500;
+    const set = CardSet.fromJson(
+      JSON.parse(readFileSync(new URL('../public/assets/data/cards/item_cards.json', import.meta.url), 'utf8')),
+    );
+    g.world.setRes(new ItemCards(set));
+    // 货架上摆两张主动卡与一张被动卡：被动卡没有「今天值多少」那把尺，不该被买
+    g.world.res(ShopStock).slots = ['item_grab', 'item_grab', 'item_insulate'];
+    g.world.res(PendingDecision).offer(ai, { kind: 'Shop' });
+    setPhase(g.world, 'WaitDecision');
+
+    run(g, 30);
+
+    // 买了一张购地卡（30 点）：架上的第二张就是「一回合只买一张」的探针
+    expect(points.points).toBe(470);
+    expect(g.world.res(ShopStock).slots).toEqual(['item_grab', 'item_insulate']);
+    expect(g.world.res(PendingDecision).active()).toBeUndefined();
   });
 
   it('被停留的 AI 发的是「停留」而不是「掷骰」', () => {

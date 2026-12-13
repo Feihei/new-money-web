@@ -674,14 +674,7 @@
     16320,
     27200
    ],
-   "upgrade_cost": 8500,
-   "building_kind": "hotel",
-   "fee": {
-    "random_stay": {
-     "sides": 4,
-     "per_day": 800
-    }
-   }
+   "upgrade_cost": 8500
   },
   {
    "id": 11,

@@ -109,6 +109,25 @@ export function isGroupFloor(all: readonly LandView[], land: LandView): boolean 
   return any && land.level <= min;
 }
 
+/** 设施加盖的理由，全是 `UpgradeDeny` 的成员（灰按钮共用同一张文案表）。 */
+export type FacilityUpgradeDeny = Extract<UpgradeDeny, 'NotOwner' | 'Mortgaged' | 'Maxed' | 'Sealed' | 'ShortOfCash'>;
+
+/** 商业设施只看自己那一块：不问垄断，也没有「组内最低层」。 */
+export function upgradeFacilityDeny(
+  land: LandView,
+  by: number,
+  cost: number,
+  cash: number,
+  cap: number,
+): FacilityUpgradeDeny | undefined {
+  if (land.owner !== by) return 'NotOwner';
+  if (land.mortgaged) return 'Mortgaged';
+  if (land.level >= cap) return 'Maxed';
+  if (land.status === 'Sealed') return 'Sealed';
+  if (cash < cost) return 'ShortOfCash';
+  return undefined;
+}
+
 export function canUpgradeFacility(
   land: LandView,
   by: number,
@@ -116,13 +135,7 @@ export function canUpgradeFacility(
   cash: number,
   cap: number,
 ): boolean {
-  return (
-    land.owner === by &&
-    !land.mortgaged &&
-    land.level < cap &&
-    land.status !== 'Sealed' &&
-    cash >= cost
-  );
+  return upgradeFacilityDeny(land, by, cost, cash, cap) === undefined;
 }
 
 /** 加盖被判掉的理由；`undefined` = 办得成。灰按钮与规则层读同一张表。 */

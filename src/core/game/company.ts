@@ -79,6 +79,9 @@ export const settleCompanyLanding: SysFn = (w) => {
 /** 建设公司（日产建设）的股票：它的董事长远程盖楼免钱、一次两层。 */
 export const BUILD_STOCK = 'stock_002';
 
+/** 银行保险的股票：它的董事长能挪用储户存款、并为储备透支兜底（P10d②）。 */
+export const FINANCE_STOCK = 'stock_003';
+
 /**
  * 远程升级柜台：逐笔受理 `RemoteUpgradeRequested`，窗口照开 —— 交还回合是
  * 「先不建」那一下（与银行柜台同一条窗口纪律）。判据与扣款全在 `Ledger::upgrade`；

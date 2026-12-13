@@ -12,7 +12,13 @@ export type Pending =
   | { kind: 'RentNotice'; land: number; paid: number }
   | { kind: 'Card'; card: CardBrief | null }
   | { kind: 'BankTeller' }
+  /** 百货柜台：这一趟的货架由 `ShopStock` 摆着，人站在柜台前才能买卖。 */
+  | { kind: 'Shop' }
   | { kind: 'RemoteBuild' }
+  /** 站在自己的空商业地上：五类设施选一类立起来（`BuildRequested` 逐笔办）。 */
+  | { kind: 'Build'; land: number }
+  /** 天使在空商业地上的免费选型窗：同一形、另一条价目（不扣款）。 */
+  | { kind: 'BlessBuild'; land: number }
   | { kind: 'Lottery' }
   | { kind: 'Minigame'; game: MinigameKind }
   | { kind: 'Bail'; place: DetentionPlace }

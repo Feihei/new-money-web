@@ -201,15 +201,15 @@ export function topBy(rows: readonly Entity[], value: (e: Entity) => number): En
 }
 
 /**
- * 单人财富：现金 + 存款 − 贷款 + 持股现值 + 名下地的现值。
+ * 单人财富：现金 + 存款 − 贷款 − 融资债 + 持股现值 + 名下地的现值。
  *
- * ⚠️ 参考实现还扣 `financing`（P10d② 欠银行保险的那笔）；TS 的 P10d② 把保费一次性
- * 结进服务费，没有 financing 组件，所以这里只扣贷款 —— 两份账唯一的偏差，测试注释写明。
+ * 「地的现值」走 `marketValue`（与拍卖起拍同一个数）。`financing` 是欠银行保险的
+ * 那笔（P10d②），与贷款同侧扣 —— 女巫眼里的「最有钱」不该把挪用来的钱算成净资产。
  */
 export function wealthOf(w: World, who: Entity): number {
   const ledger = w.res(Ledger);
   const bank = ledger.bankOf(who);
-  let worth = ledger.balance(who) + bank.deposit - bank.loan;
+  let worth = ledger.balance(who) + bank.deposit - bank.loan - bank.financing;
   for (const land of ledger.ownedLands(who)) worth += ledger.marketValue(land) ?? 0;
   for (const [id, shares] of ledger.holdingsOf(who)) {
     worth += Math.trunc(ledger.stockPrice(id)) * shares;

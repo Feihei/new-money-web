@@ -208,6 +208,11 @@ export function restoreSnapshot(w: World, snap: GameSnapshot): void {
   session.turnCount = snap.session.turnCount;
   session.priceIndex = snap.session.priceIndex;
   session.lastNews = snap.session.lastNews;
+  session.lastGiftYear = snap.session.lastGiftYear ?? null;
+  session.lastEnvelopeYear = snap.session.lastEnvelopeYear ?? null;
+  // 旧档没有储备位：库里全部是储户的钱，按存款总额重算是唯一说得通的近似
+  session.bankVault =
+    snap.session.bankVault ?? snap.players.reduce((sum, p) => sum + p.bank.deposit, 0);
   session.suspensions.set('StockMarket', snap.session.suspensions.StockMarket);
   session.suspensions.set('Bank', snap.session.suspensions.Bank);
   w.res(MarketClock).tick = snap.marketClock;
@@ -230,6 +235,7 @@ function restorePlayer(w: World, e: Entity, p: GameSnapshot['players'][number]):
   const bank = must(w.get(e, BankBalance), 'BankBalance', e);
   bank.deposit = p.bank.deposit;
   bank.loan = p.bank.loan;
+  bank.financing = p.bank.financing ?? 0;
   const holdings = must(w.get(e, StockHoldings), 'StockHoldings', e);
   holdings.shares.clear();
   for (const [id, n] of p.holdings) holdings.set(id, n);

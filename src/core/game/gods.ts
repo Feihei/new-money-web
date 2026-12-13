@@ -636,13 +636,22 @@ export class GodLanding {
 /**
  * 把落脚动手真正落下去（天使加盖 / 恶魔降级）。窗口前与窗口后两个读点共用这一句，
  * 免得「当场落」与「答完落」各写一套判断。
+ *
+ * 返回 `true` = 这一下没有动手，而是给空商业地摆出了天使的免费选型窗
+ * （`BlessBuild`，`buildOpSystem` 办）—— 调用方必须就此收手，别把窗口清掉。
  */
-export function applyGodLanding(w: World, player: Entity, land: number, god: God): void {
+export function applyGodLanding(w: World, player: Entity, land: number, god: God): boolean {
   const ledger = new Ledger(w);
   if (blessesLanding(god)) {
+    // 商业空地：天使不问归属、不收钱，直接让玩家从五类设施里挑一座立起来
+    const def = w.res(ActiveBoard).def.land(land);
+    if (def?.landType === 'commercial' && ledger.facilityOf(land) === undefined) {
+      w.res(PendingDecision).offer(player, { kind: 'BlessBuild', land });
+      return true;
+    }
     const level = ledger.bless(land);
-    if (level !== undefined) w.send(Msg.LandBlessed, { player, land, newLevel: level });
-    return;
+    if (level !== undefined) w.send(Msg.LandBlessed, { player, land, newLevel: level, kind: null });
+    return false;
   }
   if (blightsLanding(god)) {
     const levels = ledger.blight(land);
@@ -651,6 +660,7 @@ export function applyGodLanding(w: World, player: Entity, land: number, god: God
       w.send(Msg.LandBlighted, { player, land, oldLevel: levels[0], newLevel: levels[1] });
     }
   }
+  return false;
 }
 
 /**

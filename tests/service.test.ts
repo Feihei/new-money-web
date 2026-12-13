@@ -186,7 +186,7 @@ describe('商业设施（A 型）', () => {
     expect(cashOf(g, p)).toBe(20_000);
   });
 
-  it('站在自己的商业地上：一分不收（商业地也还不能升级）', () => {
+  it('站在自己的商业地上：一分不收，开的是设施升级窗', () => {
     const g = makeGame();
     const w = g.app.world;
     step(g);
@@ -195,8 +195,27 @@ describe('商业设施（A 型）', () => {
 
     landAt(g, COMMERCIAL_TILE);
     expect(services(g)).toEqual([]);
-    expect(w.res(PendingDecision).active()).toBeUndefined();
+    expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'Upgrade', land: COMMERCIAL_LAND }]);
     expect(cashOf(g, p)).toBe(20_000 - paid);
+  });
+
+  it('设施等级乘服务费：L2 是数据档位 × 2，住店天数不变', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    step(g);
+    const owner = g.players[1]!;
+    const paid = w.res(Ledger).buy(owner, COMMERCIAL_LAND)!;
+    expect(w.res(Ledger).upgrade(owner, COMMERCIAL_LAND)).toBe(2);
+    const afterUpgrade = cashOf(g, owner);
+
+    const p = landAt(g, COMMERCIAL_TILE);
+    const tiers = [200, 400, 600, 800, 1200, 1600];
+    const [msg] = services(g);
+    expect(msg?.player).toBe(p);
+    expect(msg?.label).toBe('外滩商业区·2级');
+    expect(msg?.amount).toBe(tiers[msg!.roll - 1]! * 2);
+    expect(msg?.stayDays).toBe(0);
+    expect(cashOf(g, owner)).toBe(afterUpgrade + msg!.amount);
   });
 });
 

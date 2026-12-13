@@ -38,11 +38,17 @@ export class Points {
   constructor(public points: number = 0) {}
 }
 
-/** 银行存款与负债：利息只动这两格，不经过现金。 */
+/**
+ * 银行存款与负债：利息只动前两格，不经过现金。
+ *
+ * `financing` 是融资（P10d②，银行保险董事长特权）：从**其他玩家的存款**里挪来的钱，
+ * 不占贷款额度、不计息，失去董事长身份时当场清算。
+ */
 export class BankBalance {
   constructor(
     public deposit: number = 0,
     public loan: number = 0,
+    public financing: number = 0,
   ) {}
 }
 

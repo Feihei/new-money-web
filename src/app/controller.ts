@@ -4,12 +4,20 @@ import { App } from '../core/ecs/app';
 import type { Entity, World } from '../core/ecs/world';
 import { AtmAccess, bankLendingHalted } from '../core/game/bank';
 import { Auction, BID_DENY_LABEL, OPEN_DENY_LABEL, bidAllowed, canOpen } from '../core/game/auction';
-import { parseBoard, type BoardDef } from '../core/game/board';
+import {
+  BUILDING_KINDS,
+  FACILITY_LABEL,
+  FACILITY_MAX_LEVEL,
+  parseBoard,
+  type BoardDef,
+  type BuildingKind,
+} from '../core/game/board';
+import { BUILD_DENY_LABEL } from '../core/game/build';
 import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { NewsSet } from '../core/game/news';
-import { CompanyLedgers, BUILD_STOCK, chairmanOf } from '../core/game/company';
-import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, type UpgradeDeny } from '../core/game/economy';
+import { CompanyLedgers, BUILD_STOCK, FINANCE_STOCK, chairmanOf } from '../core/game/company';
+import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
 import { GOD_LABEL, GOD_EXIT_LABEL, Possession, acquireDeniedWord, banishable, heldGod, nearestGod } from '../core/game/gods';
 import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
@@ -68,8 +76,9 @@ import { GameRules } from '../core/game/rules';
 import { resumeGame } from '../core/game/resume';
 import { Ledger } from '../core/game/settle';
 import { canSave, captureSnapshot, SAVE_DENY_LABEL } from '../core/game/snapshot';
+import { buyback, SHOP_DENY_LABEL, shopOpAllowed, ShopStock } from '../core/game/shop';
 import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
-import { MarketClock, StockSet } from '../core/game/stock';
+import { MarketClock, PriceHistory, StockId, StockSet } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { PerformanceHold } from '../core/game/turn';
 import { readSave, writeSave } from './save';
@@ -92,6 +101,7 @@ import {
   type HandView,
   type HudModal,
   type HudMap,
+  type HudPlayer,
   type HudState,
   type ItemButton,
   type ItemRow,
@@ -99,6 +109,8 @@ import {
   type LotteryCell,
   type MapPin,
   type MarketView,
+  type ShopRow,
+  type ShopView,
 } from '../ui/screens';
 import { createSettings } from '../ui/settings';
 
@@ -316,6 +328,7 @@ export class GameController {
           controller: this,
           forceLand: (tile: number) => this.devForceLand(tile),
           giveCard: (id: string) => this.devGiveCard(id),
+          forceOver: () => this.devForceOver(),
           giveSample: () => {
             for (const id of SAMPLE_CARDS) this.devGiveCard(id);
           },
@@ -333,6 +346,20 @@ export class GameController {
     pos.tile = tile;
     world.send(Msg.TileStepped, { player: current, tile });
     setPhase(world, 'Landed');
+  }
+
+  /** 开发口：把其余座位标破产并推进到 Over，给结算画面一个不靠打完一局的入口。 */
+  private devForceOver(): void {
+    const world = this.world;
+    const handles = this.handles;
+    if (!world || !handles) return;
+    const winner = this.human ?? handles.players[0];
+    for (const p of handles.players) {
+      if (p !== winner) world.set(p, new Bankrupt());
+    }
+    this.winner = winner ?? null;
+    setPhase(world, 'Over');
+    this.pushLog('开发口：直接进入结算画面');
   }
 
   private devGiveCard(id: string): void {
@@ -637,10 +664,13 @@ export class GameController {
       onRoll: () => this.requestRoll(),
       onAnswer: (action) => this.answer(action),
       onBankOp: (op, amount) => this.bankOp(op, amount),
+      onFinancing: (ofPlayer, amount) => this.finance(ofPlayer, amount),
+      onShopOp: (card, side) => this.shopOp(card, side),
       onMortgage: (land, op) => this.mortgage(land, op),
       onBail: (target) => this.bail(target),
       onBuyTicket: (number) => this.buyTicket(number),
       onRemoteUpgrade: (land) => this.remoteUpgrade(land),
+      onBuild: (kind) => this.buildFacility(kind),
       onMinigameResult: (score) => this.finishMinigame(score),
       onPlayCard: (card, aim) => this.playCard(card, aim),
       onPlaceItem: (kind, tile) => this.placeItem(kind, tile),
@@ -733,6 +763,7 @@ export class GameController {
     const kind = world.res(PendingDecision).active()?.[1].kind;
     switch (kind) {
       case 'BankTeller':
+      case 'Shop':
         return { kind: 'event', track: 'market' };
       case 'Lottery':
         return { kind: 'event', track: 'fortune' };
@@ -799,6 +830,18 @@ export class GameController {
     world.send(Msg.BankOpRequested, { player: this.human, op, amount });
   }
 
+  private finance(ofPlayer: Entity, amount: number): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.FinancingDrawRequested, { player: this.human, ofPlayer, amount });
+  }
+
+  private shopOp(card: string, side: TradeSide): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.ShopOpRequested, { player: this.human, side, card });
+  }
+
   private bail(target: Entity): void {
     const world = this.world;
     if (!world || this.human === undefined) return;
@@ -823,6 +866,17 @@ export class GameController {
     const active = world.res(PendingDecision).active();
     if (!active || active[0] !== this.human || active[1].kind !== 'RemoteBuild') return;
     world.send(Msg.RemoteUpgradeRequested, { player: this.human, land });
+  }
+
+  /** 建设窗口里点了一类设施：只发意图，扣款与判据都在账本那一侧。 */
+  private buildFacility(kind: BuildingKind): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    const active = world.res(PendingDecision).active();
+    if (!active || active[0] !== this.human) return;
+    const about = active[1];
+    if (about.kind !== 'Build' && about.kind !== 'BlessBuild') return;
+    world.send(Msg.BuildRequested, { player: this.human, land: about.land, kind });
   }
 
   private finishMinigame(score: number): void {
@@ -903,6 +957,21 @@ export class GameController {
         const ownerEntity = view.owner === null ? undefined : ledger.holder(view.owner);
         const owner = view.owner === null ? '无主' : nameOfEntity(ownerEntity, this.world);
         this.tooltip.appendChild(el('div', 'tt-line', `归属：${owner} · ${levelLabel(view.level)}`));
+        const land = this.board?.land(info.landId);
+        if (land) {
+          const facility = ledger.facilityOf(info.landId);
+          this.tooltip.appendChild(
+            el(
+              'div',
+              'tt-line',
+              land.landType === 'commercial'
+                ? facility === undefined
+                  ? '空商业地：可建设施'
+                  : `设施：${FACILITY_LABEL[facility]}`
+                : '可建住宅',
+            ),
+          );
+        }
         this.tooltip.appendChild(el('div', 'tt-line', `当前租金：${money(ledger.rentOf(info.landId))}`));
         const cell = this.world ? landStatusCell(this.world, info.landId) : undefined;
         if (cell) {
@@ -922,7 +991,14 @@ export class GameController {
     this.tooltip.style.top = `${y}px`;
   }
 
-  private landStates(): { id: number; ownerColor: string | null; level: number; landType: string; propKey: string | null }[] {
+  private landStates(): {
+    id: number;
+    ownerColor: string | null;
+    level: number;
+    landType: string;
+    propKey: string | null;
+    facility: BuildingKind | null;
+  }[] {
     const world = this.world;
     const board = this.board;
     if (!world || !board) return [];
@@ -938,6 +1014,7 @@ export class GameController {
         level: view?.level ?? 0,
         landType: land.landType,
         propKey: owner === null ? null : spriteKeyOf(ownerName),
+        facility: ledger.facilityOf(land.id) ?? null,
       };
     });
   }
@@ -1077,6 +1154,10 @@ export class GameController {
     const saveDeny = canSave(world);
     const clock = world.res(MarketClock);
     const day = dateOf(clock.tick, handles.session.epoch);
+    const winnerId =
+      this.winner === undefined || this.winner === null
+        ? null
+        : world.get(this.winner, PlayerTag)?.id ?? null;
     const halt = marketHaltNow(world.res(HolidaySet), handles.session, clock.tick);
     return {
       turn: handles.session.turnCount,
@@ -1105,7 +1186,20 @@ export class GameController {
       arcade: this.arcadeView(),
       saveWhy: saveDeny === undefined ? null : SAVE_DENY_LABEL[saveDeny],
       debug: this.settings.debugPanel ? this.debugLines(world, handles) : null,
-      over: ph === 'Over' ? { winner: this.winnerName() } : null,
+      over:
+        ph === 'Over'
+          ? {
+              winner: this.winnerName(),
+              winnerId,
+              rows: [...players].sort((a, b) => {
+                const tier = (p: HudPlayer): number => (p.id === winnerId ? 0 : p.bankrupt ? 2 : 1);
+                return tier(a) - tier(b) || b.assets - a.assets;
+              }),
+              turn: handles.session.turnCount,
+              date: `${day.year} 年 ${day.month} 月 ${day.day} 日 · ${WEEKDAYS[day.weekday() - 1] ?? ''}`,
+              priceIndex: handles.session.priceIndex,
+            }
+          : null,
       caption:
         this.audio.speaking !== null && this.audio.speaking.text !== ''
           ? { name: this.audio.speaking.name, line: this.audio.speaking.text }
@@ -1163,13 +1257,70 @@ export class GameController {
         why: deny === undefined ? null : mortgageDenyLabel(deny),
       };
     });
+    const isChairman = chairmanOf(ledger, FINANCE_STOCK) === player;
+    const financingCandidates =
+      atCounter && isChairman
+        ? ledger
+            .solvent()
+            .filter(([p]) => p !== player)
+            .map(([p]) => ({
+              player: p,
+              name: this.nameOf(p),
+              deposit: ledger.bankOf(p).deposit,
+            }))
+        : [];
     return {
       cash: ledger.balance(player),
       deposit: bank.deposit,
       loan: bank.loan,
+      financing: bank.financing,
+      vault: world.res(GameSession).bankVault,
+      financingCandidates,
       maxLoan,
       lendingHalted: bankLendingHalted(world.res(GameSession)),
       plots,
+    };
+  }
+
+  /** 百货柜台：货架与手牌各一列，灰按钮的理由与规则层同一张表。 */
+  private shopView(asked: Entity): ShopView {
+    const world = this.world!;
+    const rules = world.res(GameRules);
+    const set = world.res(ItemCards).set;
+    const shelf = world.res(ShopStock);
+    const ledger = world.res(Ledger);
+    const hand = world.get(asked, Hand);
+    const points = ledger.points(asked);
+    const rowOf = (id: string, side: TradeSide): ShopRow | null => {
+      const def = set.find(id);
+      if (!def) return null;
+      const price =
+        side === 'Buy' ? def.costPoints : buyback(def.costPoints, rules.shopBuyback);
+      const deny = shopOpAllowed(
+        side,
+        true,
+        def.costPoints,
+        shelf.stocks(id),
+        hand?.holds(id) ?? false,
+        points,
+      );
+      return {
+        id,
+        title: def.title,
+        desc: def.desc,
+        price,
+        why: deny === undefined ? null : SHOP_DENY_LABEL[deny],
+      };
+    };
+    return {
+      points,
+      buybackPercent: rules.shopBuyback,
+      stock: shelf.slots
+        .map((id) => rowOf(id, 'Buy'))
+        .filter((row): row is ShopRow => row !== null),
+      held: (hand?.cards ?? [])
+        .map((id) => rowOf(id, 'Sell'))
+        .filter((row): row is ShopRow => row !== null),
     };
   }
 
@@ -1279,7 +1430,7 @@ export class GameController {
 
     const note =
       rows.length === 0
-        ? '手里还没有卡（百货公司还没接上）'
+        ? '手里还没有卡（走到百货公司用点券买几张）'
         : playOpener(world) === human
           ? ''
           : PLAY_DENY_LABEL.WindowClosed;
@@ -1351,12 +1502,18 @@ export class GameController {
     const canTrade = phase(world) === 'WaitRoll' && humanTurn && halt.kind === 'Open';
     const held = new Map(ledger.holdingsOf(this.human));
     const ledgers = world.res(CompanyLedgers);
+    const histories = new Map<string, number[]>();
+    for (const [e, id] of world.q1(StockId)) {
+      const history = world.get(e, PriceHistory);
+      if (history) histories.set(id.value, [...history.prices]);
+    }
     const rows = set.stocks.map((def) => ({
       id: def.id,
       name: def.name,
       price: ledger.stockPrice(def.id),
       held: held.get(def.id) ?? 0,
       net: ledgers.find(def.id)?.net() ?? null,
+      history: histories.get(def.id) ?? [],
     }));
     return {
       date: dateOf(clock.tick, handles.session.epoch).toString(),
@@ -1476,6 +1633,26 @@ export class GameController {
       const cost = ledger.quoted({ kind: 'Upgrade', land: about.land }, asked, land.upgradeCost);
       return { kind: 'Upgrade', land: land.name, level: view.level, cost, cash };
     }
+    if (about.kind === 'Build' || about.kind === 'BlessBuild') {
+      const land = board.land(about.land);
+      if (!land) return null;
+      const bless = about.kind === 'BlessBuild';
+      const rows = BUILDING_KINDS.map((kind) => {
+        if (bless) {
+          const deny = ledger.blessProbe(about.land, kind);
+          return { kind, label: FACILITY_LABEL[kind], cost: 0, why: deny === undefined ? null : BUILD_DENY_LABEL[deny] };
+        }
+        const probe = ledger.buildProbe(asked, about.land, kind);
+        const cost = ledger.quoted({ kind: 'Build', land: about.land }, asked, land.upgradeCost);
+        return {
+          kind,
+          label: FACILITY_LABEL[kind],
+          cost,
+          why: 'deny' in probe ? BUILD_DENY_LABEL[probe.deny] : null,
+        };
+      });
+      return { kind: 'Build', land: land.name, bless, cash, rows };
+    }
     if (about.kind === 'RentNotice') {
       const land = board.land(about.land);
       if (!land) return null;
@@ -1492,6 +1669,9 @@ export class GameController {
     if (about.kind === 'BankTeller') {
       return { kind: 'Bank', bank: this.bankView(asked, true) };
     }
+    if (about.kind === 'Shop') {
+      return { kind: 'Shop', shop: this.shopView(asked) };
+    }
     if (about.kind === 'RemoteBuild') {
       const pid = ledger.idOf(asked);
       const views = ledger.views();
@@ -1501,7 +1681,24 @@ export class GameController {
       for (const l of board.lands) {
         const view = views.find((v) => v.id === l.id);
         if (!view || pid === undefined || view.owner !== pid) continue;
-        if (l.landType === 'commercial') continue;
+        if (l.landType === 'commercial') {
+          // 空商业地不在这里建：立设施得先站上去（那是建设窗口）
+          const facility = ledger.facilityOf(l.id);
+          if (facility === undefined) continue;
+          const cap = FACILITY_MAX_LEVEL[facility];
+          const cost = chairman
+            ? 0
+            : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
+          const deny = upgradeFacilityDeny(view, pid, cost, cash, cap);
+          rows.push({
+            land: l.id,
+            name: `${l.name}·${FACILITY_LABEL[facility]}`,
+            level: view.level,
+            cost,
+            why: deny === undefined ? null : UPGRADE_DENY_LABEL[deny],
+          });
+          continue;
+        }
         const cost = chairman
           ? 0
           : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
@@ -1639,9 +1836,17 @@ export class GameController {
           : `${this.nameOf(m.player)} 从 ${this.nameOf(m.from)} 手里拿走「${this.landName(m.land)}」`,
       ),
     );
-    add(Msg.LandBlessed, (m: { player: Entity; land: number; newLevel: number }) =>
-      this.pushLog(`天使让「${this.landName(m.land)}」长了一层 → ${levelLabel(m.newLevel)}`),
+    add(Msg.LandBlessed, (m: { player: Entity; land: number; newLevel: number; kind?: BuildingKind | null }) =>
+      this.pushLog(
+        m.kind
+          ? `天使赐福：${this.nameOf(m.player)} 在「${this.landName(m.land)}」立起「${FACILITY_LABEL[m.kind]}」`
+          : `天使让「${this.landName(m.land)}」长了一层 → ${levelLabel(m.newLevel)}`,
+      ),
     );
+    add(Msg.FacilityBuilt, (m: { player: Entity; land: number; kind: BuildingKind; cost: number }) => {
+      this.pushLog(`${this.nameOf(m.player)} 在「${this.landName(m.land)}」建起「${FACILITY_LABEL[m.kind]}」${money(m.cost)}`);
+      this.audio.playSfx('land_place');
+    });
     add(Msg.LandBlighted, (m: { player: Entity; land: number; oldLevel: number; newLevel: number }) =>
       this.pushLog(
         `恶魔让「${this.landName(m.land)}」塌了一层 ${levelLabel(m.oldLevel)} → ${levelLabel(m.newLevel)}`,
@@ -1722,6 +1927,34 @@ export class GameController {
     );
     add(Msg.BankOpDone, (m: { player: Entity; op: BankOp; amount: number }) =>
       this.pushLog(`${this.nameOf(m.player)} ${BANK_OP_LABEL[m.op]} ${money(m.amount)}`),
+    );
+    add(Msg.FinancingDrawn, (m: { chairman: Entity; amount: number }) =>
+      this.pushLog(`${this.nameOf(m.chairman)} 挪用银行保险 ${money(m.amount)}（记融资债，不计息）`),
+    );
+    add(Msg.FinancingRecalled, (m: { player: Entity; amount: number }) =>
+      this.pushLog(`${this.nameOf(m.player)} 卸任「银行保险」董事长，融资债清算 ${money(m.amount)}`),
+    );
+    add(Msg.GiftsGiven, (m: { year: number; gifts: { player: Entity; card: { title: string } }[] }) =>
+      this.pushLog(
+        m.gifts.length === 0
+          ? `${m.year} 年圣诞礼物：没有人收到`
+          : `${m.year} 年圣诞礼物：${m.gifts
+              .map((g) => `${this.nameOf(g.player)} ←「${g.card.title}」`)
+              .join('、')}`,
+      ),
+    );
+    add(Msg.RedEnvelope, (m: { player: Entity; amount: number }) =>
+      this.pushLog(`春节红包：${this.nameOf(m.player)} 抽到 ${money(m.amount)}`),
+    );
+    add(Msg.ShopOpDone, (m: { player: Entity; side: TradeSide; card: { title: string }; points: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} ${m.side === 'Buy' ? '买下' : '卖出'}「${m.card.title}」${m.points} 点券`,
+      ),
+    );
+    add(Msg.ChairmanTook, (m: { player: Entity; stock: string; item: string }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} 是「${this.stockName(m.stock)}」的董事长，在百货白拿「${m.item}」`,
+      ),
     );
     add(Msg.MortgageDone, (m: { player: Entity; op: MortgageOp; land: number; amount: number }) =>
       this.pushLog(

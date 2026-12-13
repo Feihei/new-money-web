@@ -28,6 +28,27 @@ export type BuildingKind = 'mall' | 'hotel' | 'gas_station' | 'lab' | 'park';
 
 export const BUILDING_KINDS: readonly BuildingKind[] = ['mall', 'hotel', 'gas_station', 'lab', 'park'];
 
+export const FACILITY_LABEL: Record<BuildingKind, string> = {
+  mall: '购物中心',
+  hotel: '旅馆',
+  gas_station: '加油站',
+  lab: '研究所',
+  park: '公园',
+};
+
+/** 设施一类的封顶层数：加油站收「本回合步数」、公园不收费，两者建成即终态。 */
+export const FACILITY_MAX_LEVEL: Record<BuildingKind, number> = {
+  mall: 5,
+  hotel: 5,
+  gas_station: 1,
+  lab: 5,
+  park: 1,
+};
+
+export function facilityUpgradable(kind: BuildingKind): boolean {
+  return FACILITY_MAX_LEVEL[kind] > 1;
+}
+
 export type FeeDef =
   | { random_amount: { sides: number; tiers: number[] } }
   | { random_stay: { sides: number; per_day: number } }

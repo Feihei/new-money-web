@@ -1139,7 +1139,7 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
     w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
     step(g, 2);
     expect(levelOf(g, 0), '收据答完才长这一层').toBe(2);
-    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2 }]);
+    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2, kind: null }]);
     expect(ownerOfLand(g, 0), '祝福不换归属').toBe(p1);
     expect(cashOf(g, p0), '祝福没有付款人').toBe(20_000 - 180);
   });
@@ -1156,7 +1156,7 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
 
     expect(ownerOfLand(g, 0)).toBe(p0);
     expect(levelOf(g, 0)).toBe(1);
-    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
+    expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 1, kind: null }]);
     expect(cashOf(g, p0), '买地照价，祝福免费').toBe(18_500);
   });
 
@@ -1170,7 +1170,7 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
       landHere(g, p0, 1);
       expect(w.res(PendingDecision).active()).toBeUndefined();
       expect(levelOf(g, 0)).toBe(2);
-      expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2 }]);
+      expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2, kind: null }]);
       expect(cashOf(g, p0), '自家地不付租，祝福也不花钱').toBe(20_000);
     }
     // 封顶

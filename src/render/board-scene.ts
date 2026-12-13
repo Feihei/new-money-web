@@ -57,14 +57,6 @@ const KIND_LABEL: Record<TileKind, string> = {
   magic: '魔法屋',
 };
 
-const FACILITY_LABEL: Record<BuildingKind, string> = {
-  mall: '购物中心',
-  hotel: '旅馆',
-  gas_station: '加油站',
-  lab: '研究所',
-  park: '公园',
-};
-
 const TOKEN_SPRITE_H = 1.5;
 const TOKEN_FEET_Y = 0.16;
 
@@ -91,6 +83,8 @@ export interface SceneLandState {
   landType: string;
   /** 空地归属标志物的素材键；`null` = 没主或没有这件道具。 */
   propKey: string | null;
+  /** 运行时立起来的商业设施（开局烘焙在盘数据里的那块不进这里）。 */
+  facility: BuildingKind | null;
 }
 
 export interface ScenePlayerState {
@@ -755,10 +749,7 @@ export class BoardScene {
   private landHint(land: LandDef, clientX: number, clientY: number): TileHint {
     return {
       title: land.name,
-      lines: [
-        `${land.landType === 'commercial' ? '商业地' : '住宅地'} · 地价 $${land.price}`,
-        land.buildingKind ? `设施：${FACILITY_LABEL[land.buildingKind]}` : '可建住宅',
-      ],
+      lines: [`${land.landType === 'commercial' ? '商业地' : '住宅地'} · 地价 $${land.price}`],
       landId: land.id,
       clientX,
       clientY,
@@ -797,6 +788,18 @@ export class BoardScene {
       const view = this.landViews.get(state.id);
       if (!view) continue;
       const owner = state.ownerColor ? new THREE.Color(state.ownerColor) : null;
+      if (!view.building && state.facility) {
+        // 开局盘数据里没有设施的地：真建起来那一刻才挂模型（一次），之后只切等级
+        const frame = this.landFrames.get(state.id);
+        if (frame) {
+          view.building = this.addBuilding(
+            { landType: 'commercial', buildingKind: state.facility },
+            frame.at.x,
+            frame.at.z,
+            frame.yaw,
+          );
+        }
+      }
       if (view.building) {
         // 有真模型：方体与纸屋顶整块收起来，按等级露一栋
         view.tower.visible = false;

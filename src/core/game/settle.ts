@@ -3,11 +3,13 @@ import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Auction, type LiquidationPlan } from './auction';
 import { Charge, Corrections, stage, type ChargeKind } from './charge';
+import { buildOpAllowed, facilityHasFee, type BuildDeny } from './build';
+import { FACILITY_MAX_LEVEL, facilityUpgradable, type BuildingKind } from './board';
 import { strike, type LandDamage } from './damage';
-import { canBuy, canUpgrade, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
+import { canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
-import { areaOfLands, BuildingLevel, LandTag, Mortgaged, Owner } from './land';
+import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner } from './land';
 import type { LandArea } from './cards';
 import { Msg } from './msgs';
 import {
@@ -52,6 +54,12 @@ export class Ledger {
 
   landEntity(land: number): Entity | undefined {
     return this.active.lands.get(land);
+  }
+
+  /** 这块地上现在立着什么（空商业地没有 `Facility` 组件，`undefined` = 还没设施）。 */
+  facilityOf(land: number): BuildingKind | undefined {
+    const e = this.landEntity(land);
+    return e === undefined ? undefined : this.world.get(e, Facility)?.kind;
   }
 
   view(land: number): LandView | undefined {
@@ -216,34 +224,89 @@ export class Ledger {
     return price;
   }
 
-  /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（切片只走住宅）。 */
+  /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（住宅）／`canUpgradeFacility`（商业）。 */
   upgrade(player: Entity, land: number, chairman = false): number | undefined {
     const god = heldGod(this.world, player);
     if (god !== undefined && deniesAcquire(god)) return undefined;
     const view = this.view(land);
     if (!view) return undefined;
     const def = this.active.def.land(land);
-    if (!def || def.landType === 'commercial') return undefined;
+    if (!def) return undefined;
     const pid = this.idOf(player);
     const e = this.landEntity(land);
     if (pid === undefined || e === undefined) return undefined;
-    const cost = chairman ? 0 : this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
-    if (!canUpgrade(view, pid, this.views(), cost, this.balance(player), this.rules)) {
-      return undefined;
+    // 封顶与判据都按「这块地是住宅还是商业」分叉：商业设施只看自己那一块，
+    // 加油站／公园的 cap 是 1（不可升级），到这里直接没有升级这回事
+    const commercial = def.landType === 'commercial';
+    let cap = this.rules.maxBuildingLevel;
+    if (commercial) {
+      const kind = this.facilityOf(land);
+      if (kind === undefined || !facilityUpgradable(kind)) return undefined;
+      cap = FACILITY_MAX_LEVEL[kind];
     }
+    const cost = chairman ? 0 : this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
+    const cash = this.balance(player);
+    const allowed = commercial
+      ? canUpgradeFacility(view, pid, cost, cash, cap)
+      : canUpgrade(view, pid, this.views(), cost, cash, this.rules);
+    if (!allowed) return undefined;
     if (cost > 0 && !this.tryDebit(player, cost)) return undefined;
     const level = this.world.get(e, BuildingLevel);
     if (!level) return undefined;
     // 董事长一次盖两层；大福神一次多盖一层（与董事长不叠加）。
     // 封顶那一位上多出来的那层少掉（4 代也没有「盖穿顶」）
     const bump = chairman ? 2 : 1 + (god !== undefined ? extraLevels(god) : 0);
-    level.level = Math.min(level.level + bump, this.rules.maxBuildingLevel);
+    level.level = Math.min(level.level + bump, cap);
     return level.level;
   }
 
   /** 建设公司的董事长：同一条判据，不花钱、一次升两层。 */
   upgradeChairman(player: Entity, land: number): number | undefined {
     return this.upgrade(player, land, true);
+  }
+
+  /**
+   * 「这块地建这一类的具体价钱」与「建不建得成」的同一个问法。**UI 的灰按钮必须走这里**：
+   * 判据与金额各写一遍，就会出现「按钮写着 2,200、扣掉 2,600」那种面板与账本各说各话。
+   */
+  buildProbe(player: Entity, land: number, kind: BuildingKind): { cost: number } | { deny: BuildDeny } {
+    const view = this.view(land);
+    if (!view) return { deny: 'NoWindow' };
+    const pid = this.idOf(player);
+    if (pid === undefined || view.owner !== pid) return { deny: 'NotOwner' };
+    const defLand = this.active.def.land(land);
+    if (!defLand) return { deny: 'NoWindow' };
+    const occupied = this.facilityOf(land) !== undefined;
+    const base = defLand.upgradeCost;
+    const cost = this.quoted({ kind: 'Build', land }, player, base);
+    const deny = buildOpAllowed(
+      view,
+      defLand.landType === 'commercial',
+      occupied,
+      facilityHasFee(this.active.def, land, kind),
+      this.deniedGod(player) !== undefined,
+      cost,
+      this.balance(player),
+    );
+    return deny === undefined ? { cost } : { deny };
+  }
+
+  /**
+   * 建商业设施：扣**实付**造价，返回它。造价与升级同一格数据（`upgrade_cost`）——
+   * 「在这块地上立一座购物中心」与「加盖一级」是同一笔建设费。
+   * 商业地建成即 Lv1（住宅是买地 Lv0、加盖第一层才起楼）。
+   */
+  build(player: Entity, land: number, kind: BuildingKind): number | undefined {
+    const probe = this.buildProbe(player, land, kind);
+    if ('deny' in probe) return undefined;
+    const e = this.landEntity(land);
+    if (!e) return undefined;
+    if (probe.cost > 0 && !this.tryDebit(player, probe.cost)) return undefined;
+    this.world.set(e, new Facility(kind));
+    const level = this.world.get(e, BuildingLevel);
+    if (!level) return undefined;
+    level.level = Math.max(level.level, 1);
+    return probe.cost;
   }
 
   /**
@@ -316,6 +379,38 @@ export class Ledger {
     const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
     if (!level) return undefined;
     level.level = Math.min(level.level + 1, this.rules.maxBuildingLevel);
+    return level.level;
+  }
+
+  /**
+   * 天使在**空商业地**上「这一类建不建得起来」的同一问法。与 `buildProbe` 分开写是刻意的：
+   * 那条问业主、问现金、问垄断（都不属于天使），这一条只答「商业、空地、未查封、
+   * 收费型设施得有参数」四条。
+   */
+  blessProbe(land: number, kind: BuildingKind): BuildDeny | undefined {
+    const view = this.view(land);
+    if (!view) return 'NoWindow';
+    if (view.status === 'Sealed') return 'Sealed';
+    const defLand = this.active.def.land(land);
+    if (!defLand) return 'NoWindow';
+    if (defLand.landType !== 'commercial') return 'NotCommercial';
+    if (this.facilityOf(land) !== undefined) return 'Occupied';
+    if (!facilityHasFee(this.active.def, land, kind)) return 'NoFee';
+    return undefined;
+  }
+
+  /**
+   * 天使的免费立起：空商业地上按选出的 `kind` 建一座设施，**不收费、不问归属** ——
+   * 谁的地，设施就归谁。抵押不挡（天使不收钱）。
+   */
+  blessBuild(land: number, kind: BuildingKind): number | undefined {
+    if (this.blessProbe(land, kind) !== undefined) return undefined;
+    const e = this.landEntity(land);
+    if (!e) return undefined;
+    const level = this.world.get(e, BuildingLevel);
+    if (!level) return undefined;
+    this.world.set(e, new Facility(kind));
+    level.level = Math.max(level.level, 1);
     return level.level;
   }
 
@@ -583,19 +678,93 @@ export class Ledger {
     const bank = this.world.get(player, BankBalance);
     if (moved === undefined || !bank) return false;
     bank.deposit += moved;
+    // 库里只有储户放进去的钱：融资挪的、兜底的，都是这一笔真金
+    this.world.res(GameSession).bankVault += moved;
     this.debit(player, moved);
     return true;
   }
 
-  /** 取款：余额 → 现金。 */
+  /**
+   * 取款：余额 → 现金。储备同步 -`moved`（钱真的从库里拿走），**允许透支** ——
+   * 差额由银行保险的董事长兜底，这一帧拒绝取款会把「4 代的银行会付不出钱」整条删掉。
+   */
   withdraw(player: Entity, amount: number): boolean {
     const bank = this.world.get(player, BankBalance);
     if (!bank) return false;
     const moved = withdrawPlan(amount, bank.deposit);
     if (moved === undefined) return false;
     bank.deposit -= moved;
+    this.world.res(GameSession).bankVault -= moved;
     this.credit(player, moved);
     return true;
+  }
+
+  // ===== 融资三件套（P10d②，银行保险董事长的特权）=====
+  //
+  // 三条都只动 `BankBalance.financing`、储备与现金，**不碰** `loan`（挪用不是贷款，
+  // 不计息）。谁有资格发起由 `bank.ts` 的 financing system 判。
+
+  /**
+   * ① 挪用：从 `ofPlayer` 的存款里划 `amount` 进董事长现金，`financing` 记等额债。
+   * 只能挪真存着的钱（上限是他的余额）。返回实挪数额（0 = 他没存款或参数非法）。
+   */
+  financingDraw(chairman: Entity, ofPlayer: Entity, amount: number): number {
+    if (amount <= 0 || chairman === ofPlayer) return 0;
+    const moved = Math.min(amount, Math.max(0, this.bankOf(ofPlayer).deposit));
+    if (moved <= 0) return 0;
+    const of = this.world.get(ofPlayer, BankBalance);
+    const chair = this.world.get(chairman, BankBalance);
+    if (!of || !chair) return 0;
+    of.deposit -= moved;
+    this.world.res(GameSession).bankVault -= moved;
+    this.credit(chairman, moved);
+    chair.financing += moved;
+    return moved;
+  }
+
+  /**
+   * ② 兜底：储户取款把储备取穿（负数）后，董事长补 `-vault` 那个差额，
+   * 补进的钱记成他自己的 `financing` 债。返回实补数额。
+   */
+  financingCover(chairman: Entity): number {
+    const need = -this.world.res(GameSession).bankVault;
+    if (need <= 0) return 0;
+    const bank = this.world.get(chairman, BankBalance);
+    if (!bank) return 0;
+    const pay = Math.min(need, Math.max(0, this.balance(chairman)));
+    if (pay <= 0) return 0;
+    this.debit(chairman, pay);
+    this.world.res(GameSession).bankVault += pay;
+    bank.financing += pay;
+    return pay;
+  }
+
+  /**
+   * ③ 收回：董事长丢了身份的瞬间，融资债当场清算 —— 用他的现金一次还清进储备；
+   * 现金不够的部分记成银行的坏账（储备回不到原位，但 `financing` 必须清零）。
+   * 返回实还数额。
+   */
+  financingRecall(chairman: Entity): number {
+    const bank = this.world.get(chairman, BankBalance);
+    if (!bank || bank.financing <= 0) return 0;
+    const pay = Math.min(bank.financing, Math.max(0, this.balance(chairman)));
+    if (pay > 0) {
+      this.debit(chairman, pay);
+      this.world.res(GameSession).bankVault += pay;
+    }
+    bank.financing = 0;
+    return pay;
+  }
+
+  /** ③（广播版）所有仍背着融资债、但**已不是** `chairman` 的人，当场清算。 */
+  financingRecallAll(chairman: Entity | undefined): [Entity, number][] {
+    const out: [Entity, number][] = [];
+    for (const [player] of this.solvent()) {
+      if (player === chairman) continue;
+      if (this.bankOf(player).financing <= 0) continue;
+      out.push([player, this.financingRecall(player)]);
+    }
+    return out;
   }
 
   /** 借款：累计负债不超「未抵押地价 × 系数」（缺陷 #1 的修复点）。 */
