@@ -687,7 +687,11 @@ export function createSetup(
   };
 }
 
-export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: HudState): void } {
+export function createHud(cb: HudCallbacks): {
+  root: HTMLElement;
+  update(state: HudState): void;
+  float(text: string, at: { x: number; y: number }, kind: 'gain' | 'loss' | 'points'): void;
+} {
   const root = el('div', 'hud');
 
   const topbar = el('div', 'topbar');
@@ -1010,6 +1014,19 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     atmFigures.appendChild(row('存款', money(view.deposit)));
     refreshAtmButtons();
   }
+
+  // 飘字层压在地块与角色之上、模态与结算之下：金额变化要出现在棋子头顶。
+  const floatLayer = el('div', 'float-layer');
+  root.appendChild(floatLayer);
+  let floatSeq = 0;
+  const float = (text: string, at: { x: number; y: number }, kind: 'gain' | 'loss' | 'points'): void => {
+    while (floatLayer.childElementCount >= 24) floatLayer.firstElementChild?.remove();
+    const node = el('div', `hud-float ${kind}`, text);
+    node.style.left = `${at.x + ((floatSeq++ % 3) - 1) * 18}px`;
+    node.style.top = `${at.y}px`;
+    node.addEventListener('animationend', () => node.remove());
+    floatLayer.appendChild(node);
+  };
 
   const modalLayer = el('div', 'modal-layer');
   root.appendChild(modalLayer);
@@ -1629,7 +1646,7 @@ export function createHud(cb: HudCallbacks): { root: HTMLElement; update(state: 
     arcade.render(state.arcade);
   }
 
-  return { root, update };
+  return { root, update, float };
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

@@ -250,6 +250,8 @@ export class GameController {
   private visualTiles = new Map<Entity, number>();
   private log: string[] = [];
   private lastDice: { faces: number[]; steps: number } | null = null;
+  /** 本帧攒下的飘字；等场景同步完再投影到棋子上，免得用上一帧的镜头。 */
+  private pendingFloats: { player: Entity; text: string; kind: 'gain' | 'loss' | 'points' }[] = [];
   private winner: Entity | null | undefined;
   private lastBoardId = 'shanghai';
   private lastCount = 2;
@@ -721,6 +723,7 @@ export class GameController {
     this.human = undefined;
     this.miniMapCache = undefined;
     this.visualTiles.clear();
+    this.pendingFloats = [];
     this.scene.clearBoard();
     this.tooltip.classList.add('hidden');
   }
@@ -749,11 +752,25 @@ export class GameController {
         speaking?.speaker ?? undefined,
       );
       this.scene.syncOccupancy(this.occupancyStates());
+      this.publishFloats();
       const hud = this.hud;
       if (hud) hud.update(this.hudState());
     }
     this.audio.setScene(this.audioScene());
     this.scene.render();
+  }
+
+  private publishFloats(): void {
+    if (this.pendingFloats.length === 0) return;
+    const pending = this.pendingFloats;
+    this.pendingFloats = [];
+    const hud = this.hud;
+    if (!hud) return;
+    for (const f of pending) {
+      // 场景里的棋子按实体号索引（不是座位号）。
+      const at = this.scene.tokenScreen(f.player);
+      if (at) hud.float(f.text, at, f.kind);
+    }
   }
 
   private audioScene(): BgmScene {
@@ -1805,6 +1822,13 @@ export class GameController {
       this.audio.playSfx('dice_roll');
     });
     add(Msg.CashChanged, (m: { player: Entity; delta: number; balance: number }) => {
+      if (m.delta !== 0) {
+        this.pendingFloats.push({
+          player: m.player,
+          text: `${m.delta > 0 ? '+' : '-'}${money(Math.abs(m.delta))}`,
+          kind: m.delta > 0 ? 'gain' : 'loss',
+        });
+      }
       if (m.delta > 0) this.audio.playSfx('coin_gain');
       else if (m.delta < 0) this.audio.playSfx('coin_loss');
       const price = this.world?.tryRes(GameSession)?.priceIndex ?? 1;
@@ -1988,11 +2012,18 @@ export class GameController {
     add(Msg.StockVisited, (m: { player: Entity }) =>
       this.pushLog(`${this.nameOf(m.player)} 路过证券交易所`),
     );
-    add(Msg.PointsChanged, (m: { player: Entity; delta: number; balance: number }) =>
+    add(Msg.PointsChanged, (m: { player: Entity; delta: number; balance: number }) => {
+      if (m.delta !== 0) {
+        this.pendingFloats.push({
+          player: m.player,
+          text: `${m.delta > 0 ? '+' : ''}${m.delta} 点券`,
+          kind: 'points',
+        });
+      }
       this.pushLog(
         `${this.nameOf(m.player)} 点券 ${m.delta >= 0 ? '+' : ''}${m.delta}（共 ${m.balance}）`,
-      ),
-    );
+      );
+    });
     add(Msg.CardDrawn, (m: { player: Entity; card: { id: string; title: string; desc: string } }) => {
       this.pushLog(`${this.nameOf(m.player)} 抽到「${m.card.title}」— ${m.card.desc}`);
       this.audio.playSfx('fate');

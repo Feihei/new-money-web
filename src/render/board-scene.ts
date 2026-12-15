@@ -901,6 +901,19 @@ export class BoardScene {
   }
 
   /** 一颗棋子：有横条就是正对镜头的立牌，没有就退回一颗纯色棋子（参考实现的球）。 */
+  /** 棋子头顶在客户区里的 CSS 像素坐标；这位的棋子还没建出来时为 `null`。 */
+  tokenScreen(playerId: number): { x: number; y: number } | null {
+    const token = this.tokenViews.get(playerId);
+    if (!token) return null;
+    const at = new THREE.Vector3(
+      token.current.x,
+      TOKEN_FEET_Y + TOKEN_SPRITE_H + 0.15,
+      token.current.z,
+    ).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: ((at.x + 1) / 2) * rect.width, y: ((1 - at.y) / 2) * rect.height };
+  }
+
   private createToken(p: ScenePlayerState, at: THREE.Vector3): TokenView {
     const root = new THREE.Group();
     root.position.copy(at);
