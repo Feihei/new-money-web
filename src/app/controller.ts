@@ -199,9 +199,6 @@ const UPGRADE_DENY_LABEL: Record<UpgradeDeny, string> = {
   Mortgaged: '押着的地不能加盖',
   Maxed: '已到最高级',
   Sealed: '查封中不能加盖',
-  NoGroup: '这块地没有街',
-  Monopoly: '要整条街都是你的',
-  NotFloor: '先升同街最低的那块',
   ShortOfCash: '现金不够',
 };
 
@@ -977,17 +974,24 @@ export class GameController {
         const land = this.board?.land(info.landId);
         if (land) {
           const facility = ledger.facilityOf(info.landId);
-          this.tooltip.appendChild(
-            el(
-              'div',
-              'tt-line',
-              land.landType === 'commercial'
-                ? facility === undefined
-                  ? '空商业地：可建设施'
-                  : `设施：${FACILITY_LABEL[facility]}`
-                : '可建住宅',
-            ),
-          );
+          let statusLine: string;
+          if (land.landType === 'commercial') {
+            statusLine = facility === undefined ? '空商业地：可建设施' : `设施：${FACILITY_LABEL[facility]}`;
+          } else if (view.owner === null) {
+            statusLine = '空住宅地：买下后可加盖';
+          } else {
+            const myId = this.human !== undefined ? ledger.idOf(this.human) : undefined;
+            const rules = this.world?.tryRes(GameRules);
+            if (this.human !== undefined && myId !== undefined && view.owner === myId && rules) {
+              const cost = ledger.quoted({ kind: 'Upgrade', land: info.landId }, this.human, land.upgradeCost);
+              const deny = upgradeDeny(view, myId, cost, ledger.balance(this.human), rules);
+              statusLine =
+                deny === undefined ? `可加盖 · 费用 ${money(cost)}` : `暂不能加盖：${UPGRADE_DENY_LABEL[deny]}`;
+            } else {
+              statusLine = '住宅地：业主可加盖';
+            }
+          }
+          this.tooltip.appendChild(el('div', 'tt-line', statusLine));
         }
         this.tooltip.appendChild(el('div', 'tt-line', `当前租金：${money(ledger.rentOf(info.landId))}`));
         const cell = this.world ? landStatusCell(this.world, info.landId) : undefined;
@@ -1719,7 +1723,7 @@ export class GameController {
         const cost = chairman
           ? 0
           : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
-        const deny = upgradeDeny(view, pid, views, cost, cash, rules);
+        const deny = upgradeDeny(view, pid, cost, cash, rules);
         rows.push({
           land: l.id,
           name: l.name,
@@ -1849,6 +1853,10 @@ export class GameController {
     add(Msg.LandUpgraded, (m: { player: Entity; land: number; newLevel: number }) => {
       this.pushLog(`${this.nameOf(m.player)} 加盖「${this.landName(m.land)}」→ ${levelLabel(m.newLevel)}`);
       this.audio.playSfx('land_place');
+    });
+    add(Msg.UpgradeBlocked, (m: { player: Entity; land: number; reason: UpgradeDeny }) => {
+      if (m.player !== this.human) return;
+      this.pushLog(`暂不能加盖「${this.landName(m.land)}」：${UPGRADE_DENY_LABEL[m.reason]}`);
     });
     add(Msg.RentDue, (m: { payer: Entity; owner: Entity; land: number; amount: number }) =>
       this.pushLog(`${this.nameOf(m.payer)} 付给 ${this.nameOf(m.owner)} 租金 ${money(m.amount)}`),

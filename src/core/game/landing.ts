@@ -6,7 +6,7 @@ import { Auction } from './auction';
 import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
 import { FACILITY_MAX_LEVEL, facilityUpgradable } from './board';
-import { canUpgrade, upgradeFacilityDeny } from './economy';
+import { upgradeDeny, upgradeFacilityDeny } from './economy';
 import type { LandView } from './economy';
 import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
@@ -206,7 +206,9 @@ export function offerOwnLand(
   // 衰神／死神在：加盖必败，与买地同一条口径 —— 不报价（规则层 `Ledger.upgrade` 也拒）
   if (ledger.deniedGod(player) !== undefined) return false;
   const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
-  if (!canUpgrade(view, pid, ledger.views(), cost, ledger.balance(player), w.res(GameRules))) {
+  const deny = upgradeDeny(view, pid, cost, ledger.balance(player), w.res(GameRules));
+  if (deny !== undefined) {
+    w.send(Msg.UpgradeBlocked, { player, land, reason: deny });
     return false;
   }
   offer({ kind: 'Upgrade', land });

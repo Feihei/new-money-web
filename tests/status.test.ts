@@ -109,9 +109,7 @@ describe('地块限时状态', () => {
     expect(ledger.rentOf(0)).toBe(0);
     const pid = ledger.idOf(p1)!;
     const cost = g.board.land(0)!.upgradeCost;
-    expect(upgradeDeny(ledger.view(0)!, pid, ledger.views(), cost, 99_999, w.res(GameRules))).toBe(
-      'Sealed',
-    );
+    expect(upgradeDeny(ledger.view(0)!, pid, cost, 99_999, w.res(GameRules))).toBe('Sealed');
   });
 
   it('五天过完自己摘掉：计数不回绕，租金回到原样', () => {

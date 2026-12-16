@@ -70,6 +70,7 @@ function makeGame(seed = 7n): Game {
     Msg.BuyOffered,
     Msg.LandBought,
     Msg.UpgradeOffered,
+    Msg.UpgradeBlocked,
     Msg.LandUpgraded,
     Msg.RentDue,
     Msg.CashChanged,
@@ -189,7 +190,7 @@ describe('经济纯函数', () => {
     expect(calculateRent(b, dropView, [dropView, brown1], rules)).toBe(90);
   });
 
-  it('垄断与组内最低层', () => {
+  it('住宅地只要自己的就能加盖，抵押/满级/非业主/现金不足仍拒绝', () => {
     const mk = (id: number, owner: number | null, level = 0, mortgaged = false) => ({
       id,
       group: 'brown',
@@ -202,10 +203,12 @@ describe('经济纯函数', () => {
     expect(ownsFullGroup([mk(0, 0), mk(1, 0)], 0, 'brown')).toBe(true);
     expect(ownsFullGroup([mk(0, 0), mk(1, 1)], 0, 'brown')).toBe(false);
     expect(ownsFullGroup([mk(0, 0, 0, true), mk(1, 0)], 0, 'brown')).toBe(false);
-    const b = loadBoard('prototype');
     const rules = new GameRules();
-    expect(canUpgrade(mk(0, 0), 0, [mk(0, 0), mk(1, 0)], 800, 20_000, rules)).toBe(true);
-    expect(canUpgrade(mk(0, 0), 0, [mk(0, 1), mk(1, 0)], 800, 20_000, rules)).toBe(false);
+    expect(canUpgrade(mk(0, 0), 0, 800, 20_000, rules)).toBe(true);
+    expect(canUpgrade(mk(0, 0), 1, 800, 20_000, rules)).toBe(false);
+    expect(canUpgrade(mk(0, 0, 0, true), 0, 800, 20_000, rules)).toBe(false);
+    expect(canUpgrade(mk(0, 0, rules.maxBuildingLevel), 0, 800, 20_000, rules)).toBe(false);
+    expect(canUpgrade(mk(0, 0), 0, 800, 100, rules)).toBe(false);
   });
 
   it('price_index：中性买单不改变指数，负资产按 0', () => {
@@ -345,13 +348,12 @@ describe('落地流程', () => {
     expect(phase(w)).toBe('TurnEnd');
   });
 
-  it('自己的垄断地：报价加盖 → 成交升级；非组内最低层不再报价', () => {
+  it('自己的住宅地：报价加盖 → 成交升级；同块可继续逐层加盖', () => {
     const g = makeGame(13n);
     const w = g.app.world;
     const p0 = g.players[0]!;
     step(g);
     w.get(landEntity(g, 0), Owner)!.id = 0;
-    w.get(landEntity(g, 1), Owner)!.id = 0;
 
     forceLanding(g, p0, 1);
     expect(g.ev.of(Msg.UpgradeOffered)).toEqual([{ player: p0, land: 0, cost: 800 }]);
@@ -361,11 +363,49 @@ describe('落地流程', () => {
     expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(1);
     expect(w.get(p0, Wallet)!.cash).toBe(19_200);
 
-    // 组内最低的是 1 号地（0 层），0 号地已是 1 层 → 再站上去不报价
+    // 只有这一块地、没有整街垄断，也能继续把同一块升到 2 层
     g.app.world.get(p0, TokenPosition)!.tile = 1;
     setPhase(w, 'Landed');
     step(g, 2);
-    expect(g.ev.of(Msg.UpgradeOffered).length).toBe(1);
+    expect(g.ev.of(Msg.UpgradeOffered).length).toBe(2);
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Accept' });
+    step(g);
+    expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(2);
+    expect(g.ev.of(Msg.LandUpgraded).length).toBe(2);
+    expect(w.get(p0, Wallet)!.cash).toBe(18_400);
+  });
+
+  it('住宅未垄断：单块自己的地也能报价并加盖', () => {
+    const g = makeGame(17n);
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    step(g);
+    w.get(landEntity(g, 0), Owner)!.id = 0;
+
+    forceLanding(g, p0, 1);
+    expect(g.ev.of(Msg.UpgradeOffered)).toEqual([{ player: p0, land: 0, cost: 800 }]);
+    expect(w.res(PendingDecision).active()).toEqual([p0, { kind: 'Upgrade', land: 0 }]);
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Accept' });
+    step(g);
+    expect(g.ev.of(Msg.UpgradeBlocked)).toEqual([]);
+    expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
+    expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(1);
+    expect(w.get(p0, Wallet)!.cash).toBe(19_200);
+  });
+
+  it('抵押的住宅不报价，但发 UpgradeBlocked 说清原因', () => {
+    const g = makeGame(17n);
+    const w = g.app.world;
+    const p0 = g.players[0]!;
+    step(g);
+    w.get(landEntity(g, 0), Owner)!.id = 0;
+    w.set(landEntity(g, 0), new Mortgaged(750));
+
+    forceLanding(g, p0, 1);
+    expect(g.ev.of(Msg.UpgradeOffered)).toEqual([]);
+    expect(g.ev.of(Msg.UpgradeBlocked)).toEqual([{ player: p0, land: 0, reason: 'Mortgaged' }]);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+    step(g);
     expect(phase(w)).toBe('TurnEnd');
   });
 

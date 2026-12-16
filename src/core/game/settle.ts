@@ -248,7 +248,7 @@ export class Ledger {
     const cash = this.balance(player);
     const allowed = commercial
       ? canUpgradeFacility(view, pid, cost, cash, cap)
-      : canUpgrade(view, pid, this.views(), cost, cash, this.rules);
+      : canUpgrade(view, pid, cost, cash, this.rules);
     if (!allowed) return undefined;
     if (cost > 0 && !this.tryDebit(player, cost)) return undefined;
     const level = this.world.get(e, BuildingLevel);
@@ -384,7 +384,7 @@ export class Ledger {
 
   /**
    * 天使在**空商业地**上「这一类建不建得起来」的同一问法。与 `buildProbe` 分开写是刻意的：
-   * 那条问业主、问现金、问垄断（都不属于天使），这一条只答「商业、空地、未查封、
+   * 那条问业主、问现金等（都不属于天使），这一条只答「商业、空地、未查封、
    * 收费型设施得有参数」四条。
    */
   blessProbe(land: number, kind: BuildingKind): BuildDeny | undefined {

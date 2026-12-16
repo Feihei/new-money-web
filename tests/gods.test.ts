@@ -1160,15 +1160,17 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
     expect(cashOf(g, p0), '买地照价，祝福免费').toBe(18_500);
   });
 
-  it('自己的地：没有窗口就当场长；封顶停住、查封不动', () => {
-    // 当场那一支：自家地、不够垄断 → 没有升级报价，落格链里直接加盖
+  it('自己的地：有升级窗可拒，拒后当场长；封顶停住、查封不动', () => {
+    // 当场那一支：自家地现在也会弹升级报价，答「先不升」之后天使再免费长一层
     {
       const g = makeGame();
       const { w, p0 } = pair(g);
       setLand(g, 0, p0, 1);
       attach(w, p0, 'Angel', 0);
       landHere(g, p0, 1);
-      expect(w.res(PendingDecision).active()).toBeUndefined();
+      expect(w.res(PendingDecision).active()?.[1].kind).toBe('Upgrade');
+      w.send(Msg.DecisionChosen, { player: p0, action: 'Decline' });
+      step(g, 2);
       expect(levelOf(g, 0)).toBe(2);
       expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2, kind: null }]);
       expect(cashOf(g, p0), '自家地不付租，祝福也不花钱').toBe(20_000);
@@ -1238,14 +1240,16 @@ describe('恶魔：落脚降级（不分敌我、空地塌无可塌）', () => {
     expect(cashOf(g, p1)).toBe(20_900);
   });
 
-  it('自己的地：没有窗口就当场塌，且不赔钱', () => {
+  it('自己的地：有升级窗可拒，拒后当场塌，且不赔钱', () => {
     const g = makeGame();
     const { w, p0 } = pair(g);
     setLand(g, 0, p0, 2);
     attach(w, p0, 'Devil', 0);
 
     landHere(g, p0, 1);
-    expect(w.res(PendingDecision).active()).toBeUndefined();
+    expect(w.res(PendingDecision).active()?.[1].kind).toBe('Upgrade');
+    w.send(Msg.DecisionChosen, { player: p0, action: 'Decline' });
+    step(g, 2);
     expect(levelOf(g, 0)).toBe(1);
     expect(g.ev.of(Msg.LandBlighted)).toEqual([{ player: p0, land: 0, oldLevel: 2, newLevel: 1 }]);
     expect(cashOf(g, p0)).toBe(20_000);

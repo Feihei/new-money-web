@@ -95,24 +95,10 @@ export function ownsFullGroup(
   return any;
 }
 
-/** 这块地是不是组内最低层（唯一有资格加盖的那一格）。 */
-export function isGroupFloor(all: readonly LandView[], land: LandView): boolean {
-  const group = land.group;
-  if (group === undefined) return false;
-  let any = false;
-  let min = Number.MAX_SAFE_INTEGER;
-  for (const l of all) {
-    if (l.group !== group) continue;
-    any = true;
-    min = Math.min(min, l.level);
-  }
-  return any && land.level <= min;
-}
-
 /** 设施加盖的理由，全是 `UpgradeDeny` 的成员（灰按钮共用同一张文案表）。 */
 export type FacilityUpgradeDeny = Extract<UpgradeDeny, 'NotOwner' | 'Mortgaged' | 'Maxed' | 'Sealed' | 'ShortOfCash'>;
 
-/** 商业设施只看自己那一块：不问垄断，也没有「组内最低层」。 */
+/** 商业设施只看自己那一块：设施封顶按类别算。 */
 export function upgradeFacilityDeny(
   land: LandView,
   by: number,
@@ -144,15 +130,12 @@ export type UpgradeDeny =
   | 'Mortgaged'
   | 'Maxed'
   | 'Sealed'
-  | 'NoGroup'
-  | 'Monopoly'
-  | 'NotFloor'
   | 'ShortOfCash';
 
+/** 大富翁4 口径：只要是自己的住宅地、未抵押未查封未满级、现金够，就能逐层加盖。 */
 export function upgradeDeny(
   land: LandView,
   by: number,
-  all: readonly LandView[],
   cost: number,
   cash: number,
   rules: GameRules,
@@ -161,10 +144,6 @@ export function upgradeDeny(
   if (land.mortgaged) return 'Mortgaged';
   if (land.level >= rules.maxBuildingLevel) return 'Maxed';
   if (land.status === 'Sealed') return 'Sealed';
-  const group = land.group;
-  if (group === undefined) return 'NoGroup';
-  if (!ownsFullGroup(all, by, group)) return 'Monopoly';
-  if (!isGroupFloor(all, land)) return 'NotFloor';
   if (cash < cost) return 'ShortOfCash';
   return undefined;
 }
@@ -172,12 +151,11 @@ export function upgradeDeny(
 export function canUpgrade(
   land: LandView,
   by: number,
-  all: readonly LandView[],
   cost: number,
   cash: number,
   rules: GameRules,
 ): boolean {
-  return upgradeDeny(land, by, all, cost, cash, rules) === undefined;
+  return upgradeDeny(land, by, cost, cash, rules) === undefined;
 }
 
 /** 未抵押地产总价：可贷额度的基数。 */

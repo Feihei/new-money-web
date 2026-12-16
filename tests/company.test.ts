@@ -359,7 +359,7 @@ describe('日产建设 · 远程加盖', () => {
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });
 
-  it('远程加盖走正路：付整条街那一次价、升一层；不是组内最低层就办不动', () => {
+  it('远程加盖走正路：自己的地逐层升，每层扣一次价', () => {
     const g = makeGame();
     step(g);
     const p = g.order.current()!;
@@ -372,11 +372,11 @@ describe('日产建设 · 远程加盖', () => {
     expect(cashOf(g, p)).toBe(20_000 - 800);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p, land: 0, newLevel: 1 }]);
 
-    // 1 号还是空地 → 0 号已经不是组内最低层，再点同一颗按钮什么也不办
+    // 单块自己的地也能继续加盖到 2 层
     requestRemote(g, p, 0);
-    expect(levelOf(g, 0)).toBe(1);
-    expect(cashOf(g, p)).toBe(20_000 - 800);
-    expect(g.ev.of(Msg.LandUpgraded).length).toBe(1);
+    expect(levelOf(g, 0)).toBe(2);
+    expect(cashOf(g, p)).toBe(20_000 - 1600);
+    expect(g.ev.of(Msg.LandUpgraded).length).toBe(2);
     expect(g.app.world.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
   });
 

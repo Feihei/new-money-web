@@ -671,7 +671,7 @@ class AiHand {
     if (view.level >= this.rules.maxBuildingLevel) return undefined;
     const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
     const views = this.ledger.views();
-    if (!canUpgrade(view, me, views, cost, this.ledger.balance(subject), this.rules)) return undefined;
+    if (!canUpgrade(view, me, cost, this.ledger.balance(subject), this.rules)) return undefined;
     const now = this.ledger.quoted({ kind: 'Rent', land }, subject, this.ledger.rentOf(land));
     const at = views.findIndex((v) => v.id === land);
     const laterView = { ...views[at]!, level: views[at]!.level + 1 };

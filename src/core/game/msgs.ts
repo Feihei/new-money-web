@@ -4,6 +4,7 @@ import type { Entity } from '../ecs/world';
 import type { LandId, Mount as MountName, TileIndex } from '../ids';
 import type { CardBrief } from './cards';
 import type { BuildingKind } from './board';
+import type { UpgradeDeny } from './economy';
 import type { God, GodExit } from './gods';
 import type { HaltCause } from './occupancy';
 import type { DetentionPlace, VillainKind } from './player';
@@ -106,6 +107,13 @@ export interface UpgradeOffered {
   player: Entity;
   land: LandId;
   cost: number;
+}
+
+/** 站上自己住宅却盖不了时告诉界面「为什么」；规则层照旧不开窗口、不改任何状态。 */
+export interface UpgradeBlocked {
+  player: Entity;
+  land: LandId;
+  reason: UpgradeDeny;
 }
 
 export interface LandUpgraded {
@@ -814,6 +822,7 @@ export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   BuyOffered: defineMessage<BuyOffered>('BuyOffered'),
   LandBought: defineMessage<LandBought>('LandBought'),
   UpgradeOffered: defineMessage<UpgradeOffered>('UpgradeOffered'),
+  UpgradeBlocked: defineMessage<UpgradeBlocked>('UpgradeBlocked'),
   BuildOffered: defineMessage<BuildOffered>('BuildOffered'),
   BuildRequested: defineMessage<BuildRequested>('BuildRequested'),
   FacilityBuilt: defineMessage<FacilityBuilt>('FacilityBuilt'),

@@ -601,13 +601,29 @@ export class BoardScene {
       this.group.add(strip);
     }
 
-    // 转角与三岔：逐段直路会在这里留一个尖角缺口，用一块圆形沥青盖住
+    // 转角与三岔处补圆形沥青盖住接缝；特殊格无论直路斜路都铺同一块圆垫，
+    // 让圆点标记（含支线尽端）都落在自己正下方的圆盘上。
     const patchGeo = new THREE.CircleGeometry(cell * 0.75, 32);
     const patchMat = new THREE.MeshStandardMaterial({ color: 0x33383c, roughness: 0.98 });
     const patches: THREE.Vector3[] = [];
+    const seen = new Set<string>();
+    const addPatch = (at: THREE.Vector3 | undefined): void => {
+      if (!at) return;
+      const key = `${at.x.toFixed(3)},${at.z.toFixed(3)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      patches.push(at);
+    };
+    const isSpecial = (tile: TileDef): boolean => tile.kind !== 'property' && tile.kind !== 'road';
     for (let i = 0; i < this.ringFrames.length; i++) {
       const frame = this.ringFrames[i]!;
-      if (frame.bend || board.tiles[i]!.branch) patches.push(frame.at);
+      const tile = board.tiles[i]!;
+      if (frame.bend || tile.branch || isSpecial(tile)) addPatch(frame.at);
+    }
+    for (const tile of board.tiles) {
+      for (const bt of tile.branch?.tiles ?? []) {
+        if (isSpecial(bt)) addPatch(this.frames.get(cellKey(bt))?.at);
+      }
     }
     for (const at of patches) {
       const patch = new THREE.Mesh(patchGeo, patchMat);
