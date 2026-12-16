@@ -138,10 +138,10 @@ export class AudioEngine {
   }
 
   /** 此刻正在念的那一句；字幕与镜头焦点都读它，念完立刻为 null。 */
-  get speaking(): { speaker: number | null; name: string; text: string } | null {
+  get speaking(): { speaker: number | null; event: VoiceEvent; name: string; text: string } | null {
     const line = this.voiceCurrent;
     if (!line) return null;
-    return { speaker: line.speaker, name: line.name, text: line.text };
+    return { speaker: line.speaker, event: line.event, name: line.name, text: line.text };
   }
 
   playSfx(key: SfxKey): void {

@@ -46,7 +46,7 @@ body {
   pointer-events: none;
 }
 
-#ui-root > * {
+#ui-root > :not(.hud) {
   pointer-events: auto;
 }
 
@@ -1706,34 +1706,108 @@ body {
   background-image: linear-gradient(rgba(8, 10, 14, 0.7), rgba(8, 10, 14, 0.9)), url('/assets/ui/bg_shop.png');
 }
 
-/* 角色语音的字幕条（dialogue.json 的那一句） */
+/* 棋子旁边的台词气泡（dialogue.json 的那一句） */
 .caption-box {
   position: absolute;
-  left: 50%;
-  bottom: 96px;
-  transform: translateX(-50%);
-  max-width: min(620px, 70vw);
-  padding: 8px 16px;
-  border-radius: 10px;
-  background: rgba(14, 18, 23, 0.9);
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  left: 0;
+  top: 0;
+  max-width: min(260px, 34vw);
+  padding: 8px 13px 10px;
+  border-radius: 16px;
+  background: #fff6e2;
+  border: 3px solid #2b2118;
+  box-shadow: 0 4px 0 rgba(43, 33, 24, 0.4), 0 12px 26px rgba(0, 0, 0, 0.38);
+  color: #2b2118;
   font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
+  line-height: 1.45;
+  text-align: left;
   pointer-events: none;
+  animation: caption-pop 0.18s ease-out;
+}
+
+@keyframes caption-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .caption-box.hidden {
   display: none;
 }
 
+.caption-tail {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  background: #fff6e2;
+  border: 3px solid #2b2118;
+  transform: rotate(45deg);
+  top: calc(var(--tail-y, 28px) - 8px);
+  pointer-events: none;
+}
+
+.caption-box.tail-left .caption-tail {
+  left: -11px;
+  border-top: none;
+  border-right: none;
+  border-bottom-left-radius: 4px;
+}
+
+.caption-box.tail-right .caption-tail {
+  right: -11px;
+  border-left: none;
+  border-bottom: none;
+  border-top-right-radius: 4px;
+}
+
+.caption-box.tail-bottom .caption-tail {
+  top: auto;
+  bottom: -11px;
+  left: calc(var(--tail-x, 50%) - 8px);
+  border-top: none;
+  border-left: none;
+  border-bottom-right-radius: 4px;
+}
+
+.caption-box.tail-top .caption-tail {
+  top: -11px;
+  left: calc(var(--tail-x, 50%) - 8px);
+  border-right: none;
+  border-bottom: none;
+  border-top-left-radius: 4px;
+}
+
+.caption-box.docked .caption-tail,
+.caption-box.no-tail .caption-tail {
+  display: none;
+}
+
+.caption-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.caption-emoji {
+  flex: none;
+  font-size: 15px;
+  line-height: 1;
+}
+
 .caption-name {
-  color: var(--accent);
-  font-weight: 600;
-  margin-right: 8px;
+  color: #a55200;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
 }
 
 .caption-line {
-  color: var(--text);
+  color: #2b2118;
+  word-break: break-word;
 }

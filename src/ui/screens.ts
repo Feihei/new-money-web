@@ -1,4 +1,5 @@
 /** 菜单、对局设置、对局 HUD 三个 DOM 屏。 */
+import type { VoiceEvent } from '../audio/engine';
 import type { AiProfile } from '../core/game/ai';
 import type { BuildingKind, TileKind } from '../core/game/board';
 import type { ItemKind } from '../core/game/items';
@@ -409,8 +410,35 @@ export interface HudState {
   debug: string[] | null;
   over: OverView | null;
   /** 正在说的那句台词（角色语音的字幕）；没有就是 `null`。 */
-  caption: { name: string; line: string } | null;
+  caption: CaptionView | null;
 }
+
+export interface CaptionView {
+  name: string;
+  line: string;
+  event: VoiceEvent;
+  /** 说话棋子的屏幕占位框（CSS 像素，x/y 是头顶中心）；没有棋子时为 `null`。 */
+  at: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** 台词气泡的配图：按语音事件给一句情绪，让气泡不只是一行字。 */
+const VOICE_EMOJI: Record<VoiceEvent, string> = {
+  enter: '👋',
+  cash_big_gain: '🤑💰',
+  cash_big_loss: '💸😱',
+  monopoly: '👑🏠',
+  detained: '🏥😵',
+  fate_gain: '🍀✨',
+  fate_loss: '⚡💥',
+  item_frame: '🃏🎯',
+  item_turn: '🔄',
+  item_stay: '✋',
+  item_turtle: '🐢',
+  mine: '💣💥',
+  framed: '🚓😤',
+  bankrupt: '📉💔',
+  win: '🏆🎉',
+};
 
 export interface HudCallbacks {
   onRoll(): void;
@@ -766,10 +794,14 @@ export function createHud(cb: HudCallbacks): {
   root.appendChild(toolbar);
 
   const captionBox = el('div', 'caption-box hidden');
+  const captionTail = el('span', 'caption-tail');
+  const captionHead = el('div', 'caption-head');
+  const captionEmoji = el('span', 'caption-emoji');
   const captionName = el('span', 'caption-name');
-  const captionLine = el('span', 'caption-line');
-  captionBox.append(captionName, captionLine);
-  root.appendChild(captionBox);
+  captionHead.append(captionEmoji, captionName);
+  const captionLine = el('div', 'caption-line');
+  captionBox.append(captionTail, captionHead, captionLine);
+  let captionSig = '';
 
   // ---- 证券（常驻浮层）----
   let marketOpen = true;
@@ -1026,6 +1058,92 @@ export function createHud(cb: HudCallbacks): {
     node.style.top = `${at.y}px`;
     node.addEventListener('animationend', () => node.remove());
     floatLayer.appendChild(node);
+  };
+
+  // 台词气泡压在浮层与飘字之上、模态与结算之下。
+  root.appendChild(captionBox);
+
+  // 把气泡摆在说话棋子的侧面（避开棋子与浮层）：优先右侧，其次左侧，
+  // 两侧都放不下就挪到头顶上方/脚下方，纵向夹在顶栏与工具栏之间。
+  const placeCaption = (at: CaptionView['at']): void => {
+    const w = root.clientWidth || window.innerWidth;
+    const h = root.clientHeight || window.innerHeight;
+    const bw = captionBox.offsetWidth;
+    const bh = captionBox.offsetHeight;
+    if (!at) {
+      captionBox.classList.add('docked');
+      captionBox.classList.remove('tail-left', 'tail-right', 'tail-bottom', 'tail-top', 'no-tail');
+      captionBox.style.left = `${Math.round((w - bw) / 2)}px`;
+      captionBox.style.top = `${Math.round(h - 104 - bh)}px`;
+      return;
+    }
+    captionBox.classList.remove(
+      'docked',
+      'tail-left',
+      'tail-right',
+      'tail-bottom',
+      'tail-top',
+      'no-tail',
+    );
+    const gap = 16;
+    const halfW = at.width / 2;
+    const leftLimit = 10;
+    const marketRect = marketPanel.classList.contains('hidden')
+      ? null
+      : marketPanel.getBoundingClientRect();
+    const rightLimit =
+      marketRect && marketRect.width > 0 ? marketRect.left - 10 : w - 320;
+    const topLimit = 78;
+    const bottomLimit = h - 100;
+    const rightLeft = at.x + halfW + gap;
+    const leftLeft = at.x - halfW - gap - bw;
+    const fitsRight = rightLeft >= leftLimit && rightLeft + bw <= rightLimit;
+    const fitsLeft = leftLeft >= leftLimit && leftLeft + bw <= rightLimit;
+
+    if (!fitsRight && !fitsLeft) {
+      const aboveTop = at.y - gap - bh;
+      const belowTop = at.y + at.height + gap;
+      const canAbove = aboveTop >= topLimit;
+      const canBelow = belowTop + bh <= bottomLimit;
+      if (canAbove || canBelow) {
+        const above = canAbove;
+        const top = above ? aboveTop : belowTop;
+        const left = Math.max(leftLimit, Math.min(rightLimit - bw, at.x - bw / 2));
+        const rawTailX = at.x - left;
+        const tailOnTarget = rawTailX >= 18 && rawTailX <= bw - 18;
+        const tailX = Math.max(18, Math.min(bw - 18, rawTailX));
+        if (tailOnTarget) captionBox.classList.add(above ? 'tail-bottom' : 'tail-top');
+        else captionBox.classList.add('no-tail');
+        captionBox.style.setProperty('--tail-x', `${Math.round(tailX)}px`);
+        captionBox.style.left = `${Math.round(left)}px`;
+        captionBox.style.top = `${Math.round(top)}px`;
+        return;
+      }
+    }
+
+    let tailSide: 'left' | 'right';
+    let left: number;
+    if (fitsRight) {
+      tailSide = 'left';
+      left = rightLeft;
+    } else if (fitsLeft) {
+      tailSide = 'right';
+      left = leftLeft;
+    } else if (rightLimit - (at.x + halfW) >= at.x - halfW - leftLimit) {
+      tailSide = 'left';
+      left = Math.max(leftLimit, rightLimit - bw);
+    } else {
+      tailSide = 'right';
+      left = leftLimit;
+    }
+    const headY = at.y + at.height * 0.3;
+    let top = headY - bh / 2;
+    top = Math.max(topLimit, Math.min(bottomLimit - bh, top));
+    const tailY = Math.max(18, Math.min(bh - 18, headY - top));
+    captionBox.classList.add(`tail-${tailSide}`);
+    captionBox.style.setProperty('--tail-y', `${Math.round(tailY)}px`);
+    captionBox.style.left = `${Math.round(left)}px`;
+    captionBox.style.top = `${Math.round(top)}px`;
   };
 
   const modalLayer = el('div', 'modal-layer');
@@ -1613,8 +1731,14 @@ export function createHud(cb: HudCallbacks): {
     const cap = state.caption;
     captionBox.classList.toggle('hidden', cap === null);
     if (cap) {
-      captionName.textContent = cap.name;
-      captionLine.textContent = cap.line;
+      const csig = `${cap.name}\u0000${cap.line}\u0000${cap.event}`;
+      if (csig !== captionSig) {
+        captionSig = csig;
+        captionEmoji.textContent = VOICE_EMOJI[cap.event] ?? '💬';
+        captionName.textContent = cap.name;
+        captionLine.textContent = cap.line;
+      }
+      placeCaption(cap.at);
     }
 
     const msig = state.modal ? JSON.stringify(state.modal) : '';

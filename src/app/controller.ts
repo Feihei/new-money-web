@@ -1180,6 +1180,7 @@ export class GameController {
         ? null
         : world.get(this.winner, PlayerTag)?.id ?? null;
     const halt = marketHaltNow(world.res(HolidaySet), handles.session, clock.tick);
+    const saying = this.audio.speaking;
     return {
       turn: handles.session.turnCount,
       phase: ph,
@@ -1222,8 +1223,13 @@ export class GameController {
             }
           : null,
       caption:
-        this.audio.speaking !== null && this.audio.speaking.text !== ''
-          ? { name: this.audio.speaking.name, line: this.audio.speaking.text }
+        saying !== null && saying.text !== ''
+          ? {
+              name: saying.name,
+              line: saying.text,
+              event: saying.event,
+              at: saying.speaker !== null ? this.scene.tokenScreen(saying.speaker) : null,
+            }
           : null,
     };
   }
