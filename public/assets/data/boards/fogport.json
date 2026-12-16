@@ -9,8 +9,9 @@
    "id": 0,
    "col": 5,
    "row": 6,
-   "type": "bank",
-   "name": "雾港银行"
+   "type": "property",
+   "name": "雾都大道",
+   "land_id": 25
   },
   {
    "id": 1,
@@ -32,20 +33,20 @@
    "id": 3,
    "col": 8,
    "row": 6,
-   "type": "property",
-   "name": "缆绳巷",
-   "land_id": 2
-  },
-  {
-   "id": 4,
-   "col": 9,
-   "row": 7,
    "type": "coupon",
    "name": "点券箱",
    "data": {
     "coupon": 30,
     "refresh": 6
    }
+  },
+  {
+   "id": 4,
+   "col": 9,
+   "row": 7,
+   "type": "property",
+   "name": "缆绳巷",
+   "land_id": 2
   },
   {
    "id": 5,
@@ -110,32 +111,32 @@
    "id": 12,
    "col": 16,
    "row": 7,
-   "type": "road",
-   "name": "街口"
+   "type": "property",
+   "name": "钟楼大街",
+   "land_id": 5
   },
   {
    "id": 13,
    "col": 16,
    "row": 8,
    "type": "property",
-   "name": "钟楼大街",
-   "land_id": 5
+   "name": "铜钟巷",
+   "land_id": 6
   },
   {
    "id": 14,
    "col": 16,
    "row": 9,
    "type": "property",
-   "name": "铜钟巷",
-   "land_id": 6
+   "name": "鸽子广场",
+   "land_id": 7
   },
   {
    "id": 15,
    "col": 16,
    "row": 10,
-   "type": "property",
-   "name": "鸽子广场",
-   "land_id": 7
+   "type": "road",
+   "name": "街口"
   },
   {
    "id": 16,
@@ -164,8 +165,9 @@
    "id": 18,
    "col": 15,
    "row": 13,
-   "type": "magic",
-   "name": "魔法屋"
+   "type": "property",
+   "name": "铆钉街",
+   "land_id": 9
   },
   {
    "id": 19,
@@ -187,8 +189,8 @@
    "col": 16,
    "row": 16,
    "type": "property",
-   "name": "铆钉街",
-   "land_id": 9
+   "name": "铁桥饭店",
+   "land_id": 10
   },
   {
    "id": 22,
@@ -202,9 +204,8 @@
    "id": 23,
    "col": 16,
    "row": 18,
-   "type": "property",
-   "name": "铁桥饭店",
-   "land_id": 10
+   "type": "magic",
+   "name": "魔法屋"
   },
   {
    "id": 24,
@@ -234,20 +235,20 @@
    "id": 27,
    "col": 12,
    "row": 18,
-   "type": "property",
-   "name": "天桥道",
-   "land_id": 14
-  },
-  {
-   "id": 28,
-   "col": 11,
-   "row": 17,
    "type": "coupon",
    "name": "点券箱",
    "data": {
     "coupon": 50,
     "refresh": 6
    }
+  },
+  {
+   "id": 28,
+   "col": 11,
+   "row": 17,
+   "type": "property",
+   "name": "天桥道",
+   "land_id": 14
   },
   {
    "id": 29,
@@ -344,16 +345,16 @@
    "id": 39,
    "col": 4,
    "row": 14,
-   "type": "property",
-   "name": "雨棚街",
-   "land_id": 21
+   "type": "fate",
+   "name": "命运"
   },
   {
    "id": 40,
    "col": 5,
    "row": 13,
-   "type": "fate",
-   "name": "命运"
+   "type": "property",
+   "name": "雨棚街",
+   "land_id": 21
   },
   {
    "id": 41,
@@ -425,9 +426,8 @@
    "id": 47,
    "col": 4,
    "row": 6,
-   "type": "property",
-   "name": "雾都大道",
-   "land_id": 25
+   "type": "bank",
+   "name": "雾港银行"
   }
  ],
  "lands": [
@@ -475,8 +475,8 @@
   },
   {
    "id": 2,
-   "col": 8,
-   "row": 5,
+   "col": 9,
+   "row": 6,
    "size": 1,
    "name": "缆绳巷",
    "owner": null,
@@ -553,7 +553,7 @@
   {
    "id": 5,
    "col": 17,
-   "row": 8,
+   "row": 7,
    "size": 1,
    "name": "钟楼大街",
    "owner": null,
@@ -574,7 +574,7 @@
   {
    "id": 6,
    "col": 17,
-   "row": 9,
+   "row": 8,
    "size": 1,
    "name": "铜钟巷",
    "owner": null,
@@ -595,7 +595,7 @@
   {
    "id": 7,
    "col": 17,
-   "row": 10,
+   "row": 9,
    "size": 1,
    "name": "鸽子广场",
    "owner": null,
@@ -636,8 +636,8 @@
   },
   {
    "id": 9,
-   "col": 17,
-   "row": 16,
+   "col": 16,
+   "row": 13,
    "size": 1,
    "name": "铆钉街",
    "owner": null,
@@ -658,7 +658,7 @@
   {
    "id": 10,
    "col": 17,
-   "row": 17,
+   "row": 16,
    "size": 2,
    "name": "铁桥饭店",
    "owner": null,
@@ -741,8 +741,8 @@
   },
   {
    "id": 14,
-   "col": 12,
-   "row": 19,
+   "col": 11,
+   "row": 18,
    "size": 1,
    "name": "天桥道",
    "owner": null,
@@ -888,8 +888,8 @@
   },
   {
    "id": 21,
-   "col": 3,
-   "row": 14,
+   "col": 4,
+   "row": 13,
    "size": 1,
    "name": "雨棚街",
    "owner": null,
@@ -972,8 +972,8 @@
   },
   {
    "id": 25,
-   "col": 3,
-   "row": 6,
+   "col": 5,
+   "row": 5,
    "size": 1,
    "name": "雾都大道",
    "owner": null,

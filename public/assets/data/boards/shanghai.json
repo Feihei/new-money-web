@@ -9,8 +9,9 @@
    "id": 0,
    "col": 6,
    "row": 6,
-   "type": "bank",
-   "name": "上海银行"
+   "type": "property",
+   "name": "东方明珠",
+   "land_id": 25
   },
   {
    "id": 1,
@@ -40,20 +41,20 @@
    "id": 4,
    "col": 10,
    "row": 6,
-   "type": "property",
-   "name": "四川北路",
-   "land_id": 2
-  },
-  {
-   "id": 5,
-   "col": 11,
-   "row": 7,
    "type": "coupon",
    "name": "点券箱",
    "data": {
     "coupon": 30,
     "refresh": 6
    }
+  },
+  {
+   "id": 5,
+   "col": 11,
+   "row": 7,
+   "type": "property",
+   "name": "四川北路",
+   "land_id": 2
   },
   {
    "id": 6,
@@ -91,40 +92,40 @@
    "id": 9,
    "col": 15,
    "row": 6,
-   "type": "road",
-   "name": "街口"
+   "type": "property",
+   "name": "四平路",
+   "land_id": 3
   },
   {
    "id": 10,
    "col": 16,
    "row": 6,
    "type": "property",
-   "name": "四平路",
-   "land_id": 3
+   "name": "国定路",
+   "land_id": 4
   },
   {
    "id": 11,
    "col": 17,
    "row": 6,
    "type": "property",
-   "name": "国定路",
-   "land_id": 4
+   "name": "大学路",
+   "land_id": 5
   },
   {
    "id": 12,
    "col": 18,
    "row": 6,
    "type": "property",
-   "name": "大学路",
-   "land_id": 5
+   "name": "淞沪路",
+   "land_id": 6
   },
   {
    "id": 13,
    "col": 19,
    "row": 6,
-   "type": "property",
-   "name": "淞沪路",
-   "land_id": 6
+   "type": "road",
+   "name": "街口"
   },
   {
    "id": 14,
@@ -154,16 +155,16 @@
    "id": 17,
    "col": 19,
    "row": 10,
-   "type": "property",
-   "name": "常德路",
-   "land_id": 10
+   "type": "arcade",
+   "name": "外滩游乐场"
   },
   {
    "id": 18,
    "col": 18,
    "row": 11,
-   "type": "arcade",
-   "name": "外滩游乐场"
+   "type": "property",
+   "name": "常德路",
+   "land_id": 10
   },
   {
    "id": 19,
@@ -176,17 +177,9 @@
    "id": 20,
    "col": 18,
    "row": 13,
-   "type": "company",
-   "name": "申城科技",
-   "data": {
-    "stock": "stock_001",
-    "fee": {
-     "per_step": {
-      "rate": 120,
-      "requires_mount": false
-     }
-    }
-   }
+   "type": "property",
+   "name": "外滩",
+   "land_id": 12
   },
   {
    "id": 21,
@@ -207,9 +200,17 @@
    "id": 23,
    "col": 19,
    "row": 16,
-   "type": "property",
-   "name": "外滩",
-   "land_id": 12
+   "type": "company",
+   "name": "申城科技",
+   "data": {
+    "stock": "stock_001",
+    "fee": {
+     "per_step": {
+      "rate": 120,
+      "requires_mount": false
+     }
+    }
+   }
   },
   {
    "id": 24,
@@ -358,16 +359,16 @@
    "id": 41,
    "col": 5,
    "row": 12,
-   "type": "property",
-   "name": "张杨路",
-   "land_id": 23
+   "type": "fate",
+   "name": "命运"
   },
   {
    "id": 42,
    "col": 6,
    "row": 11,
-   "type": "fate",
-   "name": "命运"
+   "type": "property",
+   "name": "张杨路",
+   "land_id": 23
   },
   {
    "id": 43,
@@ -429,9 +430,8 @@
    "id": 47,
    "col": 5,
    "row": 6,
-   "type": "property",
-   "name": "东方明珠",
-   "land_id": 25
+   "type": "bank",
+   "name": "上海银行"
   }
  ],
  "lands": [
@@ -493,8 +493,8 @@
   },
   {
    "id": 2,
-   "col": 10,
-   "row": 5,
+   "col": 11,
+   "row": 6,
    "size": 1,
    "name": "四川北路",
    "owner": null,
@@ -514,7 +514,7 @@
   },
   {
    "id": 3,
-   "col": 16,
+   "col": 15,
    "row": 5,
    "size": 1,
    "name": "四平路",
@@ -535,7 +535,7 @@
   },
   {
    "id": 4,
-   "col": 17,
+   "col": 16,
    "row": 5,
    "size": 1,
    "name": "国定路",
@@ -556,7 +556,7 @@
   },
   {
    "id": 5,
-   "col": 18,
+   "col": 17,
    "row": 5,
    "size": 1,
    "name": "大学路",
@@ -577,7 +577,7 @@
   },
   {
    "id": 6,
-   "col": 19,
+   "col": 18,
    "row": 5,
    "size": 1,
    "name": "淞沪路",
@@ -661,8 +661,8 @@
   },
   {
    "id": 10,
-   "col": 20,
-   "row": 10,
+   "col": 19,
+   "row": 11,
    "size": 1,
    "name": "常德路",
    "owner": null,
@@ -703,8 +703,8 @@
   },
   {
    "id": 12,
-   "col": 20,
-   "row": 16,
+   "col": 19,
+   "row": 13,
    "size": 1,
    "name": "外滩",
    "owner": null,
@@ -934,8 +934,8 @@
   },
   {
    "id": 23,
-   "col": 4,
-   "row": 12,
+   "col": 5,
+   "row": 11,
    "size": 1,
    "name": "张杨路",
    "owner": null,
@@ -976,8 +976,8 @@
   },
   {
    "id": 25,
-   "col": 4,
-   "row": 6,
+   "col": 6,
+   "row": 5,
    "size": 1,
    "name": "东方明珠",
    "owner": null,

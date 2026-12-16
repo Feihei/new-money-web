@@ -354,6 +354,28 @@ export class BoardDef {
       }
     }
 
+    // 真盘（带街名表）的转折格必须是非地块格；演示盘 prototype 是早期夹具（分支挂在地产格上），不套用。
+    if (Object.keys(this.streetLabels).length > 0) {
+      const n = this.tiles.length;
+      for (let i = 0; i < n; i++) {
+        const prev = this.tiles[(i - 1 + n) % n]!;
+        const cur = this.tiles[i]!;
+        const next = this.tiles[(i + 1) % n]!;
+        const inDx = cur.col - prev.col;
+        const inDy = cur.row - prev.row;
+        const outDx = next.col - cur.col;
+        const outDy = next.row - cur.row;
+        const inLen = Math.hypot(inDx, inDy);
+        const outLen = Math.hypot(outDx, outDy);
+        if (inLen === 0 || outLen === 0) continue;
+        const dot = (inDx * outDx + inDy * outDy) / (inLen * outLen);
+        if (dot < 0.9999 && (cur.kind === 'property' || cur.landId !== undefined)) {
+          const bound = cur.landId !== undefined ? `（绑定土地 ${cur.landId}）` : '';
+          errs.push(`拐角格 ${cur.id}(${cur.col},${cur.row}) 不能是 ${cur.kind}${bound}：转折处必须是非地块格`);
+        }
+      }
+    }
+
     const seen = new Map<string, number>();
     for (const t of this.tiles) {
       const key = `${t.col},${t.row}`;

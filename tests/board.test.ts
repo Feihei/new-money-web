@@ -23,6 +23,48 @@ describe('board data', () => {
     expect(boards[2]!.name).toBe('fogport');
   });
 
+  it('city boards keep every bend tile free of land', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const b = load(name);
+      const n = b.loopLen();
+      let bends = 0;
+      let bendIndex = -1;
+      for (let i = 0; i < n; i++) {
+        const prev = b.tiles[(i - 1 + n) % n]!;
+        const cur = b.tiles[i]!;
+        const next = b.tiles[(i + 1) % n]!;
+        const inDx = cur.col - prev.col;
+        const inDy = cur.row - prev.row;
+        const outDx = next.col - cur.col;
+        const outDy = next.row - cur.row;
+        const dot =
+          (inDx * outDx + inDy * outDy) /
+          (Math.hypot(inDx, inDy) * Math.hypot(outDx, outDy));
+        if (dot >= 0.9999) continue;
+        bends++;
+        if (bendIndex < 0) bendIndex = i;
+        expect(cur.kind, `${name} tile ${cur.id}`).not.toBe('property');
+        expect(cur.landId, `${name} tile ${cur.id}`).toBeUndefined();
+      }
+      expect(bends, name).toBeGreaterThan(0);
+
+      const raw = JSON.parse(
+        readFileSync(new URL(`../public/assets/data/boards/${name}.json`, import.meta.url), 'utf8'),
+      );
+      const bend = raw.loop[bendIndex];
+      raw.loop[bendIndex] = {
+        id: bend.id,
+        col: bend.col,
+        row: bend.row,
+        type: 'property',
+        name: '错位地块',
+        land_id: 0,
+      };
+      const errs = parseBoard(JSON.stringify(raw)).validate();
+      expect(errs.some((e) => e.includes(`拐角格 ${bend.id}`)), `${name}: ${errs.join(' / ')}`).toBe(true);
+    }
+  });
+
   it('city boards keep special tiles frequent enough to breathe', () => {
     for (const name of ['shanghai', 'fogport']) {
       const b = load(name);
