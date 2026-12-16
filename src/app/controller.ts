@@ -308,13 +308,16 @@ export class GameController {
       if (this.skipNow()) ev.preventDefault();
     });
     document.addEventListener('visibilitychange', () => this.audio.setHidden(document.hidden));
-    // 棋盘不铺常驻文字：想知道某一格是什么就点它；点别处把提示收走。
+    // 棋盘不铺常驻文字：按住格子显示信息，松开或按别处就收走。
     canvas.addEventListener('pointerdown', (ev) => this.onCanvasPick(ev));
+    const hideTooltip = (): void => this.tooltip.classList.add('hidden');
+    window.addEventListener('pointerup', hideTooltip);
+    window.addEventListener('pointercancel', hideTooltip);
     document.addEventListener(
       'pointerdown',
       (ev) => {
         if (!(ev.target instanceof Node) || !this.canvas.contains(ev.target)) {
-          this.tooltip.classList.add('hidden');
+          hideTooltip();
         }
       },
       true,
