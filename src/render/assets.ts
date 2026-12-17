@@ -146,24 +146,17 @@ export function textureOf(rel: string): THREE.Texture | null {
   return texture;
 }
 
-/** 棋盘全套贴图；任一张缺失只让那一处退回几何。 */
+/** 棋盘贴图（地面草地/道路由 procedural 程序化生成，不在此列）；任一张缺失只让那一处退回几何。 */
 export interface BoardArt {
-  grass: THREE.Texture | null;
-  road: THREE.Texture | null;
   discs: Partial<Record<TileKind, THREE.Texture>>;
   /** 神明与道路放置物立牌，键是 `pieceKeyOf` 的返回值。 */
   pieces: Map<string, THREE.Texture>;
 }
 
-const GRASS = 'textures/road/grass.png';
-const ROAD_UNIT = 'textures/road/units/straight_orth.png';
-
 export async function loadBoardArt(): Promise<BoardArt> {
   const discKinds = Object.keys(DISC_FILE) as Exclude<TileKind, 'property' | 'road'>[];
   const pieceKeys = [...Object.values(GOD_FILE), ...Object.values(OCC_FILE)];
   await loadImages([
-    GRASS,
-    ROAD_UNIT,
     ...discKinds.map((kind) => `textures/disc/${DISC_FILE[kind]}.png`),
     ...pieceKeys.map((key) => `pieces/${key}.png`),
   ]);
@@ -177,12 +170,7 @@ export async function loadBoardArt(): Promise<BoardArt> {
     const tex = textureOf(`pieces/${key}.png`);
     if (tex) pieces.set(key, tex);
   }
-  return {
-    grass: textureOf(GRASS),
-    road: textureOf(ROAD_UNIT),
-    discs,
-    pieces,
-  };
+  return { discs, pieces };
 }
 
 /** 一位角色的三张图：待机横条、道具本体、道具归属色蒙版。 */

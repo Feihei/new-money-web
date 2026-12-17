@@ -47,82 +47,156 @@ function cached(key: string, size: number, paint: (ctx: CanvasRenderingContext2D
   return texture;
 }
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
+type Rgb = readonly [number, number, number];
+
+const GRASS_DARK: Rgb = [44, 66, 34];
+const GRASS_MID: Rgb = [84, 112, 46];
+const GRASS_LIGHT: Rgb = [128, 152, 72];
+const ASPHALT_DARK: Rgb = [28, 32, 37];
+const ASPHALT_MID: Rgb = [42, 48, 54];
+const ASPHALT_LIGHT: Rgb = [64, 70, 77];
+
+const ROAD_EDGE_GREEN = 0.22;
+
+function hash2(ix: number, iy: number, seed: number): number {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 0x100000000;
 }
 
-function speckle(
+function smooth(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/** 可无缝平铺的 value noise：晶格坐标按 period 回绕，u/v 取 [0,1) 的归一化纹理坐标。 */
+function tileNoise(u: number, v: number, period: number, seed: number): number {
+  const x = u * period;
+  const y = v * period;
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const fx = smooth(x - xi);
+  const fy = smooth(y - yi);
+  const x0 = ((xi % period) + period) % period;
+  const y0 = ((yi % period) + period) % period;
+  const x1 = (x0 + 1) % period;
+  const y1 = (y0 + 1) % period;
+  const a = hash2(x0, y0, seed);
+  const b = hash2(x1, y0, seed);
+  const c = hash2(x0, y1, seed);
+  const d = hash2(x1, y1, seed);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+function fbm(u: number, v: number, period: number, octaves: number, seed: number): number {
+  let sum = 0;
+  let norm = 0;
+  let amp = 0.5;
+  let p = period;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * tileNoise(u, v, p, seed + o * 1013);
+    norm += amp;
+    amp *= 0.5;
+    p *= 2;
+  }
+  return sum / norm;
+}
+
+function clamp01(t: number): number {
+  return t < 0 ? 0 : t > 1 ? 1 : t;
+}
+
+function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+/** 三色渐变：t=0 底色，0.5 中间调，1 亮部。 */
+function ramp(dark: Rgb, mid: Rgb, light: Rgb, t: number): Rgb {
+  return t < 0.5 ? mixRgb(dark, mid, t * 2) : mixRgb(mid, light, (t - 0.5) * 2);
+}
+
+/** 底色 + 低频斑块 + 高频颗粒 + 像素级噪点。 */
+function grain(x: number, y: number, u: number, v: number, period: number, seed: number): number {
+  const patch = fbm(u, v, 4, 4, seed);
+  const clump = fbm(u, v, period, 3, seed ^ 0x51ed270b);
+  const micro = hash2(x, y, seed ^ 0x9e3779b9);
+  return clamp01(0.5 + (patch - 0.5) * 0.8 + (clump - 0.5) * 0.75 + (micro - 0.5) * 0.28);
+}
+
+function paintPixels(
   ctx: CanvasRenderingContext2D,
-  size: number,
-  count: number,
-  colors: readonly string[],
-  rand: () => number,
-  min = 0.6,
-  max = 2.2,
+  width: number,
+  height: number,
+  at: (x: number, y: number) => Rgb,
 ): void {
-  for (let i = 0; i < count; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = min + rand() * (max - min);
-    ctx.fillStyle = colors[Math.floor(rand() * colors.length)]!;
-    for (const dx of [-size, 0, size]) {
-      for (const dy of [-size, 0, size]) {
-        if (x + dx < -4 || x + dx > size + 4 || y + dy < -4 || y + dy > size + 4) continue;
-        ctx.beginPath();
-        ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
+  const img = ctx.createImageData(width, height);
+  const data = img.data;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = at(x, y);
+      const i = (y * width + x) * 4;
+      data[i] = r;
+      data[i + 1] = g;
+      data[i + 2] = b;
+      data[i + 3] = 255;
     }
   }
+  ctx.putImageData(img, 0, 0);
+}
+
+function grassPixel(x: number, y: number, size: number): Rgb {
+  return ramp(GRASS_DARK, GRASS_MID, GRASS_LIGHT, grain(x, y, x / size, y / size, 32, 0x1b873593));
+}
+
+function asphaltPixel(x: number, y: number, size: number): Rgb {
+  return ramp(ASPHALT_DARK, ASPHALT_MID, ASPHALT_LIGHT, grain(x, y, x / size, y / size, 40, 0x7f4a7c15));
 }
 
 export function grassTexture(): THREE.CanvasTexture {
-  const texture = cached('grass', 256, (ctx) => {
-    ctx.fillStyle = '#162018';
-    ctx.fillRect(0, 0, 256, 256);
-    speckle(ctx, 256, 1500, ['#1c2a20', '#213326', '#19241c', '#263a2a'], seeded(0x9e3779b9), 0.6, 2.4);
-    ctx.strokeStyle = 'rgba(90, 120, 86, 0.28)';
-    ctx.lineWidth = 1;
-    const rand = seeded(0x51ed270b);
-    for (let i = 0; i < 260; i++) {
-      const x = rand() * 256;
-      const y = rand() * 256;
-      const h = 2 + rand() * 5;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + (rand() - 0.5) * 2, y - h);
-      ctx.stroke();
-    }
+  const size = 256;
+  const texture = cached('grass', size, (ctx) => {
+    paintPixels(ctx, size, size, (x, y) => grassPixel(x, y, size));
   });
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   return texture;
 }
 
+/** 纯沥青底 + 噪波，不含白线；供路口圆垫使用，保证与街带同一套颗粒。 */
+export function asphaltTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const texture = cached('asphalt', size, (ctx) => {
+    paintPixels(ctx, size, size, (x, y) => asphaltPixel(x, y, size));
+  });
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
+/** 一格路面：程序化草地边带 + 噪波沥青 + 程序化白线（中央虚线、两侧边线）。 */
 export function roadTexture(): THREE.CanvasTexture {
-  const texture = cached('road', 256, (ctx) => {
-    ctx.fillStyle = '#242a30';
-    ctx.fillRect(0, 0, 256, 256);
-    speckle(ctx, 256, 1900, ['#2b3138', '#1e242a', '#30363d', '#272d33'], seeded(0x7f4a7c15), 0.5, 2.0);
-    const rand = seeded(0x2545f491);
-    ctx.strokeStyle = 'rgba(12, 15, 18, 0.45)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 12; i++) {
-      let x = rand() * 256;
-      let y = rand() * 256;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      for (let k = 0; k < 5; k++) {
-        x += (rand() - 0.5) * 26;
-        y += (rand() - 0.5) * 26;
-        ctx.lineTo(x, y);
+  const size = 256;
+  const texture = cached('road', size, (ctx) => {
+    const top = Math.round(size * ROAD_EDGE_GREEN);
+    const bottom = size - top;
+    const center = (size - 1) / 2;
+    const dashPeriod = size / 5;
+    const dashLength = dashPeriod * 0.7;
+    const paint = (x: number, y: number): Rgb => {
+      const u = x / size;
+      const v = y / size;
+      if (y < top || y >= bottom) return grassPixel(x, y, size);
+      let rgb = asphaltPixel(x, y, size);
+      const edgeLine = (y >= top + 2 && y < top + 5) || (y >= bottom - 5 && y < bottom - 2);
+      const phase = ((x % dashPeriod) + dashPeriod) % dashPeriod;
+      const centerLine = Math.abs(y - center) < 4.5 && phase < dashLength;
+      if (edgeLine || centerLine) {
+        // 磨损：线条沿噪波轻微断续，不是纯白硬边
+        const wear = 0.72 + 0.24 * hash2(x, y, 0x85ebca6b);
+        rgb = mixRgb(rgb, [232, 235, 232], wear);
       }
-      ctx.stroke();
-    }
+      return rgb;
+    };
+    paintPixels(ctx, size, size, paint);
   });
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;

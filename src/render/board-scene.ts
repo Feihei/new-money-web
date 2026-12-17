@@ -13,7 +13,7 @@ import {
   type BoardArt,
 } from './assets';
 import { markShared, setForLand, type BuildingModels, type BuildingSet } from './buildings';
-import { chalkFrameTexture, grassTexture, iconTexture, roadTexture } from './procedural';
+import { asphaltTexture, chalkFrameTexture, grassTexture, iconTexture, roadTexture } from './procedural';
 
 const TILE_COLORS: Record<TileKind, number> = {
   property: 0x46584a,
@@ -347,11 +347,10 @@ export class BoardScene {
     const centerX = (minX + maxX) / 2;
     const centerZ = (minZ + maxZ) / 2;
 
-    const grass = art?.grass ? art.grass.clone() : grassTexture();
+    const grass = grassTexture();
     grass.wrapS = THREE.RepeatWrapping;
     grass.wrapT = THREE.RepeatWrapping;
     grass.repeat.set(Math.max(1, Math.round(width / cell)), Math.max(1, Math.round(depth / cell)));
-    grass.needsUpdate = true;
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(width, depth),
       new THREE.MeshStandardMaterial({ map: grass, color: 0xffffff, roughness: 0.95 }),
@@ -577,24 +576,19 @@ export class BoardScene {
       }
     }
 
-    const plain = this.art?.road
-      ? null
-      : new THREE.MeshStandardMaterial({ map: roadTexture(), color: 0xffffff, roughness: 0.98, metalness: 0 });
+    const roadBase = roadTexture();
     for (const { a, b } of links) {
       const dx = b.at.x - a.at.x;
       const dz = b.at.z - a.at.z;
       const len = Math.hypot(dx, dz);
       if (len <= 0.001) continue;
-      let material = plain;
-      if (this.art?.road) {
-        const map = this.art.road.clone();
-        map.wrapS = THREE.RepeatWrapping;
-        map.wrapT = THREE.RepeatWrapping;
-        map.repeat.set(Math.max(1, Math.round(len / cell)), 1);
-        map.needsUpdate = true;
-        material = new THREE.MeshStandardMaterial({ map, color: 0xffffff, roughness: 0.98, metalness: 0 });
-      }
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(len + cell * 0.25, 0.04, cell * 0.92), material!);
+      const map = roadBase.clone();
+      map.wrapS = THREE.RepeatWrapping;
+      map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(Math.max(1, Math.round(len / cell)), 1);
+      map.needsUpdate = true;
+      const material = new THREE.MeshStandardMaterial({ map, color: 0xffffff, roughness: 0.98, metalness: 0 });
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(len + cell * 0.25, 0.04, cell * 0.92), material);
       strip.position.set((a.at.x + b.at.x) / 2, -0.02, (a.at.z + b.at.z) / 2);
       strip.rotation.y = Math.atan2(-dz, dx);
       strip.receiveShadow = true;
@@ -604,7 +598,12 @@ export class BoardScene {
     // 转角与三岔处补圆形沥青盖住接缝；特殊格无论直路斜路都铺同一块圆垫，
     // 让圆点标记（含支线尽端）都落在自己正下方的圆盘上。
     const patchGeo = new THREE.CircleGeometry(cell * 0.75, 32);
-    const patchMat = new THREE.MeshStandardMaterial({ color: 0x33383c, roughness: 0.98 });
+    const patchMap = asphaltTexture().clone();
+    patchMap.wrapS = THREE.RepeatWrapping;
+    patchMap.wrapT = THREE.RepeatWrapping;
+    patchMap.repeat.set(1.5, 1.5);
+    patchMap.needsUpdate = true;
+    const patchMat = new THREE.MeshStandardMaterial({ map: patchMap, color: 0xffffff, roughness: 0.98 });
     const patches: THREE.Vector3[] = [];
     const seen = new Set<string>();
     const addPatch = (at: THREE.Vector3 | undefined): void => {
