@@ -12,7 +12,14 @@ import {
   type ActorArt,
   type BoardArt,
 } from './assets';
-import { markShared, setForLand, type BuildingModels, type BuildingSet } from './buildings';
+import {
+  markShared,
+  setForLand,
+  specialKeyFor,
+  SPECIAL_SCALE,
+  type BuildingModels,
+  type BuildingSet,
+} from './buildings';
 import { asphaltTexture, chalkFrameTexture, grassTexture, iconTexture, roadTexture } from './procedural';
 
 const TILE_COLORS: Record<TileKind, number> = {
@@ -35,6 +42,9 @@ const TILE_COLORS: Record<TileKind, number> = {
   news: 0x2f9fb3,
   magic: 0x6a3a8a,
 };
+
+/** 转折处空白道路格上的公园标志色。 */
+const PARK_COLOR = 0x3f6f4a;
 
 const KIND_LABEL: Record<TileKind, string> = {
   property: '地产',
@@ -364,8 +374,8 @@ export class BoardScene {
     this.addRoadNetwork(board, cell);
 
     for (const tile of board.tiles) {
-      this.addTileMarker(tile, cell);
-      for (const branch of tile.branch?.tiles ?? []) this.addTileMarker(branch, cell);
+      this.addTileMarker(tile, cell, false);
+      for (const branch of tile.branch?.tiles ?? []) this.addTileMarker(branch, cell, true);
     }
 
     for (const land of board.lands) this.addLand(land, cell);
@@ -595,8 +605,9 @@ export class BoardScene {
       this.group.add(strip);
     }
 
-    // 转角与三岔处补圆形沥青盖住接缝；特殊格无论直路斜路都铺同一块圆垫，
-    // 让圆点标记（含支线尽端）都落在自己正下方的圆盘上。
+    // 转角与三岔处补圆形沥青：两条矩形街带在拐点外侧会缺一块，圆垫必须大到盖住
+    // 外角（斜角距离约 0.65 cell）和引出的接缝。直路上的特殊格不铺圆垫，
+    // 只靠自己的小圆底座 + 图标。
     const patchGeo = new THREE.CircleGeometry(cell * 0.75, 32);
     const patchMap = asphaltTexture().clone();
     patchMap.wrapS = THREE.RepeatWrapping;
@@ -604,67 +615,88 @@ export class BoardScene {
     patchMap.repeat.set(1.5, 1.5);
     patchMap.needsUpdate = true;
     const patchMat = new THREE.MeshStandardMaterial({ map: patchMap, color: 0xffffff, roughness: 0.98 });
-    const patches: THREE.Vector3[] = [];
-    const seen = new Set<string>();
-    const addPatch = (at: THREE.Vector3 | undefined): void => {
-      if (!at) return;
-      const key = `${at.x.toFixed(3)},${at.z.toFixed(3)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      patches.push(at);
-    };
-    const isSpecial = (tile: TileDef): boolean => tile.kind !== 'property' && tile.kind !== 'road';
     for (let i = 0; i < this.ringFrames.length; i++) {
       const frame = this.ringFrames[i]!;
-      const tile = board.tiles[i]!;
-      if (frame.bend || tile.branch || isSpecial(tile)) addPatch(frame.at);
-    }
-    for (const tile of board.tiles) {
-      for (const bt of tile.branch?.tiles ?? []) {
-        if (isSpecial(bt)) addPatch(this.frames.get(cellKey(bt))?.at);
-      }
-    }
-    for (const at of patches) {
+      if (!frame.bend && !board.tiles[i]!.branch) continue;
       const patch = new THREE.Mesh(patchGeo, patchMat);
       patch.rotation.x = -Math.PI / 2;
-      patch.position.set(at.x, 0.001, at.z);
+      patch.position.set(frame.at.x, 0.001, frame.at.z);
       this.group.add(patch);
     }
   }
 
-  /** 特殊格：一块坐在路面上的圆形薄饼 + 圆形图标；普通格只剩街面。 */
-  private addTileMarker(tile: TileDef, cell: number): void {
+  /** 特殊格：一块坐在路面上的圆形薄饼 + 圆形图标；普通格只剩街面。
+   *  转折/三岔的空白路格没有规则用途，也放一个公园图标，避免拐角处空洞。 */
+  private addTileMarker(tile: TileDef, cell: number, inBranch = false): void {
     const frame = this.frames.get(cellKey(tile));
     if (!frame) return;
     const at = frame.at;
-    if (tile.kind !== 'property' && tile.kind !== 'road') {
-      const radius = cell * 0.4;
-      const base = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius, radius, 0.14, 28),
-        new THREE.MeshStandardMaterial({ color: TILE_COLORS[tile.kind], roughness: 0.88 }),
-      );
-      base.position.set(at.x, 0.07, at.z);
-      base.receiveShadow = true;
-      base.castShadow = true;
-      base.userData = { tileCol: tile.col, tileRow: tile.row };
-      this.group.add(base);
-      this.pickTargets.push(base);
-
-      const disc = this.art?.discs[tile.kind] ?? null;
-      const icon = new THREE.Mesh(
-        new THREE.CircleGeometry(radius * 0.98, 32),
-        new THREE.MeshBasicMaterial({
-          map: disc ?? iconTexture(tile.kind),
-          transparent: true,
-          depthWrite: false,
-          toneMapped: false,
-        }),
-      );
-      icon.quaternion.copy(discQuaternion());
-      icon.position.set(at.x, 0.146, at.z);
-      icon.renderOrder = 2;
-      this.group.add(icon);
+    // 有 3D 建筑模型的特殊格（银行 / 保险公司 / 监狱与医院支线尽头）直接摆模型，
+    // 薄饼与圆图标整块不要；模型缺货时照旧走下面的薄饼。
+    const specialKey = specialKeyFor(tile, inBranch);
+    const proto = specialKey ? this.models?.specials.get(specialKey) : undefined;
+    if (proto) {
+      this.addSpecialBuilding(proto, tile, at);
+      return;
     }
+    const marker: TileKind | 'park' | null =
+      tile.kind !== 'property' && tile.kind !== 'road'
+        ? tile.kind
+        : tile.kind === 'road' && (frame.bend || tile.branch)
+          ? 'park'
+          : null;
+    if (!marker) return;
+    const radius = cell * 0.4;
+    const base = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, 0.14, 28),
+      new THREE.MeshStandardMaterial({
+        color: marker === 'park' ? PARK_COLOR : TILE_COLORS[marker],
+        roughness: 0.88,
+      }),
+    );
+    base.position.set(at.x, 0.07, at.z);
+    base.receiveShadow = true;
+    base.castShadow = true;
+    base.userData = { tileCol: tile.col, tileRow: tile.row };
+    this.group.add(base);
+    this.pickTargets.push(base);
+
+    const disc = marker === 'park' ? null : this.art?.discs[marker] ?? null;
+    const icon = new THREE.Mesh(
+      new THREE.CircleGeometry(radius * 0.98, 32),
+      new THREE.MeshBasicMaterial({
+        map: disc ?? iconTexture(marker),
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    icon.quaternion.copy(discQuaternion());
+    icon.position.set(at.x, 0.146, at.z);
+    icon.renderOrder = 2;
+    this.group.add(icon);
+  }
+
+  /** 特殊格的真模型：脚踩路面（y=0 略抬一点躲 z 竞争），Z-up → Y-up 立起，
+   *  正面朝 +Z（与相机同侧）。整棵子树的网格都当这一格的拾取目标。 */
+  private addSpecialBuilding(proto: THREE.Object3D, tile: TileDef, at: THREE.Vector3): void {
+    const root = new THREE.Group();
+    root.position.set(at.x, 0.005, at.z);
+    this.group.add(root);
+    const holder = new THREE.Group();
+    holder.rotation.x = -Math.PI / 2;
+    holder.scale.setScalar(SPECIAL_SCALE);
+    const body = proto.clone(true);
+    markShared(body);
+    holder.add(body);
+    root.add(holder);
+    body.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.userData.tileCol = tile.col;
+      mesh.userData.tileRow = tile.row;
+      this.pickTargets.push(mesh);
+    });
   }
 
   /** 一块地：只有一圈粉笔框和地上的建筑，框内直接是草地。 */

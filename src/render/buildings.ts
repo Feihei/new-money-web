@@ -5,12 +5,36 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { BuildingKind } from '../core/game/board';
+import type { BuildingKind, TileDef } from '../core/game/board';
 
 /** 住宅模型缩放（参考实现 `DWELL_SCALE`：地块 2.0，墙基两侧各留约 0.38）。 */
 export const DWELL_SCALE = 1.7;
 /** 商业设施缩放（参考实现 `COM_SCALE`）。 */
 export const COM_SCALE = 1.6;
+/** 特殊格模型缩放（参考实现 `render::special::SCALE`：最宽的监狱约 2.0，装得进一格）。 */
+export const SPECIAL_SCALE = 1.15;
+
+/** 四类特殊格建筑：银行 / 医院 / 监狱 / 保险公司，各一栋（`special_<键>.glb`）。 */
+export type SpecialKey = 'bank' | 'hospital' | 'prison' | 'insurance';
+export const SPECIAL_KEYS: readonly SpecialKey[] = ['bank', 'hospital', 'prison', 'insurance'];
+
+/**
+ * 这一格该摆哪栋特殊建筑：`inBranch` 区分主环格与支线格。
+ * - 主环：银行格 → `bank`；`fee.insure` 的公司格（保险公司）→ `insurance`；
+ * - 支线：监狱支线尽头 → `prison`；医院支线尽头 → `hospital`。
+ * 其余（含主环的监狱/医院接入格、其他公司）返回 `null`，照旧摆薄饼圆盘。
+ */
+export function specialKeyFor(tile: TileDef, inBranch = false): SpecialKey | null {
+  if (inBranch) {
+    if (tile.kind === 'jail') return 'prison';
+    if (tile.kind === 'hospital') return 'hospital';
+    return null;
+  }
+  if (tile.kind === 'bank') return 'bank';
+  const fee = tile.data?.fee;
+  if (tile.kind === 'company' && fee && 'insure' in fee) return 'insurance';
+  return null;
+}
 
 /** 每类商业设施在盘上的最高一级：加油站与公园只烘了 L1。 */
 const COM_LEVELS: Record<BuildingKind, number> = {
@@ -30,6 +54,8 @@ export interface BuildingSet {
 export interface BuildingModels {
   dwell: BuildingSet | null;
   com: Map<BuildingKind, BuildingSet>;
+  /** 特殊格建筑：逐栋独立，缺哪栋那一格照旧摆薄饼圆盘。 */
+  specials: Map<SpecialKey, THREE.Object3D>;
 }
 
 const ROOT = '/assets/model';
@@ -58,19 +84,26 @@ let cached: Promise<BuildingModels | null> | null = null;
 /** 预载全部建筑模型（整套判定：住宅五级、每类商业按自己的级数）。 */
 export function loadBuildingModels(): Promise<BuildingModels | null> {
   cached ??= (async () => {
-    const [dwell, ...com] = await Promise.all([
-      loadSet('dwell', 5, DWELL_SCALE),
-      ...(Object.keys(COM_LEVELS) as BuildingKind[]).map((kind) =>
-        loadSet(`com_${kind === 'gas_station' ? 'gas' : kind}`, COM_LEVELS[kind], COM_SCALE),
-      ),
-    ]);
     const kinds = Object.keys(COM_LEVELS) as BuildingKind[];
+    const [dwell, comSets, specialScenes] = await Promise.all([
+      loadSet('dwell', 5, DWELL_SCALE),
+      Promise.all(
+        kinds.map((kind) =>
+          loadSet(`com_${kind === 'gas_station' ? 'gas' : kind}`, COM_LEVELS[kind], COM_SCALE),
+        ),
+      ),
+      Promise.all(SPECIAL_KEYS.map((key) => loadScene(`special_${key}.glb`))),
+    ]);
     const comMap = new Map<BuildingKind, BuildingSet>();
-    com.forEach((set, i) => {
+    comSets.forEach((set, i) => {
       if (set) comMap.set(kinds[i]!, set);
     });
-    if (dwell === null && comMap.size === 0) return null;
-    return { dwell, com: comMap };
+    const specials = new Map<SpecialKey, THREE.Object3D>();
+    specialScenes.forEach((scene, i) => {
+      if (scene) specials.set(SPECIAL_KEYS[i]!, scene);
+    });
+    if (dwell === null && comMap.size === 0 && specials.size === 0) return null;
+    return { dwell, com: comMap, specials };
   })();
   return cached;
 }

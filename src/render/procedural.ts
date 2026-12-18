@@ -9,7 +9,7 @@ interface IconStyle {
   color: string;
 }
 
-const ICON_STYLE: Record<TileKind, IconStyle> = {
+const ICON_STYLE: Record<TileKind | 'park', IconStyle> = {
   property: { glyph: '地', color: '#7f9a70' },
   bank: { glyph: '银', color: '#6aa8e0' },
   stock: { glyph: '证', color: '#55c2b8' },
@@ -28,6 +28,7 @@ const ICON_STYLE: Record<TileKind, IconStyle> = {
   company: { glyph: '公', color: '#8a9ae0' },
   news: { glyph: '新', color: '#5cc8dc' },
   magic: { glyph: '魔', color: '#b070d0' },
+  park: { glyph: '园', color: '#6fbf73' },
 };
 
 function cached(key: string, size: number, paint: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -235,7 +236,7 @@ export function chalkFrameTexture(cells: number): THREE.CanvasTexture {
   });
 }
 
-export function iconTexture(kind: TileKind): THREE.CanvasTexture {
+export function iconTexture(kind: TileKind | 'park'): THREE.CanvasTexture {
   return cached(`icon-${kind}`, 256, (ctx) => {
     const { glyph, color } = ICON_STYLE[kind];
     const c = 128;
