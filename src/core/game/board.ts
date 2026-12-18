@@ -530,6 +530,69 @@ export class BoardDef {
 
     return errs;
   }
+
+  /** 街规：同一街必须是连续的一段直线，同价同租表，并按「街名+序号号」命名。 */
+  validateStreets(): string[] {
+    const errs: string[] = [];
+    if (Object.keys(this.streetLabels).length === 0) return errs;
+    const byGroup = new Map<string, LandDef[]>();
+    for (const l of this.lands) {
+      if (!l.group) {
+        errs.push(`土地 ${l.id}(${l.name}) 缺 group`);
+        continue;
+      }
+      if (this.streetLabels[l.group] === undefined) {
+        errs.push(`土地 ${l.id}(${l.name}) 的 group=${l.group} 未在 street_labels 中登记`);
+      }
+      const list = byGroup.get(l.group) ?? [];
+      list.push(l);
+      byGroup.set(l.group, list);
+    }
+    for (const [group, list] of byGroup) {
+      const label = this.streetLabels[group] ?? group;
+      const base = list[0]!;
+      for (const l of list) {
+        if (l.price !== base.price) errs.push(`街 ${label} 的土地 ${l.id} 地价与同街不一致`);
+        if (l.rent.join(',') !== base.rent.join(',')) errs.push(`街 ${label} 的土地 ${l.id} 租金表与同街不一致`);
+        if (l.upgradeCost !== base.upgradeCost) errs.push(`街 ${label} 的土地 ${l.id} 升级价与同街不一致`);
+      }
+      const indices: number[] = [];
+      for (const l of list) indices.push(...this.tilesBoundToLand(l.id));
+      indices.sort((a, b) => a - b);
+      let straight = true;
+      if (indices.length > 0) {
+        for (let k = 1; k < indices.length; k++) {
+          if (indices[k] !== indices[k - 1]! + 1) {
+            straight = false;
+            errs.push(`街 ${label} 的绑定格不是连续的一段：${indices.join(',')}`);
+            break;
+          }
+        }
+        if (straight && indices.length > 1) {
+          const first = this.tiles[indices[0]!]!;
+          const second = this.tiles[indices[1]!]!;
+          const dc = second.col - first.col;
+          const dr = second.row - first.row;
+          for (let k = 2; k < indices.length; k++) {
+            const p = this.tiles[indices[k - 1]!]!;
+            const q = this.tiles[indices[k]!]!;
+            if (q.col - p.col !== dc || q.row - p.row !== dr) {
+              errs.push(`街 ${label} 必须是一条直线`);
+              break;
+            }
+          }
+        }
+      }
+      const ordered = [...list].sort(
+        (a, b) => (this.tilesBoundToLand(a.id)[0] ?? 0) - (this.tilesBoundToLand(b.id)[0] ?? 0),
+      );
+      ordered.forEach((l, i) => {
+        const expect = `${label}${i + 1}号`;
+        if (l.name !== expect) errs.push(`土地 ${l.id} 名为「${l.name}」，应为「${expect}」`);
+      });
+    }
+    return errs;
+  }
 }
 
 export function parseBoard(text: string): BoardDef {

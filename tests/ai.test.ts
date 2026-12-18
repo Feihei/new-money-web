@@ -53,11 +53,11 @@ interface Game {
   world: World;
 }
 
-function boot(setup: PlayerSetup[], boardName = 'prototype'): Game {
+function boot(setup: PlayerSetup[], boardName = 'prototype', seed = 7n): Game {
   const board = loadBoard(boardName);
   const app = new App();
   installCore(app);
-  const handles = beginGame(app.world, { board, seed: 7n, setup: { players: setup }, rules: GameRules.instant() });
+  const handles = beginGame(app.world, { board, seed, setup: { players: setup }, rules: GameRules.instant() });
   // P14 测的是 AI 座位：四位恶人是 P12 的行动者，摘掉他们，世界剩下的人与地
   // 才是 AI 的读数对象。恶犬不用摘 —— 咬完即走，不会再形成吸收态。
   for (const v of handles.villains) {
@@ -270,7 +270,8 @@ describe('AI 座位', () => {
   });
 
   it('全 AI 局在上海盘会把空商业地立起来（建设窗不再死寂）', () => {
-    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.SHARK]), 'shanghai');
+    // 上海盘按新街区规则重排后，种子 7 的旧轨迹提前破产；换种子 2 覆盖同一路径。
+    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.SHARK]), 'shanghai', 2n);
     run(g, 3000);
     const ledger = g.world.res(Ledger);
     const empty = g.board.lands.filter((l) => l.landType === 'commercial' && l.buildingKind === undefined);

@@ -17,7 +17,7 @@ describe('board data', () => {
     expect(boards[0]!.startCash).toBe(20_000);
     for (const city of boards.slice(1)) {
       expect(city.loopLen()).toBe(48);
-      expect(city.lands.length).toBe(26);
+      expect(city.lands.length, city.name).toBe(26);
     }
     expect(boards[1]!.name).toBe('shanghai');
     expect(boards[2]!.name).toBe('fogport');
@@ -123,6 +123,34 @@ describe('board data', () => {
       const b = load(name);
       for (const l of b.lands.filter((x) => x.size === 2)) {
         expect(b.tilesBoundToLand(l.id).length, `${name} land ${l.id}`).toBe(2);
+      }
+    }
+  });
+
+  it('city boards keep every street within the residential/commercial composition rule', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const b = load(name);
+      expect(b.validateStreets(), name).toEqual([]);
+      const groups = new Map<string, { res: number; comm: number; cells: number }>();
+      for (const l of b.lands) {
+        if (l.group === undefined) continue;
+        const g = groups.get(l.group) ?? { res: 0, comm: 0, cells: 0 };
+        if (l.landType === 'residential') g.res += 1;
+        else if (l.landType === 'commercial') g.comm += 1;
+        g.cells += b.tilesBoundToLand(l.id).length;
+        groups.set(l.group, g);
+      }
+      for (const [group, g] of groups) {
+        const tag = `${name}:${group}`;
+        expect(g.comm, `${tag} 商业地块数`).toBeLessThanOrEqual(2);
+        if (g.res === 0) {
+          expect(g.comm, `${tag} 无住宅时应有 1-2 块商业`).toBeGreaterThanOrEqual(1);
+          expect(g.cells, `${tag} 商业占 2 或 4 格`).toBe(g.comm * 2);
+        } else {
+          expect(g.comm, `${tag} 有住宅时最多 1 块商业`).toBeLessThanOrEqual(1);
+          expect(g.res, `${tag} 住宅地块数`).toBeGreaterThanOrEqual(3);
+          expect(g.res, `${tag} 住宅地块数`).toBeLessThanOrEqual(6);
+        }
       }
     }
   });
