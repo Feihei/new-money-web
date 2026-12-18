@@ -72,7 +72,7 @@ function makeGame(seed = 7n): Game {
     epoch: new GameDate(2048, 1, 2),
   });
   const ev = new Events(app.world);
-  for (const t of [Msg.BuildOffered, Msg.FacilityBuilt, Msg.LandBlessed, Msg.UpgradeOffered]) ev.track(t);
+  for (const t of [Msg.BuildOffered, Msg.FacilityBuilt, Msg.LandBlessed, Msg.UpgradeOffered, Msg.CashChanged]) ev.track(t);
   return { app, board, ev, ...handles };
 }
 
@@ -123,6 +123,12 @@ describe('付费建设', () => {
     expect(g.ev.of(Msg.FacilityBuilt)).toEqual([
       { player: p, land: EMPTY_LAND, kind: 'mall', cost: offered.cost },
     ]);
+    expect(g.ev.of(Msg.CashChanged)).toContainEqual({
+      player: p,
+      delta: -offered.cost,
+      balance: afterBuy - offered.cost,
+      cause: 'Build',
+    });
     // 建完窗口不自己关：`Acknowledge` 才是「先不建 / 办完了」
     expect(openWindow(g)).toEqual([p, { kind: 'Build', land: EMPTY_LAND }]);
   });

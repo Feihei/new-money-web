@@ -30,7 +30,7 @@ import {
 } from '../core/game/lottery';
 import { haltIsOpen, haltWhy, marketHaltNow } from '../core/game/market';
 import { ArcadeDeal, MINIGAME_LABEL } from '../core/game/minigame';
-import { Msg, type BankOp, type BidMove, type CardAim, type Decision, type MortgageOp, type NewsFired, type PassiveMove, type TradeSide, type VillainHired, type DepositsRobbed, type PointsStolen, type CardSnatched, type TollExtorted, type ItemThieved, type RentRerouted } from '../core/game/msgs';
+import { Msg, type BankOp, type BidMove, type CardAim, type CashCause, type Decision, type MortgageOp, type NewsFired, type PassiveMove, type TradeSide, type VillainHired, type DepositsRobbed, type PointsStolen, type CardSnatched, type TollExtorted, type ItemThieved, type RentRerouted } from '../core/game/msgs';
 import { counterPlots, mortgageDenyLabel, mortgageOpAllowed, readMortgageFacts } from '../core/game/mortgage';
 import { occupancyOnTile, OCCUPANCY_LABEL, Occupancy, PLACE_DENY_LABEL, placeDenied, somebodyOnTile } from '../core/game/occupancy';
 import {
@@ -1860,7 +1860,7 @@ export class GameController {
       this.pushLog(`${this.nameOf(m.player)} 掷出 ${m.faces.slice(0, m.dice).join(' + ')} = ${m.steps}`);
       this.audio.playSfx('dice_roll');
     });
-    add(Msg.CashChanged, (m: { player: Entity; delta: number; balance: number }) => {
+    add(Msg.CashChanged, (m: { player: Entity; delta: number; balance: number; cause?: CashCause }) => {
       if (m.delta !== 0) {
         this.pendingFloats.push({
           player: m.player,
@@ -1870,9 +1870,9 @@ export class GameController {
       }
       if (m.delta > 0) this.audio.playSfx('coin_gain');
       else if (m.delta < 0) this.audio.playSfx('coin_loss');
+      // 买地／加盖／建设是把现金换成资产，不是亏损，不触发大额损失台词
+      if (m.delta < 0 && m.cause !== undefined) return;
       const price = this.world?.tryRes(GameSession)?.priceIndex ?? 1;
-      const about = this.world?.res(PendingDecision).active()?.[1].kind;
-      if (about === 'Buy' || about === 'Upgrade') return;
       if (Math.abs(m.delta) < 2000 * price) return;
       const now = Date.now();
       if (now - (this.lastCashVoice.get(m.player) ?? 0) < 6000) return;

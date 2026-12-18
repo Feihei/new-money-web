@@ -371,6 +371,12 @@ describe('日产建设 · 远程加盖', () => {
     expect(levelOf(g, 0)).toBe(1);
     expect(cashOf(g, p)).toBe(10_000 - 800);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p, land: 0, newLevel: 1 }]);
+    expect(g.ev.of(Msg.CashChanged)).toContainEqual({
+      player: p,
+      delta: -800,
+      balance: 10_000 - 800,
+      cause: 'Upgrade',
+    });
 
     // 单块自己的地也能继续加盖到 2 层
     requestRemote(g, p, 0);

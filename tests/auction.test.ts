@@ -200,6 +200,10 @@ describe('拍卖台：一场', () => {
     expect(cashOf(g, p1)).toBe(10_000 - 1_800);
     expect(cashOf(g, p0)).toBe(10_000 + 1_800);
     expect(cashOf(g, p2)).toBe(10_000);
+    const paid = g.app.world.messages
+      .read(Msg.CashChanged, 0)[0]
+      .find((m) => m.player === p1 && m.delta === -1_800);
+    expect(paid?.cause).toBe('BuyLand');
 
     const won = g.app.world.messages.read(Msg.AuctionWon, 0)[0][0];
     expect(won).toMatchObject({ player: p1, land: 0, price: 1_800, by: p0 });

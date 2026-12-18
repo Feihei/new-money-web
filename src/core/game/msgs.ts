@@ -75,10 +75,15 @@ export interface GameOver {
   winner: Entity | null;
 }
 
+/** 买地／加盖／建设这类「把钱换成资产」的支出分类（不是亏损，不该触发大额损失台词）。 */
+export type CashCause = 'BuyLand' | 'Upgrade' | 'Build';
+
 export interface CashChanged {
   player: Entity;
   delta: number;
   balance: number;
+  /** 只有资产置换类支出才带；普通收付（租金／服务费／罚没等）不带。 */
+  cause?: CashCause;
 }
 
 export interface PointsChanged {

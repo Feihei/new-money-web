@@ -288,6 +288,12 @@ describe('落地流程', () => {
     step(g);
 
     expect(g.ev.of(Msg.LandBought)).toEqual([{ player: p0, land: 0, price: 1500 }]);
+    expect(g.ev.of(Msg.CashChanged)).toContainEqual({
+      player: p0,
+      delta: -1500,
+      balance: 8_500,
+      cause: 'BuyLand',
+    });
     expect(w.get(p0, Wallet)!.cash).toBe(8_500);
     expect(w.get(landEntity(g, 0), Owner)!.id).toBe(0);
 
@@ -323,6 +329,8 @@ describe('落地流程', () => {
     step(g); // 回答收据
 
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 120 }]);
+    const rent = g.ev.of(Msg.CashChanged).find((m) => m.player === p1 && m.delta === -120);
+    expect(rent?.cause).toBeUndefined();
     expect(w.get(p1, Wallet)!.cash).toBe(9_880);
     expect(w.get(p0, Wallet)!.cash).toBe(10_120);
     expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'RentNotice', land: 0, paid: 120 });
@@ -360,6 +368,12 @@ describe('落地流程', () => {
     w.send(Msg.DecisionChosen, { player: p0, action: 'Accept' });
     step(g);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
+    expect(g.ev.of(Msg.CashChanged)).toContainEqual({
+      player: p0,
+      delta: -800,
+      balance: 9_200,
+      cause: 'Upgrade',
+    });
     expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(1);
     expect(w.get(p0, Wallet)!.cash).toBe(9_200);
 

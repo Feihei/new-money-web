@@ -11,7 +11,7 @@ import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
 import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner } from './land';
 import type { LandArea } from './cards';
-import { Msg } from './msgs';
+import { Msg, type CashCause } from './msgs';
 import {
   BankBalance,
   Bankrupt,
@@ -34,6 +34,18 @@ export class InsufficientFunds extends Error {
   ) {
     super(`need ${needed}, have ${available}`);
     this.name = 'InsufficientFunds';
+  }
+}
+
+/** 资产置换类记账科目 → 现金用途标签；其余收付返回 undefined。 */
+function cashCauseOf(kind: ChargeKind): CashCause | undefined {
+  switch (kind.kind) {
+    case 'BuyLand':
+    case 'Upgrade':
+    case 'Build':
+      return kind.kind;
+    default:
+      return undefined;
   }
 }
 
@@ -218,7 +230,7 @@ export class Ledger {
     const pid = this.idOf(player);
     const e = this.landEntity(land);
     if (pid === undefined || e === undefined) return undefined;
-    if (!this.tryDebit(player, price)) return undefined;
+    if (!this.tryDebit(player, price, 'BuyLand')) return undefined;
     const owner = this.world.get(e, Owner);
     if (owner) owner.id = pid;
     return price;
@@ -250,7 +262,7 @@ export class Ledger {
       ? canUpgradeFacility(view, pid, cost, cash, cap)
       : canUpgrade(view, pid, cost, cash, this.rules);
     if (!allowed) return undefined;
-    if (cost > 0 && !this.tryDebit(player, cost)) return undefined;
+    if (cost > 0 && !this.tryDebit(player, cost, 'Upgrade')) return undefined;
     const level = this.world.get(e, BuildingLevel);
     if (!level) return undefined;
     // 董事长一次盖两层；大福神一次多盖一层（与董事长不叠加）。
@@ -301,7 +313,7 @@ export class Ledger {
     if ('deny' in probe) return undefined;
     const e = this.landEntity(land);
     if (!e) return undefined;
-    if (probe.cost > 0 && !this.tryDebit(player, probe.cost)) return undefined;
+    if (probe.cost > 0 && !this.tryDebit(player, probe.cost, 'Build')) return undefined;
     this.world.set(e, new Facility(kind));
     const level = this.world.get(e, BuildingLevel);
     if (!level) return undefined;
@@ -440,7 +452,7 @@ export class Ledger {
       if (staged.payee !== null) this.credit(staged.payee, staged.amount);
       return staged;
     }
-    if (!this.tryDebit(staged.payer, staged.amount)) {
+    if (!this.tryDebit(staged.payer, staged.amount, cashCauseOf(staged.kind))) {
       this.bankrupt(staged.payer, staged.amount);
       return undefined;
     }
@@ -456,13 +468,18 @@ export class Ledger {
     this.world.send(Msg.CashChanged, { player, delta: amount, balance: wallet.cash });
   }
 
-  /** 扣钱：不够时**一分都不扣**并返回 false。 */
-  tryDebit(player: Entity, amount: number): boolean {
+  /** 扣钱：不够时**一分都不扣**并返回 false。`cause` 只标资产置换类支出。 */
+  tryDebit(player: Entity, amount: number, cause?: CashCause): boolean {
     if (amount <= 0) return true;
     const wallet = this.world.get(player, Wallet);
     if (!wallet || wallet.cash < amount) return false;
     wallet.cash -= amount;
-    this.world.send(Msg.CashChanged, { player, delta: -amount, balance: wallet.cash });
+    this.world.send(Msg.CashChanged, {
+      player,
+      delta: -amount,
+      balance: wallet.cash,
+      ...(cause === undefined ? {} : { cause }),
+    });
     return true;
   }
 
@@ -496,7 +513,7 @@ export class Ledger {
   auctionSale(buyer: Entity, land: number, price: number): number | undefined {
     const pid = this.idOf(buyer);
     if (pid === undefined) return undefined;
-    if (!this.tryDebit(buyer, price)) return undefined;
+    if (!this.tryDebit(buyer, price, 'BuyLand')) return undefined;
     const e = this.landEntity(land);
     if (e === undefined) return price;
     const owner = this.world.get(e, Owner);
