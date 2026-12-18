@@ -2,14 +2,14 @@
  "board_name": "fogport",
  "start_cash": 150000,
  "cell_size": 2,
- "grid_cols": 24,
- "grid_rows": 22,
+ "grid_cols": 23,
+ "grid_rows": 23,
  "street_labels": {
-  "eastbank": "东岸街",
   "oldport": "老码头街",
   "clocktower": "钟楼街",
-  "tidebay": "潮汐路",
   "ironbridge": "铁桥路",
+  "tidebay": "潮汐路",
+  "eastbank": "东岸街",
   "cloudstair": "云梯路",
   "southgate": "南屏街",
   "central": "中央街"
@@ -44,31 +44,47 @@
  "loop": [
   {
    "id": 0,
-   "col": 5,
-   "row": 4,
+   "col": 7,
+   "row": 1,
    "type": "bank",
    "name": "雾港银行"
   },
   {
    "id": 1,
-   "col": 6,
-   "row": 4,
+   "col": 8,
+   "row": 1,
    "type": "property",
-   "name": "东岸街1号",
+   "name": "老码头街1号",
    "land_id": 0
   },
   {
    "id": 2,
-   "col": 7,
-   "row": 4,
+   "col": 9,
+   "row": 1,
    "type": "property",
-   "name": "东岸街1号",
-   "land_id": 0
+   "name": "老码头街2号",
+   "land_id": 1
   },
   {
    "id": 3,
-   "col": 8,
-   "row": 4,
+   "col": 10,
+   "row": 1,
+   "type": "property",
+   "name": "老码头街3号",
+   "land_id": 2
+  },
+  {
+   "id": 4,
+   "col": 11,
+   "row": 1,
+   "type": "property",
+   "name": "老码头街4号",
+   "land_id": 3
+  },
+  {
+   "id": 5,
+   "col": 12,
+   "row": 1,
    "type": "coupon",
    "name": "点券箱",
    "data": {
@@ -77,41 +93,9 @@
    }
   },
   {
-   "id": 4,
-   "col": 9,
-   "row": 4,
-   "type": "property",
-   "name": "老码头街1号",
-   "land_id": 1
-  },
-  {
-   "id": 5,
-   "col": 10,
-   "row": 4,
-   "type": "property",
-   "name": "老码头街2号",
-   "land_id": 2
-  },
-  {
    "id": 6,
-   "col": 11,
-   "row": 4,
-   "type": "property",
-   "name": "老码头街3号",
-   "land_id": 3
-  },
-  {
-   "id": 7,
-   "col": 12,
-   "row": 4,
-   "type": "property",
-   "name": "老码头街4号",
-   "land_id": 4
-  },
-  {
-   "id": 8,
    "col": 13,
-   "row": 4,
+   "row": 1,
    "type": "shop",
    "name": "码头百货",
    "data": {
@@ -119,27 +103,48 @@
    }
   },
   {
-   "id": 9,
+   "id": 7,
    "col": 14,
-   "row": 4,
-   "type": "fate",
-   "name": "命运"
+   "row": 1,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 8,
+   "col": 15,
+   "row": 2,
+   "type": "property",
+   "name": "钟楼街1号",
+   "land_id": 4
+  },
+  {
+   "id": 9,
+   "col": 16,
+   "row": 3,
+   "type": "property",
+   "name": "钟楼街2号",
+   "land_id": 5
   },
   {
    "id": 10,
-   "col": 15,
+   "col": 17,
    "row": 4,
-   "type": "coupon",
-   "name": "点券箱",
-   "data": {
-    "coupon": 40,
-    "refresh": 6
-   }
+   "type": "property",
+   "name": "钟楼街3号",
+   "land_id": 6
   },
   {
    "id": 11,
-   "col": 16,
-   "row": 4,
+   "col": 18,
+   "row": 5,
+   "type": "property",
+   "name": "钟楼街4号",
+   "land_id": 7
+  },
+  {
+   "id": 12,
+   "col": 19,
+   "row": 6,
    "type": "company",
    "name": "雾港航运",
    "data": {
@@ -153,173 +158,89 @@
    }
   },
   {
-   "id": 12,
-   "col": 17,
-   "row": 4,
-   "type": "road",
-   "name": "街口"
-  },
-  {
    "id": 13,
-   "col": 17,
-   "row": 5,
-   "type": "property",
-   "name": "钟楼街1号",
-   "land_id": 5
+   "col": 20,
+   "row": 7,
+   "type": "news",
+   "name": "新闻中心"
   },
   {
    "id": 14,
-   "col": 17,
-   "row": 6,
-   "type": "property",
-   "name": "钟楼街2号",
-   "land_id": 6
-  },
-  {
-   "id": 15,
-   "col": 17,
-   "row": 7,
-   "type": "property",
-   "name": "钟楼街3号",
-   "land_id": 7
-  },
-  {
-   "id": 16,
-   "col": 17,
+   "col": 20,
    "row": 8,
    "type": "property",
-   "name": "钟楼街4号",
+   "name": "铁桥路1号",
    "land_id": 8
   },
   {
-   "id": 17,
-   "col": 17,
+   "id": 15,
+   "col": 20,
    "row": 9,
-   "type": "shop",
-   "name": "潮汐百货",
+   "type": "property",
+   "name": "铁桥路2号",
+   "land_id": 8
+  },
+  {
+   "id": 16,
+   "col": 20,
+   "row": 10,
+   "type": "arcade",
+   "name": "雾港游乐场"
+  },
+  {
+   "id": 17,
+   "col": 20,
+   "row": 11,
+   "type": "coupon",
+   "name": "点券箱",
    "data": {
-    "stock": "stock_004"
+    "coupon": 40,
+    "refresh": 6
    }
   },
   {
    "id": 18,
-   "col": 17,
-   "row": 10,
+   "col": 20,
+   "row": 12,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
+   "id": 19,
+   "col": 19,
+   "row": 13,
    "type": "property",
    "name": "潮汐路1号",
    "land_id": 9
   },
   {
-   "id": 19,
-   "col": 17,
-   "row": 11,
+   "id": 20,
+   "col": 18,
+   "row": 14,
    "type": "property",
    "name": "潮汐路2号",
    "land_id": 10
   },
   {
-   "id": 20,
+   "id": 21,
    "col": 17,
-   "row": 12,
+   "row": 15,
    "type": "property",
    "name": "潮汐路3号",
    "land_id": 11
   },
   {
-   "id": 21,
-   "col": 17,
-   "row": 13,
+   "id": 22,
+   "col": 16,
+   "row": 16,
    "type": "property",
    "name": "潮汐路4号",
    "land_id": 12
   },
   {
-   "id": 22,
-   "col": 17,
-   "row": 14,
-   "type": "arcade",
-   "name": "雾港游乐场"
-  },
-  {
    "id": 23,
-   "col": 17,
-   "row": 15,
-   "type": "magic",
-   "name": "魔法屋"
-  },
-  {
-   "id": 24,
-   "col": 17,
-   "row": 16,
-   "type": "road",
-   "name": "街口"
-  },
-  {
-   "id": 25,
-   "col": 16,
-   "row": 16,
-   "type": "property",
-   "name": "铁桥路1号",
-   "land_id": 13
-  },
-  {
-   "id": 26,
    "col": 15,
-   "row": 16,
-   "type": "property",
-   "name": "铁桥路1号",
-   "land_id": 13
-  },
-  {
-   "id": 27,
-   "col": 14,
-   "row": 16,
-   "type": "road",
-   "name": "街口"
-  },
-  {
-   "id": 28,
-   "col": 13,
-   "row": 16,
-   "type": "property",
-   "name": "云梯路1号",
-   "land_id": 14
-  },
-  {
-   "id": 29,
-   "col": 12,
-   "row": 16,
-   "type": "property",
-   "name": "云梯路2号",
-   "land_id": 15
-  },
-  {
-   "id": 30,
-   "col": 11,
-   "row": 16,
-   "type": "property",
-   "name": "云梯路3号",
-   "land_id": 16
-  },
-  {
-   "id": 31,
-   "col": 10,
-   "row": 16,
-   "type": "property",
-   "name": "云梯路4号",
-   "land_id": 17
-  },
-  {
-   "id": 32,
-   "col": 9,
-   "row": 16,
-   "type": "news",
-   "name": "新闻中心"
-  },
-  {
-   "id": 33,
-   "col": 8,
-   "row": 16,
+   "row": 17,
    "type": "coupon",
    "name": "点券箱",
    "data": {
@@ -328,169 +249,82 @@
    }
   },
   {
-   "id": 34,
-   "col": 7,
-   "row": 16,
-   "type": "fate",
-   "name": "命运"
+   "id": 24,
+   "col": 14,
+   "row": 18,
+   "type": "magic",
+   "name": "魔法屋"
   },
   {
-   "id": 35,
-   "col": 6,
-   "row": 16,
-   "type": "lottery",
-   "name": "彩票中心"
-  },
-  {
-   "id": 36,
-   "col": 5,
-   "row": 16,
+   "id": 25,
+   "col": 13,
+   "row": 19,
    "type": "road",
    "name": "街口"
   },
   {
-   "id": 37,
-   "col": 5,
-   "row": 15,
+   "id": 26,
+   "col": 12,
+   "row": 19,
    "type": "property",
-   "name": "南屏街1号",
-   "land_id": 18
+   "name": "东岸街1号",
+   "land_id": 13
   },
   {
-   "id": 38,
-   "col": 5,
-   "row": 14,
+   "id": 27,
+   "col": 11,
+   "row": 19,
    "type": "property",
-   "name": "南屏街2号",
-   "land_id": 19
+   "name": "东岸街2号",
+   "land_id": 13
   },
   {
-   "id": 39,
-   "col": 5,
-   "row": 13,
-   "type": "property",
-   "name": "南屏街3号",
-   "land_id": 20
+   "id": 28,
+   "col": 10,
+   "row": 19,
+   "type": "fate",
+   "name": "命运"
   },
   {
-   "id": 40,
-   "col": 5,
-   "row": 12,
-   "type": "property",
-   "name": "南屏街4号",
-   "land_id": 21
+   "id": 29,
+   "col": 9,
+   "row": 19,
+   "type": "road",
+   "name": "街口"
   },
   {
-   "id": 41,
-   "col": 5,
-   "row": 11,
-   "type": "jail",
-   "name": "看守所",
-   "branch": {
-    "type": "jail",
-    "tiles": [
-     {
-      "col": 6,
-      "row": 11,
-      "type": "road",
-      "name": "探监路"
-     },
-     {
-      "col": 7,
-      "row": 11,
-      "type": "road",
-      "name": "探监路"
-     },
-     {
-      "col": 8,
-      "row": 11,
-      "type": "road",
-      "name": "探监路"
-     },
-     {
-      "col": 9,
-      "row": 11,
-      "type": "road",
-      "name": "探监路"
-     },
-     {
-      "col": 10,
-      "row": 11,
-      "type": "jail",
-      "name": "看守所",
-      "data": {}
-     }
-    ]
-   }
-  },
-  {
-   "id": 42,
-   "col": 5,
-   "row": 10,
-   "type": "property",
-   "name": "中央街1号",
-   "land_id": 22
-  },
-  {
-   "id": 43,
-   "col": 5,
-   "row": 9,
-   "type": "property",
-   "name": "中央街2号",
-   "land_id": 23
-  },
-  {
-   "id": 44,
-   "col": 5,
-   "row": 8,
-   "type": "property",
-   "name": "中央街3号",
-   "land_id": 24
-  },
-  {
-   "id": 45,
-   "col": 5,
-   "row": 7,
-   "type": "property",
-   "name": "中央街4号",
-   "land_id": 25
-  },
-  {
-   "id": 46,
-   "col": 5,
-   "row": 6,
+   "id": 30,
+   "col": 8,
+   "row": 19,
    "type": "hospital",
    "name": "雾港医院",
    "branch": {
     "type": "hospital",
     "tiles": [
      {
-      "col": 6,
-      "row": 6,
+      "col": 8,
+      "row": 18,
       "type": "road",
-      "name": "探病路"
-     },
-     {
-      "col": 7,
-      "row": 6,
-      "type": "road",
-      "name": "探病路"
+      "name": "探病路",
+      "data": {}
      },
      {
       "col": 8,
-      "row": 6,
+      "row": 17,
       "type": "road",
-      "name": "探病路"
+      "name": "探病路",
+      "data": {}
      },
      {
-      "col": 9,
-      "row": 6,
+      "col": 8,
+      "row": 16,
       "type": "road",
-      "name": "探病路"
+      "name": "探病路",
+      "data": {}
      },
      {
-      "col": 10,
-      "row": 6,
+      "col": 8,
+      "row": 15,
       "type": "hospital",
       "name": "雾港医院",
       "data": {}
@@ -499,9 +333,41 @@
    }
   },
   {
-   "id": 47,
+   "id": 31,
+   "col": 7,
+   "row": 18,
+   "type": "property",
+   "name": "云梯路1号",
+   "land_id": 14
+  },
+  {
+   "id": 32,
+   "col": 6,
+   "row": 17,
+   "type": "property",
+   "name": "云梯路2号",
+   "land_id": 15
+  },
+  {
+   "id": 33,
    "col": 5,
-   "row": 5,
+   "row": 16,
+   "type": "property",
+   "name": "云梯路3号",
+   "land_id": 16
+  },
+  {
+   "id": 34,
+   "col": 4,
+   "row": 15,
+   "type": "property",
+   "name": "云梯路4号",
+   "land_id": 17
+  },
+  {
+   "id": 35,
+   "col": 3,
+   "row": 14,
    "type": "company",
    "name": "雾港地产",
    "data": {
@@ -513,13 +379,414 @@
      }
     }
    }
+  },
+  {
+   "id": 36,
+   "col": 2,
+   "row": 13,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 37,
+   "col": 2,
+   "row": 12,
+   "type": "property",
+   "name": "南屏街1号",
+   "land_id": 18
+  },
+  {
+   "id": 38,
+   "col": 2,
+   "row": 11,
+   "type": "property",
+   "name": "南屏街2号",
+   "land_id": 19
+  },
+  {
+   "id": 39,
+   "col": 2,
+   "row": 10,
+   "type": "property",
+   "name": "南屏街3号",
+   "land_id": 20
+  },
+  {
+   "id": 40,
+   "col": 2,
+   "row": 9,
+   "type": "property",
+   "name": "南屏街4号",
+   "land_id": 21
+  },
+  {
+   "id": 41,
+   "col": 2,
+   "row": 8,
+   "type": "jail",
+   "name": "看守所",
+   "branch": {
+    "type": "jail",
+    "tiles": [
+     {
+      "col": 3,
+      "row": 8,
+      "type": "road",
+      "name": "探监路",
+      "data": {}
+     },
+     {
+      "col": 4,
+      "row": 8,
+      "type": "road",
+      "name": "探监路",
+      "data": {}
+     },
+     {
+      "col": 5,
+      "row": 8,
+      "type": "road",
+      "name": "探监路",
+      "data": {}
+     },
+     {
+      "col": 6,
+      "row": 8,
+      "type": "jail",
+      "name": "看守所",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "id": 42,
+   "col": 2,
+   "row": 7,
+   "type": "shop",
+   "name": "潮汐百货",
+   "data": {
+    "stock": "stock_004"
+   }
+  },
+  {
+   "id": 43,
+   "col": 2,
+   "row": 6,
+   "type": "lottery",
+   "name": "彩票中心"
+  },
+  {
+   "id": 44,
+   "col": 3,
+   "row": 5,
+   "type": "property",
+   "name": "中央街1号",
+   "land_id": 22
+  },
+  {
+   "id": 45,
+   "col": 4,
+   "row": 4,
+   "type": "property",
+   "name": "中央街2号",
+   "land_id": 23
+  },
+  {
+   "id": 46,
+   "col": 5,
+   "row": 3,
+   "type": "property",
+   "name": "中央街3号",
+   "land_id": 24
+  },
+  {
+   "id": 47,
+   "col": 6,
+   "row": 2,
+   "type": "property",
+   "name": "中央街4号",
+   "land_id": 25
   }
  ],
  "lands": [
   {
    "id": 0,
-   "col": 6,
+   "col": 8,
+   "row": 0,
+   "size": 1,
+   "name": "老码头街1号",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 7000,
+   "rent": [
+    280,
+    840,
+    1960,
+    3920,
+    6720,
+    11200
+   ],
+   "upgrade_cost": 3500
+  },
+  {
+   "id": 1,
+   "col": 9,
+   "row": 0,
+   "size": 1,
+   "name": "老码头街2号",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 7000,
+   "rent": [
+    280,
+    840,
+    1960,
+    3920,
+    6720,
+    11200
+   ],
+   "upgrade_cost": 3500
+  },
+  {
+   "id": 2,
+   "col": 10,
+   "row": 0,
+   "size": 1,
+   "name": "老码头街3号",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 7000,
+   "rent": [
+    280,
+    840,
+    1960,
+    3920,
+    6720,
+    11200
+   ],
+   "upgrade_cost": 3500
+  },
+  {
+   "id": 3,
+   "col": 11,
+   "row": 0,
+   "size": 1,
+   "name": "老码头街4号",
+   "owner": null,
+   "level": 0,
+   "group": "oldport",
+   "land_type": "residential",
+   "price": 7000,
+   "rent": [
+    280,
+    840,
+    1960,
+    3920,
+    6720,
+    11200
+   ],
+   "upgrade_cost": 3500
+  },
+  {
+   "id": 4,
+   "col": 16,
    "row": 2,
+   "size": 1,
+   "name": "钟楼街1号",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 5,
+   "col": 17,
+   "row": 3,
+   "size": 1,
+   "name": "钟楼街2号",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 6,
+   "col": 18,
+   "row": 4,
+   "size": 1,
+   "name": "钟楼街3号",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 7,
+   "col": 19,
+   "row": 5,
+   "size": 1,
+   "name": "钟楼街4号",
+   "owner": null,
+   "level": 0,
+   "group": "clocktower",
+   "land_type": "residential",
+   "price": 9000,
+   "rent": [
+    360,
+    1080,
+    2520,
+    5040,
+    8640,
+    14400
+   ],
+   "upgrade_cost": 4500
+  },
+  {
+   "id": 8,
+   "col": 21,
+   "row": 8,
+   "size": 2,
+   "name": "铁桥路1号",
+   "owner": null,
+   "level": 0,
+   "group": "ironbridge",
+   "land_type": "commercial",
+   "price": 17000,
+   "rent": [
+    680,
+    2040,
+    4760,
+    9520,
+    16320,
+    27200
+   ],
+   "upgrade_cost": 8500
+  },
+  {
+   "id": 9,
+   "col": 20,
+   "row": 13,
+   "size": 1,
+   "name": "潮汐路1号",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 8000,
+   "rent": [
+    320,
+    960,
+    2240,
+    4480,
+    7680,
+    12800
+   ],
+   "upgrade_cost": 4000
+  },
+  {
+   "id": 10,
+   "col": 19,
+   "row": 14,
+   "size": 1,
+   "name": "潮汐路2号",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 8000,
+   "rent": [
+    320,
+    960,
+    2240,
+    4480,
+    7680,
+    12800
+   ],
+   "upgrade_cost": 4000
+  },
+  {
+   "id": 11,
+   "col": 18,
+   "row": 15,
+   "size": 1,
+   "name": "潮汐路3号",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 8000,
+   "rent": [
+    320,
+    960,
+    2240,
+    4480,
+    7680,
+    12800
+   ],
+   "upgrade_cost": 4000
+  },
+  {
+   "id": 12,
+   "col": 17,
+   "row": 16,
+   "size": 1,
+   "name": "潮汐路4号",
+   "owner": null,
+   "level": 0,
+   "group": "tidebay",
+   "land_type": "residential",
+   "price": 8000,
+   "rent": [
+    320,
+    960,
+    2240,
+    4480,
+    7680,
+    12800
+   ],
+   "upgrade_cost": 4000
+  },
+  {
+   "id": 13,
+   "col": 11,
+   "row": 20,
    "size": 2,
    "name": "东岸街1号",
    "owner": null,
@@ -552,282 +819,9 @@
    }
   },
   {
-   "id": 1,
-   "col": 9,
-   "row": 3,
-   "size": 1,
-   "name": "老码头街1号",
-   "owner": null,
-   "level": 0,
-   "group": "oldport",
-   "land_type": "residential",
-   "price": 7000,
-   "rent": [
-    280,
-    840,
-    1960,
-    3920,
-    6720,
-    11200
-   ],
-   "upgrade_cost": 3500
-  },
-  {
-   "id": 2,
-   "col": 10,
-   "row": 3,
-   "size": 1,
-   "name": "老码头街2号",
-   "owner": null,
-   "level": 0,
-   "group": "oldport",
-   "land_type": "residential",
-   "price": 7000,
-   "rent": [
-    280,
-    840,
-    1960,
-    3920,
-    6720,
-    11200
-   ],
-   "upgrade_cost": 3500
-  },
-  {
-   "id": 3,
-   "col": 11,
-   "row": 3,
-   "size": 1,
-   "name": "老码头街3号",
-   "owner": null,
-   "level": 0,
-   "group": "oldport",
-   "land_type": "residential",
-   "price": 7000,
-   "rent": [
-    280,
-    840,
-    1960,
-    3920,
-    6720,
-    11200
-   ],
-   "upgrade_cost": 3500
-  },
-  {
-   "id": 4,
-   "col": 12,
-   "row": 3,
-   "size": 1,
-   "name": "老码头街4号",
-   "owner": null,
-   "level": 0,
-   "group": "oldport",
-   "land_type": "residential",
-   "price": 7000,
-   "rent": [
-    280,
-    840,
-    1960,
-    3920,
-    6720,
-    11200
-   ],
-   "upgrade_cost": 3500
-  },
-  {
-   "id": 5,
-   "col": 18,
-   "row": 5,
-   "size": 1,
-   "name": "钟楼街1号",
-   "owner": null,
-   "level": 0,
-   "group": "clocktower",
-   "land_type": "residential",
-   "price": 9000,
-   "rent": [
-    360,
-    1080,
-    2520,
-    5040,
-    8640,
-    14400
-   ],
-   "upgrade_cost": 4500
-  },
-  {
-   "id": 6,
-   "col": 18,
-   "row": 6,
-   "size": 1,
-   "name": "钟楼街2号",
-   "owner": null,
-   "level": 0,
-   "group": "clocktower",
-   "land_type": "residential",
-   "price": 9000,
-   "rent": [
-    360,
-    1080,
-    2520,
-    5040,
-    8640,
-    14400
-   ],
-   "upgrade_cost": 4500
-  },
-  {
-   "id": 7,
-   "col": 18,
-   "row": 7,
-   "size": 1,
-   "name": "钟楼街3号",
-   "owner": null,
-   "level": 0,
-   "group": "clocktower",
-   "land_type": "residential",
-   "price": 9000,
-   "rent": [
-    360,
-    1080,
-    2520,
-    5040,
-    8640,
-    14400
-   ],
-   "upgrade_cost": 4500
-  },
-  {
-   "id": 8,
-   "col": 18,
-   "row": 8,
-   "size": 1,
-   "name": "钟楼街4号",
-   "owner": null,
-   "level": 0,
-   "group": "clocktower",
-   "land_type": "residential",
-   "price": 9000,
-   "rent": [
-    360,
-    1080,
-    2520,
-    5040,
-    8640,
-    14400
-   ],
-   "upgrade_cost": 4500
-  },
-  {
-   "id": 9,
-   "col": 18,
-   "row": 10,
-   "size": 1,
-   "name": "潮汐路1号",
-   "owner": null,
-   "level": 0,
-   "group": "tidebay",
-   "land_type": "residential",
-   "price": 8000,
-   "rent": [
-    320,
-    960,
-    2240,
-    4480,
-    7680,
-    12800
-   ],
-   "upgrade_cost": 4000
-  },
-  {
-   "id": 10,
-   "col": 18,
-   "row": 11,
-   "size": 1,
-   "name": "潮汐路2号",
-   "owner": null,
-   "level": 0,
-   "group": "tidebay",
-   "land_type": "residential",
-   "price": 8000,
-   "rent": [
-    320,
-    960,
-    2240,
-    4480,
-    7680,
-    12800
-   ],
-   "upgrade_cost": 4000
-  },
-  {
-   "id": 11,
-   "col": 18,
-   "row": 12,
-   "size": 1,
-   "name": "潮汐路3号",
-   "owner": null,
-   "level": 0,
-   "group": "tidebay",
-   "land_type": "residential",
-   "price": 8000,
-   "rent": [
-    320,
-    960,
-    2240,
-    4480,
-    7680,
-    12800
-   ],
-   "upgrade_cost": 4000
-  },
-  {
-   "id": 12,
-   "col": 18,
-   "row": 13,
-   "size": 1,
-   "name": "潮汐路4号",
-   "owner": null,
-   "level": 0,
-   "group": "tidebay",
-   "land_type": "residential",
-   "price": 8000,
-   "rent": [
-    320,
-    960,
-    2240,
-    4480,
-    7680,
-    12800
-   ],
-   "upgrade_cost": 4000
-  },
-  {
-   "id": 13,
-   "col": 15,
-   "row": 17,
-   "size": 2,
-   "name": "铁桥路1号",
-   "owner": null,
-   "level": 0,
-   "group": "ironbridge",
-   "land_type": "commercial",
-   "price": 17000,
-   "rent": [
-    680,
-    2040,
-    4760,
-    9520,
-    16320,
-    27200
-   ],
-   "upgrade_cost": 8500
-  },
-  {
    "id": 14,
-   "col": 13,
-   "row": 17,
+   "col": 6,
+   "row": 18,
    "size": 1,
    "name": "云梯路1号",
    "owner": null,
@@ -847,7 +841,7 @@
   },
   {
    "id": 15,
-   "col": 12,
+   "col": 5,
    "row": 17,
    "size": 1,
    "name": "云梯路2号",
@@ -868,8 +862,8 @@
   },
   {
    "id": 16,
-   "col": 11,
-   "row": 17,
+   "col": 4,
+   "row": 16,
    "size": 1,
    "name": "云梯路3号",
    "owner": null,
@@ -889,8 +883,8 @@
   },
   {
    "id": 17,
-   "col": 10,
-   "row": 17,
+   "col": 3,
+   "row": 15,
    "size": 1,
    "name": "云梯路4号",
    "owner": null,
@@ -910,8 +904,8 @@
   },
   {
    "id": 18,
-   "col": 4,
-   "row": 15,
+   "col": 1,
+   "row": 12,
    "size": 1,
    "name": "南屏街1号",
    "owner": null,
@@ -931,8 +925,8 @@
   },
   {
    "id": 19,
-   "col": 4,
-   "row": 14,
+   "col": 1,
+   "row": 11,
    "size": 1,
    "name": "南屏街2号",
    "owner": null,
@@ -952,8 +946,8 @@
   },
   {
    "id": 20,
-   "col": 4,
-   "row": 13,
+   "col": 1,
+   "row": 10,
    "size": 1,
    "name": "南屏街3号",
    "owner": null,
@@ -973,8 +967,8 @@
   },
   {
    "id": 21,
-   "col": 4,
-   "row": 12,
+   "col": 1,
+   "row": 9,
    "size": 1,
    "name": "南屏街4号",
    "owner": null,
@@ -994,8 +988,8 @@
   },
   {
    "id": 22,
-   "col": 4,
-   "row": 10,
+   "col": 2,
+   "row": 5,
    "size": 1,
    "name": "中央街1号",
    "owner": null,
@@ -1015,8 +1009,8 @@
   },
   {
    "id": 23,
-   "col": 4,
-   "row": 9,
+   "col": 3,
+   "row": 4,
    "size": 1,
    "name": "中央街2号",
    "owner": null,
@@ -1037,7 +1031,7 @@
   {
    "id": 24,
    "col": 4,
-   "row": 8,
+   "row": 3,
    "size": 1,
    "name": "中央街3号",
    "owner": null,
@@ -1057,8 +1051,8 @@
   },
   {
    "id": 25,
-   "col": 4,
-   "row": 7,
+   "col": 5,
+   "row": 2,
    "size": 1,
    "name": "中央街4号",
    "owner": null,
