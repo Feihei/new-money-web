@@ -135,7 +135,7 @@ describe('公司真账', () => {
     const g = makeGame();
     const w = g.app.world;
     const p = landAt(g, COMPANY_STEP_TILE, 5);
-    expect(cashOf(g, p)).toBe(20_000 - 600);
+    expect(cashOf(g, p)).toBe(10_000 - 600);
     const page = w.res(CompanyLedgers).find('stock_001');
     expect(page?.net()).toBe(600);
     expect(page?.entries.map((e) => [e.amount, e.why])).toEqual([[600, '服务费']]);
@@ -235,8 +235,8 @@ describe('分红日', () => {
       [p0, -10, -400],
       [p1, -10, -400],
     ]);
-    expect(cashOf(g, p0)).toBe(19_900);
-    expect(cashOf(g, p1)).toBe(19_700);
+    expect(cashOf(g, p0)).toBe(9_900);
+    expect(cashOf(g, p1)).toBe(9_700);
   });
 
   it('亏损摊到付不起的人：现金清零、当场破产，凭据照发', () => {
@@ -255,7 +255,7 @@ describe('分红日', () => {
     expect(g.ev.of(Msg.PlayerBankrupt).map((m) => [m.player, m.unpaid])).toEqual([[p0, 100]]);
     expect(w.has(p0, StockHoldings)).toBe(true);
     // 破产者不再参与同一次分红
-    expect(cashOf(g, p1)).toBe(19_700);
+    expect(cashOf(g, p1)).toBe(9_700);
   });
 });
 
@@ -350,7 +350,7 @@ describe('日产建设 · 远程加盖', () => {
     const p = landAt(g, COMPANY_BUILD_TILE);
 
     expect(g.ev.of(Msg.ServiceCharged)).toEqual([]);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
     expect(g.ev.of(Msg.RemoteBuildOffered)).toEqual([{ player: p, label: '日产建设' }]);
     expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
 
@@ -369,13 +369,13 @@ describe('日产建设 · 远程加盖', () => {
 
     requestRemote(g, p, 0);
     expect(levelOf(g, 0)).toBe(1);
-    expect(cashOf(g, p)).toBe(20_000 - 800);
+    expect(cashOf(g, p)).toBe(10_000 - 800);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p, land: 0, newLevel: 1 }]);
 
     // 单块自己的地也能继续加盖到 2 层
     requestRemote(g, p, 0);
     expect(levelOf(g, 0)).toBe(2);
-    expect(cashOf(g, p)).toBe(20_000 - 1600);
+    expect(cashOf(g, p)).toBe(10_000 - 1600);
     expect(g.ev.of(Msg.LandUpgraded).length).toBe(2);
     expect(g.app.world.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
   });
@@ -389,7 +389,7 @@ describe('日产建设 · 远程加盖', () => {
 
     requestRemote(g, p0, 3);
     expect(levelOf(g, 3)).toBe(0);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([]);
   });
 
@@ -405,7 +405,7 @@ describe('日产建设 · 远程加盖', () => {
 
     requestRemote(g, p, 0);
     expect(levelOf(g, 0)).toBe(2);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
 
     requestRemote(g, p, 1);
     expect(levelOf(g, 1)).toBe(2);
@@ -421,6 +421,6 @@ describe('日产建设 · 远程加盖', () => {
     requestRemote(g, p, 0);
     expect(levelOf(g, 0)).toBe(5);
     expect(g.ev.of(Msg.LandUpgraded).filter((m) => m.land === 0).length).toBe(3);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
   });
 });

@@ -139,7 +139,7 @@ describe('点券格落格结算', () => {
       { player: p0, delta: COUPON_AMOUNT, balance: COUPON_AMOUNT },
     ]);
     expect(g.ev.of(Msg.CashChanged)).toEqual([]);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
   });
 
   it('同一回合再踩一次什么都发不出', () => {

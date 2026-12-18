@@ -564,7 +564,7 @@ export function createSetup(
   options.appendChild(boardGroup);
 
   const cashGroup = el('div', 'setup-group');
-  cashGroup.appendChild(el('div', 'field-label', '初始资金'));
+  cashGroup.appendChild(el('div', 'field-label', '初始资金（现金/存款各半）'));
   const cashRow = el('div', 'count-row');
   const cashButtons = START_CASH_OPTIONS.map((value) => {
     const btn = el('button', 'count-option', `${value / 10_000} 万`);

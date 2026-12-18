@@ -134,6 +134,7 @@ describe('付费建设', () => {
     const p = g.order.current()!;
     const owner = g.players[1]!;
     const ledger = w.res(Ledger);
+    w.get(owner, Wallet)!.cash += 500_000;
 
     expect(ledger.buy(p, RESIDENTIAL_LAND)).toBeDefined();
     expect(ledger.buildProbe(p, RESIDENTIAL_LAND, 'mall')).toEqual({ deny: 'NotCommercial' });
@@ -170,6 +171,7 @@ describe('设施升级', () => {
     const w = g.app.world;
     const owner = g.players[1]!;
     const ledger = w.res(Ledger);
+    w.get(owner, Wallet)!.cash += 100_000;
     expect(ledger.buy(owner, EMPTY_LAND)).toBeDefined();
     expect(ledger.build(owner, EMPTY_LAND, 'mall')).toBeDefined();
     for (let level = 2; level <= 5; level++) {
@@ -234,6 +236,7 @@ describe('天使免费选型', () => {
     const w = g.app.world;
     const p = g.order.current()!;
     const ledger = w.res(Ledger);
+    w.get(p, Wallet)!.cash += 20_000;
     expect(ledger.buy(p, EMPTY_LAND)).toBeDefined();
     expect(ledger.build(p, EMPTY_LAND, 'mall')).toBeDefined();
     attach(w, p, 'Angel', 0);

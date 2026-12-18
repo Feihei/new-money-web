@@ -166,6 +166,25 @@ describe('卡面数据', () => {
     ]);
   });
 
+  it('命运所得税按现金 5%，均贫/均富卡面配套且校验干净', () => {
+    const fate = loadFate();
+    expect(fate.find('fate_003')!.effects).toEqual([{ action: 'levy', basis: 'cash', percent: 5 }]);
+    const items = CardSet.fromJson(readJson('cards/item_cards.json'));
+    expect(items.validate()).toEqual([]);
+    expect(items.find('item_split')!.effects).toEqual([{ action: 'share_cash', scope: 'pair' }]);
+    expect(items.find('item_share')!.effects).toEqual([{ action: 'share_cash', scope: 'all' }]);
+    expect(items.find('item_split')!.costPoints).toBe(200);
+    expect(items.find('item_share')!.costPoints).toBe(200);
+  });
+
+  it('命运所得税实际扣手上现金的 5%', () => {
+    const g = makeGame(new CardSet([loadFate().find('fate_003')!]));
+    step(g);
+    const p = land(g, FATE_TILE);
+    step(g, 2);
+    expect(g.app.world.get(p, Wallet)!.cash).toBe(9_500);
+  });
+
   it('不认识的动词与去处当场报错', () => {
     expect(() => CardSet.fromJson([{ id: 'x', type: 'fate', title: 't', desc: 'd', effects: [{ action: 'teleport' }] }])).toThrow();
     expect(() =>
@@ -216,15 +235,15 @@ describe('命运格落格', () => {
     const add = makeGame(new CardSet([card('win', [{ action: 'add_cash', amount: 4000 }])]));
     step(add);
     const p0 = land(add, FATE_TILE);
-    expect(add.app.world.get(p0, Wallet)!.cash).toBe(24_000);
-    expect(add.ev.of(Msg.CashChanged)).toEqual([{ player: p0, delta: 4_000, balance: 24_000 }]);
+    expect(add.app.world.get(p0, Wallet)!.cash).toBe(14_000);
+    expect(add.ev.of(Msg.CashChanged)).toEqual([{ player: p0, delta: 4_000, balance: 14_000 }]);
     answer(add);
 
     const tax = makeGame(new CardSet([card('tax', [{ action: 'deduct_cash', amount: 5000 }])]));
     step(tax);
     const p1 = land(tax, FATE_TILE);
-    expect(tax.app.world.get(p1, Wallet)!.cash).toBe(15_000);
-    expect(tax.ev.of(Msg.CashChanged)).toEqual([{ player: p1, delta: -5_000, balance: 15_000 }]);
+    expect(tax.app.world.get(p1, Wallet)!.cash).toBe(5_000);
+    expect(tax.ev.of(Msg.CashChanged)).toEqual([{ player: p1, delta: -5_000, balance: 5_000 }]);
   });
 
   it('扣不起当场破产，卡面照样挂出来', () => {

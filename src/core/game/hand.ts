@@ -114,6 +114,8 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'summon_god',
   'banish_god',
   'auction',
+  'levy',
+  'share_cash',
 ]);
 
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */

@@ -91,6 +91,12 @@ export interface CardDamage {
   area: LandArea;
 }
 
+/** 均贫/均富：把手上现金合在一起平分；`pair` 只算出牌人与目标，`all` 算全场在场玩家。 */
+export interface CardShareCash {
+  action: 'share_cash';
+  scope: 'pair' | 'all';
+}
+
 /** 穷尽表：新增一条动词必须在这里表态（解析、校验、出牌三处都会红）。 */
 export type CardEffect =
   | CardAddCash
@@ -107,7 +113,8 @@ export type CardEffect =
   | CardLevy
   | CardRelease
   | CardSuspend
-  | CardDamage;
+  | CardDamage
+  | CardShareCash;
 
 /** 卡上的效果打在谁头上：`self` 是不带目标的卡。 */
 export type CardTarget = 'self' | 'player' | 'anybody' | 'land' | 'unowned_land';
@@ -146,6 +153,7 @@ interface RawEffect {
   percent?: number;
   what?: string;
   depth?: unknown;
+  scope?: string;
 }
 
 interface RawCardDef {
@@ -290,6 +298,11 @@ function effectOfRaw(raw: RawEffect): CardEffect {
       return { action: 'suspend', what: institutionName(raw.what), days: raw.days ?? 0 };
     case 'damage':
       return { action: 'damage', depth: depthOf(raw.depth), area: areaOf(raw.area, undefined) };
+    case 'share_cash':
+      if (raw.scope !== 'pair' && raw.scope !== 'all') {
+        throw new Error(`卡面 share_cash 的 scope 不认识：${String(raw.scope)}`);
+      }
+      return { action: 'share_cash', scope: raw.scope };
     default:
       throw new Error(`卡面动作不认识：${String(raw.action)}`);
   }
@@ -375,6 +388,14 @@ export class CardSet {
             break;
           case 'damage':
             if (c.target !== 'land') errs.push(`卡 ${c.id} 的 damage 要求 target=land`);
+            break;
+          case 'share_cash':
+            if (e.scope === 'pair' && c.target !== 'player') {
+              errs.push(`卡 ${c.id} 的 share_cash(pair) 要求 target=player`);
+            }
+            if (e.scope === 'all' && c.target !== 'self') {
+              errs.push(`卡 ${c.id} 的 share_cash(all) 要求 target=self`);
+            }
             break;
           case 'reverse':
           case 'auction':

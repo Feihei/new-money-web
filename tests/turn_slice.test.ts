@@ -288,7 +288,7 @@ describe('落地流程', () => {
     step(g);
 
     expect(g.ev.of(Msg.LandBought)).toEqual([{ player: p0, land: 0, price: 1500 }]);
-    expect(w.get(p0, Wallet)!.cash).toBe(18_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_500);
     expect(w.get(landEntity(g, 0), Owner)!.id).toBe(0);
 
     // 回合收尾再走一格 → 物价指数必须还是 1（买地是中性交易）
@@ -305,7 +305,7 @@ describe('落地流程', () => {
     w.send(Msg.DecisionChosen, { player: p0, action: 'Decline' });
     step(g);
     expect(g.ev.of(Msg.LandBought)).toEqual([]);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
     expect(w.get(landEntity(g, 0), Owner)!.id).toBeNull();
   });
 
@@ -323,8 +323,8 @@ describe('落地流程', () => {
     step(g); // 回答收据
 
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 120 }]);
-    expect(w.get(p1, Wallet)!.cash).toBe(19_880);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_120);
+    expect(w.get(p1, Wallet)!.cash).toBe(9_880);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_120);
     expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'RentNotice', land: 0, paid: 120 });
 
     w.send(Msg.DecisionChosen, { player: p1, action: 'Acknowledge' });
@@ -361,7 +361,7 @@ describe('落地流程', () => {
     step(g);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
     expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(1);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_200);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_200);
 
     // 只有这一块地、没有整街垄断，也能继续把同一块升到 2 层
     g.app.world.get(p0, TokenPosition)!.tile = 1;
@@ -372,7 +372,7 @@ describe('落地流程', () => {
     step(g);
     expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(2);
     expect(g.ev.of(Msg.LandUpgraded).length).toBe(2);
-    expect(w.get(p0, Wallet)!.cash).toBe(18_400);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_400);
   });
 
   it('住宅未垄断：单块自己的地也能报价并加盖', () => {
@@ -390,7 +390,7 @@ describe('落地流程', () => {
     expect(g.ev.of(Msg.UpgradeBlocked)).toEqual([]);
     expect(g.ev.of(Msg.LandUpgraded)).toEqual([{ player: p0, land: 0, newLevel: 1 }]);
     expect(w.get(landEntity(g, 0), BuildingLevel)!.level).toBe(1);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_200);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_200);
   });
 
   it('抵押的住宅不报价，但发 UpgradeBlocked 说清原因', () => {
@@ -483,7 +483,7 @@ describe('自动跑局', () => {
       deltas.set(c.player, (deltas.get(c.player) ?? 0) + c.delta);
     }
     for (const p of g.players) {
-      expect(w.get(p, Wallet)!.cash).toBe(20_000 + (deltas.get(p) ?? 0));
+      expect(w.get(p, Wallet)!.cash).toBe(10_000 + (deltas.get(p) ?? 0));
     }
 
     // 「中性」不是「必须等于 1」：事件费付给公司（外部对手方）会从全场资产里带走一截，

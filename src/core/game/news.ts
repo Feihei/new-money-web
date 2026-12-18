@@ -166,6 +166,7 @@ export class NewsSet {
           case 'reverse':
           case 'summon_god':
           case 'banish_god':
+          case 'share_cash':
             break;
           default: {
             const never: never = e;
@@ -208,6 +209,7 @@ export function familyOf(effect: CardEffect): Family {
     case 'move_cap':
     case 'summon_god':
     case 'banish_god':
+    case 'share_cash':
       return 'People';
     case 'land_status':
     case 'damage':
@@ -244,6 +246,9 @@ export function mismatch(scope: NewsScope, effect: CardEffect): string | undefin
     if (scope.kind === 'Institution' && scope.what === effect.what) return undefined;
     if (scope.kind === 'Institution') return '它停的那一家与作用域点的那一家不是同一家机构';
     return '它改的是一家机构的规矩，而这一条的作用域没点机构';
+  }
+  if (effect.action === 'share_cash') {
+    return '均贫/均富是道具卡效果，要由出牌人参与结算，不能作为新闻';
   }
   switch (scope.kind) {
     case 'Everyone':
@@ -311,6 +316,7 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
     case 'summon_god':
     case 'banish_god':
     case 'suspend':
+    case 'share_cash':
       return undefined;
     default: {
       const never: never = effect;
@@ -339,6 +345,7 @@ export function onlyPublic(effect: CardEffect): boolean {
     case 'summon_god':
     case 'banish_god':
     case 'suspend':
+    case 'share_cash':
       return false;
     default: {
       const never: never = effect;

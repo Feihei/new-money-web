@@ -281,6 +281,8 @@ export function spawnPlayers(
   startCash: number,
   ringLen: number,
 ): Entity[] {
+  // 4 代口径：初始资金现金、存款各占一半
+  const cash = Math.floor(startCash / 2);
   const out: Entity[] = [];
   setup.players.forEach((p, i) => {
     const e = world.spawn(
@@ -288,9 +290,9 @@ export function spawnPlayers(
       new PlayerName(p.name),
       new PlayerColor(p.color),
       new Walker(),
-      new Wallet(startCash),
+      new Wallet(cash),
       new Points(0),
-      new BankBalance(),
+      new BankBalance(startCash - cash),
       new StockHoldings(),
       new TokenPosition(rng.pickStart(0, Math.max(0, ringLen - 1))),
       new Heading(rng.pickHeading()),

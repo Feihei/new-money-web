@@ -197,9 +197,9 @@ describe('拍卖台：一场', () => {
 
     expect(auctionOf(g).lot).toBeNull();
     expect(ownerOf(g, 0)).toBe(playerId(g, p1));
-    expect(cashOf(g, p1)).toBe(20_000 - 1_800);
-    expect(cashOf(g, p0)).toBe(20_000 + 1_800);
-    expect(cashOf(g, p2)).toBe(20_000);
+    expect(cashOf(g, p1)).toBe(10_000 - 1_800);
+    expect(cashOf(g, p0)).toBe(10_000 + 1_800);
+    expect(cashOf(g, p2)).toBe(10_000);
 
     const won = g.app.world.messages.read(Msg.AuctionWon, 0)[0][0];
     expect(won).toMatchObject({ player: p1, land: 0, price: 1_800, by: p0 });
@@ -222,7 +222,7 @@ describe('拍卖台：一场', () => {
     expect(auctionOf(g).lot).toBeNull();
     expect(ownerOf(g, 0)).toBe(playerId(g, p1));
     expect(cashOf(g, p1)).toBe(0);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     const failed = g.app.world.messages.read(Msg.AuctionFailed, 0)[0];
     expect(failed).toHaveLength(1);
   });
@@ -239,7 +239,7 @@ describe('拍卖台：一场', () => {
 
     expect(auctionOf(g).lot).toBeNull();
     expect(ownerOf(g, 0)).toBe(playerId(g, p1));
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     const failed = g.app.world.messages.read(Msg.AuctionFailed, 0)[0];
     expect(failed).toHaveLength(1);
     // 拍卖卡是掷骰前打的：散了场他还要接着走

@@ -466,6 +466,7 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
         case 'suspend':
         case 'summon_god':
         case 'banish_god':
+        case 'share_cash':
           return null;
         default: {
           const never: never = e;
@@ -609,6 +610,21 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
     case 'levy':
       // 在 `affairOf` 里已经截成账，走不到这里
       return;
+    case 'share_cash': {
+      const founder = job.gavel.kind === 'Card' ? job.gavel.founder : undefined;
+      if (founder === undefined) return;
+      if (effect.scope === 'pair') {
+        const target = job.victim;
+        if (target === founder) return;
+        ledger.shareCashPair(founder, target);
+        job.landedOn = target;
+      } else {
+        ledger.shareCashAll(ledger.solvent().map(([p]) => p));
+        job.landedOn = founder;
+      }
+      job.effected = true;
+      return;
+    }
     case 'release': {
       const held = w.get(job.victim, Detention);
       if (!held || held.place !== effect.place) return;

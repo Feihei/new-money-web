@@ -315,7 +315,10 @@ describe('筛人', () => {
     // 名单顺序 = `solvent()` 的顺序（生成序 = 回合序）
     const order = ledgerOf(g).solvent().map(([e]) => e);
     const [a, b, c] = order;
-    for (const e of order) w.get(e, Wallet)!.cash = 0;
+    for (const e of order) {
+      w.get(e, Wallet)!.cash = 0;
+      w.get(e, BankBalance)!.deposit = 0;
+    }
     expect(filterTargets(w, 'TopCash', p0!)).toEqual([a]); // 全是 0：先出现的那位
     w.get(a!, Wallet)!.cash = 9000;
     w.get(b!, Wallet)!.cash = 9000;

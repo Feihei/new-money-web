@@ -316,8 +316,8 @@ describe('路过行为', () => {
 
     const rent = w.res(Ledger).rentOf(1);
     expect(rent).toBeGreaterThan(0);
-    expect(cash(g, owner)).toBe(20_000);
-    expect(cash(g, spyBoss)).toBe(20_000 + rent);
+    expect(cash(g, owner)).toBe(10_000);
+    expect(cash(g, spyBoss)).toBe(10_000 + rent);
     const reroute = msgs(w, Msg.RentRerouted).at(-1)!;
     expect(reroute.employer).toBe(spyBoss);
     expect(reroute.amount).toBe(rent);

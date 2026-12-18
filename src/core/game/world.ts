@@ -57,7 +57,7 @@ import {
   WalkHalt,
 } from './occupancy';
 import { setPhase, TurnPhase } from './phase';
-import { defaultSetup, spawnPlayers, type GameSetup } from './player';
+import { defaultSetup, BankBalance, spawnPlayers, type GameSetup } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { Ledger } from './settle';
@@ -186,6 +186,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   const order = new TurnOrder(players.slice());
   world.setRes(order);
   const session = new GameSession(config.seed, epoch);
+  // 初始存款已经在库里：储备从它起算，取款/融资才有真金可动
+  session.bankVault = players.reduce((sum, p) => sum + (world.get(p, BankBalance)?.deposit ?? 0), 0);
   world.setRes(session);
   world.setRes(new Landing());
   world.setRes(new PendingDecision());

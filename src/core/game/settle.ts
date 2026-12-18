@@ -672,6 +672,55 @@ export class Ledger {
     return 0;
   }
 
+  /** 存款账户扣款（买股票走这里）：不够时一分不扣并返回 `false`。 */
+  tryDebitDeposit(player: Entity, amount: number): boolean {
+    if (amount <= 0) return true;
+    const bank = this.world.get(player, BankBalance);
+    if (!bank || bank.deposit < amount) return false;
+    bank.deposit -= amount;
+    return true;
+  }
+
+  /** 存款账户入账（卖股票走这里）。 */
+  creditDeposit(player: Entity, amount: number): void {
+    if (amount <= 0) return;
+    const bank = this.world.get(player, BankBalance);
+    if (!bank) return;
+    bank.deposit += amount;
+  }
+
+  /** 把现金直接写成 `target`，只发一笔差额 `CashChanged`（均贫/均富共用）。 */
+  private setCash(player: Entity, target: number): void {
+    const wallet = this.world.get(player, Wallet);
+    if (!wallet) return;
+    const delta = target - wallet.cash;
+    if (delta === 0) return;
+    wallet.cash = target;
+    this.world.send(Msg.CashChanged, { player, delta, balance: wallet.cash });
+  }
+
+  /** 均贫：两人手上现金合在一起平分，奇数余数归发起者；存款与股票不动。 */
+  shareCashPair(caster: Entity, target: Entity): void {
+    if (caster === target) return;
+    const total = this.balance(caster) + this.balance(target);
+    const half = Math.floor(total / 2);
+    this.setCash(caster, total - half);
+    this.setCash(target, half);
+  }
+
+  /** 均富：名单里的玩家们把手上现金合在一起平分，余数按名单顺序一人一元。 */
+  shareCashAll(players: readonly Entity[]): void {
+    if (players.length === 0) return;
+    const total = players.reduce((sum, p) => sum + this.balance(p), 0);
+    const base = Math.floor(total / players.length);
+    let rest = total - base * players.length;
+    for (const p of players) {
+      const extra = rest > 0 ? 1 : 0;
+      if (rest > 0) rest -= 1;
+      this.setCash(p, base + extra);
+    }
+  }
+
   /** 存款：现金 → 余额；非法额或现金不足 → `false`，两边都不动。 */
   deposit(player: Entity, amount: number): boolean {
     const moved = depositPlan(amount, this.balance(player));

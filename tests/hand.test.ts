@@ -182,7 +182,7 @@ describe('真效果', () => {
       [p0, p1, 'item_frame'],
     ]);
     expect(handOf(g, p0).holds('item_frame')).toBe(false);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
   });
 
   it('陷害卡不能打自己、也不能不带目标：卡留在手里', () => {
@@ -259,6 +259,62 @@ describe('真效果', () => {
     expect(w.get(p1, MoveCap)!.turnsLeft).toBe(5);
   });
 
+  it('查税卡：指定对手按手上现金的 5% 缴所得税，卡被扣下', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const { p0, p1 } = atWaitRoll(g);
+    gainCard(w, p0, 'item_tax');
+
+    play(g, p1, 'item_tax', { kind: 'Player', player: p0 });
+    expect(handOf(g, p0).holds('item_tax')).toBe(true);
+
+    play(g, p0, 'item_tax', { kind: 'Player', player: p1 });
+    expect(cashOf(g, p1)).toBe(9_500);
+    expect(cashOf(g, p0)).toBe(10_000);
+    expect(handOf(g, p0).holds('item_tax')).toBe(false);
+  });
+
+  it('均贫卡：与指定对手平分手上现金，余数归出牌人，存款不动', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const { p0, p1 } = atWaitRoll(g);
+    const ledger = w.res(Ledger);
+    gainCard(w, p0, 'item_split');
+    play(g, p0, 'item_split', { kind: 'Player', player: p0 });
+    expect(cashOf(g, p0)).toBe(10_000);
+    expect(handOf(g, p0).holds('item_split')).toBe(true);
+
+    ledger.credit(p1, 5_001); // 10000 + 5001 = 15001，总和 25001
+    const before0 = ledger.bankOf(p0).deposit;
+    const before1 = ledger.bankOf(p1).deposit;
+    play(g, p0, 'item_split', { kind: 'Player', player: p1 });
+
+    expect(cashOf(g, p0)).toBe(12_501);
+    expect(cashOf(g, p1)).toBe(12_500);
+    expect(ledger.bankOf(p0).deposit).toBe(before0);
+    expect(ledger.bankOf(p1).deposit).toBe(before1);
+    expect(handOf(g, p0).holds('item_split')).toBe(false);
+  });
+
+  it('均富卡：不用指定目标，全场平分手上现金，余数按行动顺序', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const { p0, p1 } = atWaitRoll(g);
+    const ledger = w.res(Ledger);
+    gainCard(w, p0, 'item_share');
+    ledger.tryDebit(p0, 6_001); // p0 3999、p1 10000，总和 13999
+
+    const before0 = ledger.bankOf(p0).deposit;
+    const before1 = ledger.bankOf(p1).deposit;
+    play(g, p0, 'item_share', null);
+
+    expect(cashOf(g, p0)).toBe(7_000);
+    expect(cashOf(g, p1)).toBe(6_999);
+    expect(ledger.bankOf(p0).deposit).toBe(before0);
+    expect(ledger.bankOf(p1).deposit).toBe(before1);
+    expect(handOf(g, p0).holds('item_share')).toBe(false);
+  });
+
   it('购地卡：不必走到那一格，按市价买下无主地', () => {
     const g = makeGame();
     const w = g.app.world;
@@ -268,7 +324,7 @@ describe('真效果', () => {
     play(g, p0, 'item_grab', { kind: 'Land', land: 0 });
 
     expect(w.res(Ledger).view(0)?.owner).toBe(w.res(Ledger).idOf(p0));
-    expect(cashOf(g, p0)).toBe(20_000 - 1_500);
+    expect(cashOf(g, p0)).toBe(10_000 - 1_500);
     expect(g.ev.of(Msg.LandBought)).toEqual([{ player: p0, land: 0, price: 1_500 }]);
     expect(g.ev.of(Msg.CardPlayed).map((m) => [m.player, m.victim])).toEqual([[p0, p0]]);
     expect(handOf(g, p0).holds('item_grab')).toBe(false);
@@ -285,7 +341,7 @@ describe('真效果', () => {
 
     expect(playDeny(w, p0, 'item_grab', { kind: 'Land', land: 0 })).toBe('BadAim');
     expect(handOf(g, p0).holds('item_grab')).toBe(true);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     expect(g.ev.of(Msg.LandBought)).toEqual([]);
   });
 });

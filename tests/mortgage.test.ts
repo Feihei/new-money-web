@@ -137,7 +137,7 @@ describe('柜台办抵押', () => {
     const p0 = g.order.current()!;
     const ledger = w.res(Ledger);
     expect(ledger.buy(p0, LAND)).toBe(1500);
-    expect(w.get(p0, Wallet)!.cash).toBe(18_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_500);
 
     landOnBank(g);
     expect(w.res(PendingDecision).active()?.[1].kind).toBe('BankTeller');
@@ -145,7 +145,7 @@ describe('柜台办抵押', () => {
     w.send(Msg.MortgageRequested, { player: p0, land: LAND, op: 'Take' });
     step(g);
     expect(ledger.mortgagePrincipal(LAND)).toBe(750);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_250);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_250);
     expect(ledger.redeemCostOf(LAND)).toBe(825);
     expect(g.ev.of(Msg.MortgageDone)).toEqual([
       { player: p0, op: 'Take', land: LAND, amount: 750 },
@@ -154,7 +154,7 @@ describe('柜台办抵押', () => {
     w.send(Msg.MortgageRequested, { player: p0, land: LAND, op: 'Redeem' });
     step(g);
     expect(ledger.mortgagePrincipal(LAND)).toBeUndefined();
-    expect(w.get(p0, Wallet)!.cash).toBe(19_250 - 825);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_250 - 825);
     expect(g.ev.of(Msg.MortgageDone).length).toBe(2);
   });
 
@@ -170,7 +170,7 @@ describe('柜台办抵押', () => {
     w.send(Msg.MortgageRequested, { player: p0, land: LAND, op: 'Take' });
     step(g);
 
-    expect(w.get(p0, Wallet)!.cash).toBe(19_250);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_250);
     expect(g.ev.of(Msg.MortgageDone).length).toBe(1);
   });
 
@@ -184,7 +184,7 @@ describe('柜台办抵押', () => {
     w.send(Msg.MortgageRequested, { player: p0, land: LAND, op: 'Take' });
     step(g);
 
-    expect(w.get(p0, Wallet)!.cash).toBe(18_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_500);
     expect(w.res(Ledger).mortgagePrincipal(LAND)).toBeUndefined();
     expect(g.ev.of(Msg.MortgageDone)).toEqual([]);
   });

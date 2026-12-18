@@ -110,12 +110,12 @@ function openLottery(g: Game): Entity {
 
 describe('买券判据', () => {
   it('放行与顺序：窗口 → 号码 → 自持 → 被占 → 现金', () => {
-    expect(buyAllowed(true, 7, 36, false, false, 20_000, 1_000)).toBeUndefined();
+    expect(buyAllowed(true, 7, 36, false, false, 10_000, 1_000)).toBeUndefined();
     expect(buyAllowed(false, 0, 36, true, true, 0, 1_000)).toBe('NoCounter');
-    expect(buyAllowed(true, 0, 36, false, false, 20_000, 1_000)).toBe('BadNumber');
-    expect(buyAllowed(true, 37, 36, false, false, 20_000, 1_000)).toBe('BadNumber');
-    expect(buyAllowed(true, 7, 36, true, false, 20_000, 1_000)).toBe('AlreadyHeld');
-    expect(buyAllowed(true, 7, 36, false, true, 20_000, 1_000)).toBe('Taken');
+    expect(buyAllowed(true, 0, 36, false, false, 10_000, 1_000)).toBe('BadNumber');
+    expect(buyAllowed(true, 37, 36, false, false, 10_000, 1_000)).toBe('BadNumber');
+    expect(buyAllowed(true, 7, 36, true, false, 10_000, 1_000)).toBe('AlreadyHeld');
+    expect(buyAllowed(true, 7, 36, false, true, 10_000, 1_000)).toBe('Taken');
     expect(buyAllowed(true, 7, 36, false, false, 999, 1_000)).toBe('TooBroke');
   });
 
@@ -162,17 +162,17 @@ describe('彩票中心窗口', () => {
 
     w.send(Msg.BuyTicketRequested, { player: p0, number: 7 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_000);
     expect(w.res(Jackpot).pot).toBe(1_000);
     expect(w.get(p0, LotteryTickets)!.holds(7)).toBe(true);
     expect(g.ev.of(Msg.LotteryBought)).toEqual([{ player: p0, number: 7, price: 1_000 }]);
     expect(g.ev.of(Msg.JackpotChanged)).toEqual([{ delta: 1_000, balance: 1_000, why: 'Ticket' }]);
     // 买券是玩家自己掏钱：这 1000 元走 `CashChanged`；池子自己的涨落只发 `JackpotChanged`
-    expect(g.ev.of(Msg.CashChanged)).toEqual([{ player: p0, delta: -1_000, balance: 19_000 }]);
+    expect(g.ev.of(Msg.CashChanged)).toEqual([{ player: p0, delta: -1_000, balance: 9_000 }]);
 
     w.send(Msg.BuyTicketRequested, { player: p0, number: 7 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_000);
     expect(g.ev.of(Msg.LotteryBought).length).toBe(1);
   });
 
@@ -186,14 +186,14 @@ describe('彩票中心窗口', () => {
     w.send(Msg.BuyTicketRequested, { player: p0, number: 3 });
     w.send(Msg.BuyTicketRequested, { player: p0, number: 4 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(18_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_000);
     expect(w.res(Jackpot).pot).toBe(2_000);
     expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3, 4]);
 
     w.send(Msg.BuyTicketRequested, { player: p0, number: 5 });
     w.send(Msg.BuyTicketRequested, { player: p0, number: 37 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(18_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(8_000);
     expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3, 4]);
   });
 
@@ -205,7 +205,7 @@ describe('彩票中心窗口', () => {
 
     w.send(Msg.BuyTicketRequested, { player: p0, number: 7 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
     expect(w.res(Jackpot).pot).toBe(0);
     expect(g.ev.of(Msg.LotteryBought)).toEqual([]);
 
@@ -238,7 +238,7 @@ describe('开奖与结息', () => {
     g.ev.collect();
     const drawn = g.ev.of(Msg.LotteryDrawn);
     expect(drawn).toEqual([{ number: expected, winner: p0, pot: 3_000 }]);
-    expect(w.get(p0, Wallet)!.cash).toBe(23_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(13_000);
     expect(w.res(Jackpot).pot).toBe(0);
     expect(w.res(Jackpot).lastDraw).toBe(expected);
     expect(w.get(p0, LotteryTickets)!.numbers).toEqual([]);
@@ -315,6 +315,6 @@ describe('开奖与结息', () => {
     expect(dateOf(w.res(MarketClock).tick, g.session.epoch).toString()).toBe('2048-01-15');
     expect(g.ev.of(Msg.LotteryDrawn)).toEqual([{ number: expected, winner: p0, pot: 2_000 }]);
     expect(w.res(Jackpot).pot).toBe(0);
-    expect(w.get(p0, Wallet)!.cash).toBe(22_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(12_000);
   });
 });

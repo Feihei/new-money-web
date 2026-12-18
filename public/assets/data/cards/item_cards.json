@@ -106,6 +106,32 @@
     "effects": [{ "action": "auction" }]
   },
   {
+    "id": "item_tax",
+    "type": "item",
+    "title": "查税卡",
+    "desc": "指定一名对手，按他手上现金的 5% 征收所得税",
+    "cost_points": 30,
+    "target": "player",
+    "effects": [{ "action": "levy", "basis": "cash", "percent": 5 }]
+  },
+  {
+    "id": "item_split",
+    "type": "item",
+    "title": "均贫卡",
+    "desc": "指定一名对手，把你们两人手上的现金合在一起平分（奇数余数归出牌人；存款与股票不动）",
+    "cost_points": 200,
+    "target": "player",
+    "effects": [{ "action": "share_cash", "scope": "pair" }]
+  },
+  {
+    "id": "item_share",
+    "type": "item",
+    "title": "均富卡",
+    "desc": "不用指定目标：全场在场玩家把手上的现金合在一起平分（余数按行动顺序一人一元；存款与股票不动）",
+    "cost_points": 200,
+    "effects": [{ "action": "share_cash", "scope": "all" }]
+  },
+  {
     "id": "item_shift",
     "type": "item",
     "title": "嫁祸卡",

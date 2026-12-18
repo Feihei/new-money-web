@@ -112,7 +112,7 @@ export const marketTickOnTurnEndSystem: SysFn = (w) => {
   payDividends(w, w.res(Ledger), session, rules);
 };
 
-/** 成交：改持仓 + 走现金的唯一出口 + 发 `StockTraded`。返回 `[实成交股数, 成交价]`。 */
+/** 成交：改持仓 + 走存款账户 + 发 `StockTraded`。返回 `[实成交股数, 成交价]`。 */
 export function marketTrade(
   w: World,
   ledger: Ledger,
@@ -124,14 +124,15 @@ export function marketTrade(
   const price = priceOf(w, stock);
   if (price === undefined) return undefined;
   const owned = ledger.holdingsOf(player).find(([id]) => id === stock)?.[1] ?? 0;
-  const plan = side === 'Buy' ? buyPlan(price, ledger.balance(player), shares) : sellPlan(price, owned, shares);
+  const deposit = ledger.bankOf(player).deposit;
+  const plan = side === 'Buy' ? buyPlan(price, deposit, shares) : sellPlan(price, owned, shares);
   if (!plan) return undefined;
-  const [filled, cash] = plan;
+  const [filled, amount] = plan;
   if (side === 'Buy') {
-    if (!ledger.tryDebit(player, cash)) return undefined;
+    if (!ledger.tryDebitDeposit(player, amount)) return undefined;
     ledger.setHoldings(player, stock, owned + filled);
   } else {
-    ledger.credit(player, cash);
+    ledger.creditDeposit(player, amount);
     ledger.setHoldings(player, stock, owned - filled);
   }
   w.send(Msg.StockTraded, { player, stock, shares: filled, price, side });

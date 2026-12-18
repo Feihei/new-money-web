@@ -268,6 +268,16 @@ describe('ATM 资格', () => {
 });
 
 describe('银行柜台', () => {
+  it('初始资金现金、存款对半分，银行储备从初始存款起算', () => {
+    const g = makeGame(3n);
+    const w = g.app.world;
+    for (const p of g.players) {
+      expect(w.get(p, Wallet)!.cash).toBe(10_000);
+      expect(w.get(p, BankBalance)!.deposit).toBe(10_000);
+    }
+    expect(w.res(GameSession).bankVault).toBe(20_000);
+  });
+
   it('踩到银行格开柜台，存/取/借/还各走对那一列', () => {
     const g = makeGame(3n);
     const w = g.app.world;
@@ -278,11 +288,11 @@ describe('银行柜台', () => {
     w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 1_000 });
     step(g);
     expect(g.ev.of(Msg.BankOpDone)).toEqual([]);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
 
     forceLanding(g, p0, 8);
     expect(w.res(PendingDecision).active()).toEqual([p0, { kind: 'BankTeller' }]);
-    expect(g.ev.of(Msg.BankVisited)).toEqual([{ player: p0, deposit: 0, loan: 0 }]);
+    expect(g.ev.of(Msg.BankVisited)).toEqual([{ player: p0, deposit: 10_000, loan: 0 }]);
     expect(phase(w)).toBe('Landed');
 
     // 借的额度来自名下地块：徐家汇 3800 × 2.0 = 7600
@@ -290,37 +300,37 @@ describe('银行柜台', () => {
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 5_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(15_000);
-    expect(w.get(p0, BankBalance)!.deposit).toBe(5_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(5_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(15_000);
     expect(g.ev.of(Msg.BankOpDone).at(-1)).toEqual({ player: p0, op: 'Deposit', amount: 5_000 });
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Withdraw', amount: 2_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(17_000);
-    expect(w.get(p0, BankBalance)!.deposit).toBe(3_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(7_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(13_000);
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 7_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(24_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(14_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
 
     // 超限：累计负债 8000 > 7600 —— 静默拒绝，一分不动
     w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(24_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(14_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
     expect(g.ev.of(Msg.BankOpDone).length).toBe(3);
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 3_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(21_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(11_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(4_000);
 
     // 柜台只认被挂着的那一位
     w.send(Msg.BankOpRequested, { player: p1, op: 'Deposit', amount: 1_000 });
     step(g);
-    expect(w.get(p1, Wallet)!.cash).toBe(20_000);
-    expect(w.get(p1, BankBalance)!.deposit).toBe(0);
+    expect(w.get(p1, Wallet)!.cash).toBe(10_000);
+    expect(w.get(p1, BankBalance)!.deposit).toBe(10_000);
 
     w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
     step(g);
@@ -338,12 +348,12 @@ describe('银行柜台', () => {
     w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 5_000 });
     step(g);
     expect(w.get(p0, BankBalance)!.loan).toBe(0);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_500);
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
     step(g);
     expect(w.get(p0, BankBalance)!.loan).toBe(0);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_500);
   });
 
   it('月末结息进余额与负债，不走现金', () => {
@@ -378,12 +388,15 @@ describe('证券交易', () => {
     expect(g.ev.of(Msg.StockTraded)).toEqual([
       { player: p0, stock: 'stock_001', shares: 10, price: 80, side: 'Buy' },
     ]);
-    expect(w.get(p0, Wallet)!.cash).toBe(19_200);
+    // 买股走存款：现金不动，存款扣 800
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(9_200);
     expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(10);
 
     w.send(Msg.StockTradeRequested, { player: p1, stock: 'stock_001', side: 'Buy', shares: 10 });
     step(g);
-    expect(w.get(p1, Wallet)!.cash).toBe(20_000);
+    expect(w.get(p1, Wallet)!.cash).toBe(10_000);
+    expect(w.get(p1, BankBalance)!.deposit).toBe(10_000);
     expect(w.get(p1, StockHoldings)!.get('stock_001')).toBe(0);
     expect(g.ev.of(Msg.StockTraded).length).toBe(1);
 
@@ -396,7 +409,9 @@ describe('证券交易', () => {
       price: 80,
       side: 'Sell',
     });
-    expect(w.get(p0, Wallet)!.cash).toBe(19_520);
+    // 卖股所得也进存款
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(9_520);
     expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(6);
 
     w.send(Msg.RequestRoll, { player: p0, dice: 0 });
@@ -429,9 +444,10 @@ describe('证券交易', () => {
 
     // 同一张休市表不挡银行：元旦也一样能存
     forceLanding(g, p0, 8);
+    const depositBefore = w.get(p0, BankBalance)!.deposit;
     w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 1_000 });
     step(g);
-    expect(w.get(p0, BankBalance)!.deposit).toBe(1_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(depositBefore + 1_000);
   });
 
   it('每回合结束推一次行情，价格始终在区间内', () => {
@@ -467,8 +483,8 @@ describe('证券交易', () => {
     const cash = w.messages.read(Msg.CashChanged, 0)[0];
     const expected = dividendPerShare(priceOf(w, 'stock_001')!, w.res(GameRules)) * 10;
     expect(expected).toBeGreaterThan(0);
-    expect(cash).toEqual([{ player: p0, delta: expected, balance: 20_000 + expected }]);
-    expect(w.get(p0, Wallet)!.cash).toBe(20_000 + expected);
+    expect(cash).toEqual([{ player: p0, delta: expected, balance: 10_000 + expected }]);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000 + expected);
 
     marketTickOnTurnEndSystem(w, rt);
     expect(w.messages.read(Msg.CashChanged, 0)[0].length).toBe(1);
@@ -499,5 +515,41 @@ describe('证券交易', () => {
     expect(ledger.deposit(p0, 1_000)).toBe(true);
     expect(ledger.totalAssets()).toBe(43_800);
     expect(w.res(GameSession).turnCount).toBe(0);
+  });
+});
+
+describe('均贫与均富', () => {
+  it('均贫：两人现金合并平分，余数归发起人，存款不动', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const [p0, p1] = g.players as [Entity, Entity];
+    const ledger = w.res(Ledger);
+    w.get(p0, Wallet)!.cash = 10_000;
+    w.get(p1, Wallet)!.cash = 15_001;
+    const before0 = ledger.bankOf(p0).deposit;
+    const before1 = ledger.bankOf(p1).deposit;
+
+    ledger.shareCashPair(p0, p1);
+
+    expect(ledger.balance(p0)).toBe(12_501);
+    expect(ledger.balance(p1)).toBe(12_500);
+    expect(ledger.bankOf(p0).deposit).toBe(before0);
+    expect(ledger.bankOf(p1).deposit).toBe(before1);
+  });
+
+  it('均富：全场现金平分，余数按名单序一人一元，总额守恒', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const [p0, p1] = g.players as [Entity, Entity];
+    const extra = w.spawn(new Wallet(4));
+    const ledger = w.res(Ledger);
+    w.get(p0, Wallet)!.cash = 1_000;
+    w.get(p1, Wallet)!.cash = 2_000;
+
+    ledger.shareCashAll([p0, p1, extra]);
+
+    expect([ledger.balance(p0), ledger.balance(p1), ledger.balance(extra)]).toEqual([1_002, 1_001, 1_001]);
+    expect(ledger.bankOf(p0).deposit).toBe(10_000);
+    expect(ledger.bankOf(p1).deposit).toBe(10_000);
   });
 });

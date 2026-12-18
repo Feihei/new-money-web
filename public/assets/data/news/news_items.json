@@ -51,9 +51,9 @@
 	{
 		"id": "news_008",
 		"title": "所得税申报",
-		"desc": "每个在场玩家按手上现金的 10% 缴所得税",
+		"desc": "每个在场玩家按手上现金的 5% 缴所得税",
 		"scope": "everyone",
-		"effects": [{"action": "levy", "basis": "cash", "percent": 10}]
+		"effects": [{"action": "levy", "basis": "cash", "percent": 5}]
 	},
 	{
 		"id": "news_009",

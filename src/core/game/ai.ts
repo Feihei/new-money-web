@@ -216,6 +216,7 @@ export class AiErrands {
 
 export type TellerMove =
   | { kind: 'Idle' }
+  | { kind: 'Withdraw'; amount: number }
   | { kind: 'Borrow'; amount: number }
   | { kind: 'Repay'; amount: number }
   | { kind: 'Mortgage'; land: number }
@@ -314,6 +315,7 @@ type CardUse =
   | { kind: 'Stay' }
   | { kind: 'Slow'; turns: number }
   | { kind: 'Turn' }
+  | { kind: 'Share'; scope: 'pair' | 'all' }
   | { kind: 'NotYet' };
 
 /** 卡面效果 → AI 认的那几路。**穷尽**：新增一种效果时编译器在这里响。 */
@@ -342,6 +344,8 @@ export function cardUse(effect: CardEffect): CardUse {
       return { kind: 'Slow', turns: Math.max(1, effect.turns) };
     case 'reverse':
       return { kind: 'Turn' };
+    case 'share_cash':
+      return { kind: 'Share', scope: effect.scope };
     case 'add_cash':
     case 'deduct_cash':
     case 'auction':
@@ -716,6 +720,11 @@ class AiHand {
     const me = this.ledger.idOf(subject);
     if (me === undefined) return table;
 
+    // 现金见底先把自己的存款取出来：开局对半分后存款不再是死钱
+    const cashFloor = Math.max(this.keep(subject, profile), Math.floor(this.rules.startCash / 2));
+    const topUp = Math.min(bank.deposit, cashFloor - cash);
+    if (topUp > 0) table.add(1, { kind: 'Teller', move: { kind: 'Withdraw', amount: topUp } });
+
     // 缺钱：只在这一档性格肯动身家时借/押
     const gap = Math.max(target - cash, 0);
     if (gap > 0 && profile.debt >= LIQUIDIZE) {
@@ -995,6 +1004,11 @@ class AiHand {
         return this.slowAims(subject, use.turns);
       case 'Turn':
         return this.turnAims(subject);
+      case 'Share': {
+        // 均贫/均富是逆风翻盘牌：手里现金低于 2000×物价指数才考虑出手
+        if (this.ledger.balance(subject) >= scale(this.rules.bigMoneyFloor, this.session.priceIndex)) return [];
+        return use.scope === 'pair' ? this.pairShareAims(subject, profile) : this.allShareAims(subject);
+      }
       case 'NotYet':
         return [];
       default: {
@@ -1052,6 +1066,26 @@ class AiHand {
   /** 停留卡：把自己挪到收得到钱的那一格。TS 没有商业建设窗口，所以这里恒为空。 */
   private stayAims(_subject: Entity, _profile: AiProfile): [number, CardAim][] {
     return [];
+  }
+
+  /** 均贫卡：只挑手上现金比自己多的对手，分数按平分后能多拿多少算。 */
+  private pairShareAims(subject: Entity, profile: AiProfile): [number, CardAim][] {
+    const mine = this.ledger.balance(subject);
+    const out: [number, CardAim][] = [];
+    for (const foe of this.foes(subject)) {
+      const gain = Math.floor((this.ledger.balance(foe) - mine) / 2);
+      if (gain > 0) out.push([gain * Math.max(1, profile.harm), { kind: 'Player', player: foe }]);
+    }
+    return out;
+  }
+
+  /** 均富卡：不指定目标，只有全场平摊后自己现金变多才值得打。 */
+  private allShareAims(subject: Entity): [number, CardAim][] {
+    const alive = this.ledger.solvent().map(([p]) => p);
+    if (alive.length < 2) return [];
+    const total = alive.reduce((sum, p) => sum + this.ledger.balance(p), 0);
+    const gain = Math.floor(total / alive.length) - this.ledger.balance(subject);
+    return gain > 0 ? [[gain, null]] : [];
   }
 
   /** 乌龟卡：自己少走几步，把后面那一段值钱的路让出来。 */
@@ -1123,16 +1157,17 @@ class AiHand {
     return table;
   }
 
-  /** 回合前理财：补水位卖一只，闲钱多且没地可买时买一只跌下去的。 */
+  /** 回合前理财：补水位卖一只，闲钱多且没地可买时买一只跌下去的（买股走存款）。 */
   treasury(subject: Entity, profile: AiProfile): TradeMove | null {
     if (!this.marketOpen()) return null;
     const cash = this.ledger.balance(subject);
+    const deposit = this.ledger.bankOf(subject).deposit;
     const target = this.target(subject, profile);
     if (cash < target) {
       if (profile.debt < LIQUIDIZE) return null;
       return this.sellPlan(subject, target - cash);
     }
-    const spare = cash - target - this.reserve(subject);
+    const spare = deposit - this.reserve(subject);
     if (spare > 0 && profile.stock >= STOCK_APPETITE && !this.landLeft()) return this.buyPlan(spare);
     return null;
   }
@@ -1263,6 +1298,9 @@ class AiHand {
         switch (mv.move.kind) {
           case 'Idle':
             w.send(Msg.DecisionChosen, { player: subject, action: 'Acknowledge' });
+            break;
+          case 'Withdraw':
+            w.send(Msg.BankOpRequested, { player: subject, op: 'Withdraw', amount: mv.move.amount });
             break;
           case 'Borrow':
             w.send(Msg.BankOpRequested, { player: subject, op: 'Borrow', amount: mv.move.amount });

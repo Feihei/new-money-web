@@ -216,7 +216,7 @@ describe('新闻池：加载期校验', () => {
       { action: 'deduct_cash', amount: 100 },
       { action: 'detain', place: 'Jail', turns: 3 },
       { action: 'release', place: 'Hospital' },
-      { action: 'levy', basis: 'cash', percent: 10 },
+      { action: 'levy', basis: 'cash', percent: 5 },
       { action: 'land_status', status: 'price_hike', days: 5, area: 'street' },
       { action: 'damage', depth: { kind: 'Clear', seize: true }, area: { nearby: 1 } },
       { action: 'buy_land' },
@@ -314,8 +314,8 @@ describe('新闻：人档', () => {
     const g = makeGame();
     const [p0, p1] = g.players as [Entity, Entity];
     fire(g, p0, 'news_001');
-    expect(cash(g, p0)).toBe(21_500);
-    expect(cash(g, p1)).toBe(21_500);
+    expect(cash(g, p0)).toBe(11_500);
+    expect(cash(g, p1)).toBe(11_500);
     // 「播」那一处写 lastNews：下一格抽签要躲开这一条
     expect(g.app.world.res(GameSession).lastNews).toBe(0);
     const fired = lastFired(g);
@@ -341,7 +341,7 @@ describe('新闻：人档', () => {
     const [p0, p1, p2, p3] = g.players as [Entity, Entity, Entity, Entity];
     for (const p of [p1, p2, p3]) ledgerOf(g).bankrupt(p, 0);
     fire(g, p0, 'news_003');
-    expect(cash(g, p0)).toBe(20_000);
+    expect(cash(g, p0)).toBe(10_000);
     const fired = lastFired(g);
     if (fired.news.audience.kind === 'People') expect(fired.news.audience.players).toEqual([]);
   });
@@ -353,14 +353,14 @@ describe('新闻：人档', () => {
     own(g, 1, ledgerOf(g).idOf(p1)!);
     own(g, 2, ledgerOf(g).idOf(p2)!);
     fire(g, p0, 'news_009');
-    expect(cash(g, p1)).toBe(23_000);
-    expect(cash(g, p2)).toBe(20_000);
-    expect(cash(g, p0)).toBe(20_000);
+    expect(cash(g, p1)).toBe(13_000);
+    expect(cash(g, p2)).toBe(10_000);
+    expect(cash(g, p0)).toBe(10_000);
 
     const empty = makeGame();
     const [q0] = empty.players as [Entity];
     fire(empty, q0, 'news_009');
-    expect(cash(empty, q0)).toBe(20_000);
+    expect(cash(empty, q0)).toBe(10_000);
   });
 
   it('豪雨只按住步行的人；堵塞只按住开车的人', () => {
@@ -466,6 +466,16 @@ describe('新闻：地档', () => {
     const before2 = cash(g2, q1);
     fire(g2, q0, 'news_007');
     expect(before2 - cash(g2, q1)).toBe(Math.floor((base2 * 5) / 100));
+  });
+
+  it('所得税按手上现金的 5% 收，存款不动', () => {
+    const g = makeGame();
+    const [p0, p1] = g.players as [Entity, Entity];
+    const beforeCash = cash(g, p1);
+    const beforeDeposit = ledgerOf(g).bankOf(p1).deposit;
+    fire(g, p0, 'news_008');
+    expect(beforeCash - cash(g, p1)).toBe(Math.floor((beforeCash * 5) / 100));
+    expect(ledgerOf(g).bankOf(p1).deposit).toBe(beforeDeposit);
   });
 
   it('公有地拍卖只挂无主的地，有主的不在名单上', () => {

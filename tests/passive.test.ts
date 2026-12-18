@@ -261,8 +261,8 @@ describe('免费卡', () => {
     answer(g, p1, { kind: 'Use' });
 
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 0 }]);
-    expect(cashOf(g, p1)).toBe(20_000);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p1)).toBe(10_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     expect(w.res(PendingDecision).active()).toEqual([p1, { kind: 'RentNotice', land: 0, paid: 0 }]);
     expect(g.ev.of(Msg.PassiveUsed)).toEqual([
       expect.objectContaining({ player: p1, event: 'Rent', saved: 120 }),
@@ -280,7 +280,7 @@ describe('免费卡', () => {
 
     expect(w.res(PassiveGate).asking()).toBeUndefined();
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 120 }]);
-    expect(cashOf(g, p1)).toBe(19_880);
+    expect(cashOf(g, p1)).toBe(9_880);
     expect(w.get(p1, Hand)!.holds('item_free')).toBe(true);
   });
 
@@ -291,8 +291,8 @@ describe('免费卡', () => {
 
     expect(w.res(PassiveGate).asking()).toBeUndefined();
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p1, owner: p0, land: 0, amount: 120 }]);
-    expect(cashOf(g, p1)).toBe(19_880);
-    expect(cashOf(g, p0)).toBe(20_120);
+    expect(cashOf(g, p1)).toBe(9_880);
+    expect(cashOf(g, p0)).toBe(10_120);
   });
 });
 
@@ -311,9 +311,9 @@ describe('嫁祸卡', () => {
       expect.objectContaining({ player: p1, event: 'Rent', movedTo: p2, saved: 120 }),
     ]);
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p2, owner: p0, land: 0, amount: 120 }]);
-    expect(cashOf(g, p1)).toBe(20_000);
-    expect(cashOf(g, p2!)).toBe(19_880);
-    expect(cashOf(g, p0)).toBe(20_120);
+    expect(cashOf(g, p1)).toBe(10_000);
+    expect(cashOf(g, p2!)).toBe(9_880);
+    expect(cashOf(g, p0)).toBe(10_120);
     expect(w.get(p1, Hand)!.holds('item_shift')).toBe(false);
 
     w.send(Msg.DecisionChosen, { player: p1, action: 'Acknowledge' });
@@ -340,6 +340,6 @@ describe('嫁祸卡', () => {
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p2, owner: p0, land: 0, amount: 0 }]);
     expect(w.get(p2!, Hand)!.holds('item_free')).toBe(false);
     expect(w.get(p2!, Hand)!.holds('item_shift')).toBe(true);
-    expect(cashOf(g, p2!)).toBe(20_000);
+    expect(cashOf(g, p2!)).toBe(10_000);
   });
 });

@@ -660,6 +660,9 @@ describe('钱链与上身一次性效果（P6b①）', () => {
     for (const c of cases) {
       const g = makeGame();
       const [p0, p1] = g.players;
+      // 这条测的是神明对同一笔租的修正链，把双方现金钉回 20000 让算式可复现
+      setCashOf(g, p0!, 20_000);
+      setCashOf(g, p1!, 20_000);
       if (c.god) attach(g.app.world, p0!, c.god, 0);
       const done = ledgerOf(g).settle(new Charge({ kind: 'Rent', land: 0 }, p0!, p1!, 5000));
       expect(done?.amount, `${c.god ?? '没有神'}`).toBe(c.owner - 20_000);
@@ -673,13 +676,13 @@ describe('钱链与上身一次性效果（P6b①）', () => {
     const { player } = landOn(g, 'BigRich');
     const owner = g.players.find((p) => p !== player)!;
     expect(g.app.world.get(player, Possession)!.god).toBe('BigRich');
-    const gift = cashOf(g, player) - 20_000;
+    const gift = cashOf(g, player) - 10_000;
     expect(gift).toBeGreaterThanOrEqual(1_000);
     expect(gift).toBeLessThanOrEqual(9_999);
     expect(rentQuote(g, player)).toBe(0);
     const done = ledgerOf(g).settle(new Charge({ kind: 'Rent', land: 0 }, player, owner, 5000));
     expect(done?.amount).toBe(0);
-    expect(cashOf(g, owner)).toBe(20_000);
+    expect(cashOf(g, owner)).toBe(10_000);
     expect(g.ev.of(Msg.GodDeed)).toEqual([{ player, god: 'BigRich', cash: gift, cards: [] }]);
   });
 
@@ -687,10 +690,10 @@ describe('钱链与上身一次性效果（P6b①）', () => {
     const g = makeGame();
     const { player } = landOn(g, 'SmallRich');
     const victim = g.players.find((p) => p !== player)!;
-    const gained = cashOf(g, player) - 20_000;
+    const gained = cashOf(g, player) - 10_000;
     expect(gained).toBeGreaterThanOrEqual(100);
     expect(gained).toBeLessThanOrEqual(999);
-    expect(20_000 - cashOf(g, victim)).toBe(gained);
+    expect(10_000 - cashOf(g, victim)).toBe(gained);
     expect(g.app.world.get(player, Possession)!.god).toBe('SmallRich');
   });
 
@@ -698,7 +701,7 @@ describe('钱链与上身一次性效果（P6b①）', () => {
     const g = makeGame();
     g.session.priceIndex = 2.5;
     const { player } = landOn(g, 'SmallRich');
-    const gained = cashOf(g, player) - 20_000;
+    const gained = cashOf(g, player) - 10_000;
     expect(gained).toBeGreaterThanOrEqual(100);
     expect(gained).toBeLessThanOrEqual(999);
   });
@@ -723,7 +726,7 @@ describe('钱链与上身一次性效果（P6b①）', () => {
       const { player, handBefore } = landOn(g, god);
       expect(g.app.world.get(player, Possession)!.god).toBe(god);
       expect(g.app.world.get(player, Hand)!.len()).toBe(handBefore + want);
-      expect(cashOf(g, player)).toBe(20_000);
+      expect(cashOf(g, player)).toBe(10_000);
       const deeds = g.ev.of(Msg.GodDeed);
       expect(deeds).toHaveLength(1);
       expect(deeds[0]!.god).toBe(god);
@@ -737,7 +740,7 @@ describe('钱链与上身一次性效果（P6b①）', () => {
       const g = makeGame();
       const { player } = landOn(g, god);
       expect(g.app.world.get(player, Possession)!.god).toBe(god);
-      expect(cashOf(g, player), GOD_LABEL[god]).toBe(20_000);
+      expect(cashOf(g, player), GOD_LABEL[god]).toBe(10_000);
       expect(g.ev.of(Msg.GodDeed), GOD_LABEL[god]).toEqual([]);
     }
   });
@@ -945,7 +948,7 @@ describe('不是钱的那几处（P6b②）', () => {
       playGrab(g, 0);
       expect(w.get(p0, Hand)!.holds('item_grab')).toBe(false);
       expect(w.res(Ledger).view(0)?.owner).toBe(w.res(Ledger).idOf(p0));
-      expect(cashOf(g, p0)).toBe(18_500);
+      expect(cashOf(g, p0)).toBe(8_500);
     }
 
     for (const god of ['BigDoom', 'SmallDoom', 'Death'] as const) {
@@ -957,19 +960,19 @@ describe('不是钱的那几处（P6b②）', () => {
       playGrab(g, 0);
       expect(w.get(p0, Hand)!.holds('item_grab'), `${GOD_LABEL[god]}：卡该留在手里`).toBe(true);
       expect(w.res(Ledger).view(0)?.owner, GOD_LABEL[god]).toBeNull();
-      expect(cashOf(g, p0), GOD_LABEL[god]).toBe(20_000);
+      expect(cashOf(g, p0), GOD_LABEL[god]).toBe(10_000);
 
       ownBoth(g, p0);
       expect(ledgerOf(g).upgrade(p0, 0), `${GOD_LABEL[god]} 不该盖得起来`).toBeUndefined();
       expect(levelOf(g, 0)).toBe(0);
-      expect(cashOf(g, p0)).toBe(20_000);
+      expect(cashOf(g, p0)).toBe(10_000);
     }
   });
 
   it('大福神一次加盖跳两层、只付一次（Acquire 整族抵消）；小福神半价仍一级', () => {
-    expect(builtWith(null)).toEqual([1, 19_200]);
-    expect(builtWith('BigFortune')).toEqual([2, 20_000]);
-    expect(builtWith('SmallFortune')).toEqual([1, 19_600]);
+    expect(builtWith(null)).toEqual([1, 9_200]);
+    expect(builtWith('BigFortune')).toEqual([2, 10_000]);
+    expect(builtWith('SmallFortune')).toEqual([1, 9_600]);
   });
 
   it('多出来的那一层在楼顶停住', () => {
@@ -1133,15 +1136,15 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
 
     const rent = g.ev.of(Msg.RentDue)[0]!;
     expect(rent).toEqual({ payer: p0, owner: p1, land: 0, amount: 180 });
-    expect(cashOf(g, p0)).toBe(20_000 - 180);
-    expect(cashOf(g, p1)).toBe(20_000 + 180);
+    expect(cashOf(g, p0)).toBe(10_000 - 180);
+    expect(cashOf(g, p1)).toBe(10_000 + 180);
 
     w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
     step(g, 2);
     expect(levelOf(g, 0), '收据答完才长这一层').toBe(2);
     expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2, kind: null }]);
     expect(ownerOfLand(g, 0), '祝福不换归属').toBe(p1);
-    expect(cashOf(g, p0), '祝福没有付款人').toBe(20_000 - 180);
+    expect(cashOf(g, p0), '祝福没有付款人').toBe(10_000 - 180);
   });
 
   it('无主地：报价答完成交，那一层加在刚买下的地上', () => {
@@ -1157,7 +1160,7 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
     expect(ownerOfLand(g, 0)).toBe(p0);
     expect(levelOf(g, 0)).toBe(1);
     expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 1, kind: null }]);
-    expect(cashOf(g, p0), '买地照价，祝福免费').toBe(18_500);
+    expect(cashOf(g, p0), '买地照价，祝福免费').toBe(8_500);
   });
 
   it('自己的地：有升级窗可拒，拒后当场长；封顶停住、查封不动', () => {
@@ -1173,7 +1176,7 @@ describe('天使：落脚加盖（不分敌我、无主地也盖）', () => {
       step(g, 2);
       expect(levelOf(g, 0)).toBe(2);
       expect(g.ev.of(Msg.LandBlessed)).toEqual([{ player: p0, land: 0, newLevel: 2, kind: null }]);
-      expect(cashOf(g, p0), '自家地不付租，祝福也不花钱').toBe(20_000);
+      expect(cashOf(g, p0), '自家地不付租，祝福也不花钱').toBe(10_000);
     }
     // 封顶
     {
@@ -1237,7 +1240,7 @@ describe('恶魔：落脚降级（不分敌我、空地塌无可塌）', () => {
     expect(levelOf(g, 0)).toBe(2);
     expect(g.ev.of(Msg.LandBlighted)).toEqual([{ player: p0, land: 0, oldLevel: 3, newLevel: 2 }]);
     expect(ownerOfLand(g, 0), '降级不动归属').toBe(p1);
-    expect(cashOf(g, p1)).toBe(20_900);
+    expect(cashOf(g, p1)).toBe(10_900);
   });
 
   it('自己的地：有升级窗可拒，拒后当场塌，且不赔钱', () => {
@@ -1252,7 +1255,7 @@ describe('恶魔：落脚降级（不分敌我、空地塌无可塌）', () => {
     step(g, 2);
     expect(levelOf(g, 0)).toBe(1);
     expect(g.ev.of(Msg.LandBlighted)).toEqual([{ player: p0, land: 0, oldLevel: 2, newLevel: 1 }]);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
   });
 
   it('空地上什么都不发生：层数不塌成负数，也不发凭据', () => {
@@ -1278,8 +1281,8 @@ describe('土地公：落脚直接占有（过路费照付原主）', () => {
 
     landHere(g, p0, 1);
     expect(g.ev.of(Msg.RentDue)).toEqual([{ payer: p0, owner: p1, land: 0, amount: 450 }]);
-    expect(cashOf(g, p0)).toBe(20_000 - 450);
-    expect(cashOf(g, p1)).toBe(20_000 + 450);
+    expect(cashOf(g, p0)).toBe(10_000 - 450);
+    expect(cashOf(g, p1)).toBe(10_000 + 450);
     expect(ownerOfLand(g, 0), '地翻到土地公名下').toBe(p0);
     expect(levelOf(g, 0), '过户的是这块地现在的样子').toBe(2);
     expect(g.ev.of(Msg.LandTaken)).toEqual([{ player: p0, land: 0, from: p1 }]);
@@ -1294,7 +1297,7 @@ describe('土地公：落脚直接占有（过路费照付原主）', () => {
     expect(g.ev.of(Msg.BuyOffered), '报价不该弹出来').toEqual([]);
     expect(g.ev.of(Msg.LandBought)).toEqual([]);
     expect(ownerOfLand(g, 0)).toBe(p0);
-    expect(cashOf(g, p0)).toBe(20_000);
+    expect(cashOf(g, p0)).toBe(10_000);
     expect(g.ev.of(Msg.LandTaken)).toEqual([{ player: p0, land: 0, from: null }]);
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });

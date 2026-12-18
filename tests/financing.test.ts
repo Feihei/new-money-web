@@ -30,6 +30,9 @@ function boot() {
   const handles = beginGame(app.world, { board, seed: 7n, rules: GameRules.instant(), stocks });
   // 单测手动跑 system 前先把状态机推进到对局中（Boot 会被银行 system 挡掉）
   app.world.state(TurnPhase).current = 'TurnStart';
+  // 这些用例只测储备与融资本身，把开局对半分的那笔存款清零，好让期望值从 0 起算
+  for (const p of handles.players) app.world.get(p, BankBalance)!.deposit = 0;
+  app.world.res(GameSession).bankVault = 0;
   return { app, board, stocks, handles, world: app.world };
 }
 

@@ -25,7 +25,7 @@ import { Msg } from '../src/core/game/msgs';
 import { TurnOrder } from '../src/core/game/order';
 import { phase, setPhase } from '../src/core/game/phase';
 import { PassiveGate } from '../src/core/game/passive';
-import { Detention, Points, StaySentence, Villain, type PlayerSetup } from '../src/core/game/player';
+import { Detention, Points, StaySentence, Villain, Wallet, type PlayerSetup } from '../src/core/game/player';
 import { Rng } from '../src/core/rng';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
@@ -318,6 +318,36 @@ describe('AI 座位', () => {
     expect(points.points).toBe(470);
     expect(g.world.res(ShopStock).slots).toEqual(['item_grab', 'item_insulate']);
     expect(g.world.res(PendingDecision).active()).toBeUndefined();
+  });
+
+  it('均富卡 200 点券：现金不低于 2000×物价指数时不买，低于才买来逆风翻盘', () => {
+    const profile = { ...AI_PROFILES.SHARK, fumble: 0 };
+    const g = boot(seats([profile, AI_PROFILES.PLAIN]));
+    const ai = g.handles.players[0]!;
+    const points = g.world.get(ai, Points)!;
+    points.points = 500;
+    const set = CardSet.fromJson(
+      JSON.parse(readFileSync(new URL('../public/assets/data/cards/item_cards.json', import.meta.url), 'utf8')),
+    );
+    g.world.setRes(new ItemCards(set));
+    const shop = g.world.res(ShopStock);
+    const offerShop = (): void => {
+      shop.slots = ['item_share'];
+      g.world.res(PendingDecision).offer(ai, { kind: 'Shop' });
+      setPhase(g.world, 'WaitDecision');
+      run(g, 30);
+    };
+
+    offerShop();
+    // 现金 10000 高于 2000×物价指数：不买
+    expect(points.points).toBe(500);
+    expect(shop.slots).toEqual(['item_share']);
+
+    // 现金压到阈值以下：愿意掏 200 点买来翻盘
+    g.world.get(ai, Wallet)!.cash = 500;
+    offerShop();
+    expect(points.points).toBe(300);
+    expect(shop.slots).toEqual([]);
   });
 
   it('被停留的 AI 发的是「停留」而不是「掷骰」', () => {

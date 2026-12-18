@@ -10,8 +10,8 @@
 		"id": "fate_003",
 		"type": "fate",
 		"title": "命运",
-		"desc": "缴纳所得税 $5000",
-		"effects": [{"action": "deduct_cash", "amount": 5000}]
+		"desc": "缴纳所得税（手上现金的 5%）",
+		"effects": [{"action": "levy", "basis": "cash", "percent": 5}]
 	},
 	{
 		"id": "fate_004",

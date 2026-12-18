@@ -172,7 +172,7 @@ describe('商业设施（A 型）', () => {
     expect(msg?.amount).toBe(tiers[msg!.roll - 1]);
     expect(msg?.stayDays).toBe(0);
     expect(cashOf(g, p)).toBe(before - msg!.amount);
-    expect(cashOf(g, owner)).toBe(20_000 - paid + msg!.amount);
+    expect(cashOf(g, owner)).toBe(10_000 - paid + msg!.amount);
     // 事件费不开窗口：付完直接收摊
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });
@@ -183,7 +183,7 @@ describe('商业设施（A 型）', () => {
     const p = landAt(g, COMMERCIAL_TILE);
     expect(services(g)).toEqual([]);
     expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'Buy', land: COMMERCIAL_LAND }]);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
   });
 
   it('站在自己的商业地上：一分不收，开的是设施升级窗', () => {
@@ -196,7 +196,7 @@ describe('商业设施（A 型）', () => {
     landAt(g, COMMERCIAL_TILE);
     expect(services(g)).toEqual([]);
     expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'Upgrade', land: COMMERCIAL_LAND }]);
-    expect(cashOf(g, p)).toBe(20_000 - paid);
+    expect(cashOf(g, p)).toBe(10_000 - paid);
   });
 
   it('设施等级乘服务费：L2 是数据档位 × 2，住店天数不变', () => {
@@ -233,7 +233,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
       roll: 0,
       stayDays: 0,
     });
-    expect(cashOf(g, p)).toBe(20_000 - 600);
+    expect(cashOf(g, p)).toBe(10_000 - 600);
   });
 
   it('B 型住店：按天付钱，人当场送去 Away，天数由账本身给', () => {
@@ -247,7 +247,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
     expect(msg?.roll).toBeLessThanOrEqual(6);
     expect(msg?.stayDays).toBe(msg!.roll);
     expect(msg?.amount).toBe(400 * msg!.roll);
-    expect(cashOf(g, p)).toBe(20_000 - msg!.amount);
+    expect(cashOf(g, p)).toBe(10_000 - msg!.amount);
 
     const det = w.get(p, Detention)!;
     expect(det.place).toBe('Away');
@@ -268,7 +268,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
     expect(services(g)).toEqual([
       { player: p, payee: null, label: '科技公司', amount: 0, roll: 0, stayDays: 0 },
     ]);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
   });
 
   it('同股数时先占住的那位不被赶下台（严格大于才算新董事长）', () => {
@@ -282,7 +282,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
 
     landAt(g, COMPANY_STEP_TILE, 5);
     expect(services(g)[0]?.amount).toBe(0);
-    expect(cashOf(g, p)).toBe(20_000);
+    expect(cashOf(g, p)).toBe(10_000);
   });
 
   it('不是董事长的人踩公司格要照付', () => {
@@ -296,7 +296,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
     landAt(g, COMPANY_STEP_TILE, 5);
     const [msg] = services(g);
     expect(msg?.amount).toBe(600);
-    expect(cashOf(g, p)).toBe(20_000 - 600);
+    expect(cashOf(g, p)).toBe(10_000 - 600);
   });
 
   it('保险公司收的是保费：摇出天数、原地不动、留下一张保单（P10d②）', () => {
@@ -309,7 +309,7 @@ describe('公司企业（B/C 型 + 董事长）', () => {
     expect(ins.days).toBeGreaterThanOrEqual(1);
     expect(ins.days).toBeLessThanOrEqual(4);
     expect(ins.premium).toBe(300 * ins.days);
-    expect(cashOf(g, p)).toBe(20_000 - ins.premium);
+    expect(cashOf(g, p)).toBe(10_000 - ins.premium);
     expect(w.get(p, Insured)).toEqual(new Insured('stock_003', ins.days, 800));
     expect(w.get(p, Detention)).toBeUndefined();
     expect(services(g)).toEqual([]);
