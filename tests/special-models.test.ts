@@ -42,7 +42,50 @@ describe('特殊格建筑键映射', () => {
     expect(specialKeyFor({ kind: 'road' } as TileDef, true)).toBeNull();
   });
 
-  it('模型键表覆盖四类建筑', () => {
-    expect([...SPECIAL_KEYS].sort()).toEqual(['bank', 'hospital', 'insurance', 'prison']);
+  it('模型键表覆盖八类建筑（四栋特殊格 + 百货 + 三类公司）', () => {
+    expect([...SPECIAL_KEYS].sort()).toEqual([
+      'airline',
+      'bank',
+      'estate',
+      'hospital',
+      'insurance',
+      'prison',
+      'shop',
+      'tech',
+    ]);
+  });
+
+  it('百货公司格映射到 shop 槽位', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const shops = load(name).tiles.filter((t) => t.kind === 'shop');
+      expect(shops.length, `${name} 没有百货公司格`).toBeGreaterThan(0);
+      for (const s of shops) expect(specialKeyFor(s, false)).toBe('shop');
+    }
+  });
+
+  it('公司格按行业取楼：科技 / 地产 / 保险 / 航空', () => {
+    const expectKey = (board: string, tileName: string, key: string) => {
+      const tile = load(board).tiles.find((t) => t.kind === 'company' && t.name === tileName);
+      expect(tile, `${board} 缺少公司格 ${tileName}`).toBeTruthy();
+      expect(specialKeyFor(tile!, false), `${board} ${tileName}`).toBe(key);
+    };
+    expectKey('shanghai', '申城科技', 'tech');
+    expectKey('fogport', '雾港航运', 'tech');
+    expectKey('shanghai', '浦江地产', 'estate');
+    expectKey('fogport', '雾港地产', 'estate');
+    expectKey('taiwan', '航空公司', 'airline');
+    expectKey('taiwan', '保险公司', 'insurance');
+    expectKey('taiwan', '科技公司', 'tech');
+    expectKey('taiwan', '日产建设', 'estate');
+  });
+
+  it('可玩城市盘的监狱/医院支线够长，尽端建筑不和环线粘在一起', () => {
+    for (const name of ['shanghai', 'fogport']) {
+      const board = load(name);
+      for (const kind of ['jail', 'hospital'] as const) {
+        const branch = board.branchJunction(kind)?.branch;
+        expect(branch?.tiles.length ?? 0, `${name} ${kind} 支线太短`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

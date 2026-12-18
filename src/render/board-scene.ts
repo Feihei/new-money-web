@@ -389,10 +389,10 @@ export class BoardScene {
     // 街道是连续的线性路面；地块才是方格，摆在街的外侧。
     this.addRoadNetwork(board, cell);
 
-    for (const tile of board.tiles) {
-      this.addTileMarker(tile, cell, false);
+    board.tiles.forEach((tile, i) => {
+      this.addTileMarker(tile, cell, false, i);
       for (const branch of tile.branch?.tiles ?? []) this.addTileMarker(branch, cell, true);
-    }
+    });
 
     for (const land of board.lands) this.addLand(land, cell);
 
@@ -643,17 +643,26 @@ export class BoardScene {
 
   /** 特殊格：一块坐在路面上的圆形薄饼 + 圆形图标；普通格只剩街面。
    *  转折/三岔的空白路格没有规则用途，也放一个公园图标，避免拐角处空洞。 */
-  private addTileMarker(tile: TileDef, cell: number, inBranch = false): void {
+  private addTileMarker(
+    tile: TileDef,
+    cell: number,
+    inBranch = false,
+    ringIndex = -1,
+  ): void {
     const frame = this.frames.get(cellKey(tile));
     if (!frame) return;
     const at = frame.at;
-    // 有 3D 建筑模型的特殊格（银行 / 保险公司 / 监狱与医院支线尽头）直接摆模型，
-    // 薄饼与圆图标整块不要；模型缺货时照旧走下面的薄饼。
     const specialKey = specialKeyFor(tile, inBranch);
     const proto = specialKey ? this.models?.specials.get(specialKey) : undefined;
     if (proto) {
-      this.addSpecialBuilding(proto, tile, at);
-      return;
+      if (inBranch) {
+        // 支线尽端（监狱 / 医院）：模型就是尽端的标记，薄饼不要
+        this.addSpecialBuilding(proto, tile, at, 0.005);
+        return;
+      }
+      // 环上特殊格（银行 / 保险公司 / 百货公司）：圆片图标留在环上，
+      // 建筑摆到环外紧挨这一格的外侧（像 1×1 地块那样站在街的外侧草地上）。
+      this.addSpecialBuilding(proto, tile, at.clone().add(this.ringOutside(ringIndex, cell)), PLOT_SURFACE_Y);
     }
     const marker: TileKind | 'park' | null =
       tile.kind !== 'property' && tile.kind !== 'road'
@@ -693,11 +702,41 @@ export class BoardScene {
     this.group.add(icon);
   }
 
-  /** 特殊格的真模型：脚踩路面（y=0 略抬一点躲 z 竞争），Z-up → Y-up 立起，
-   *  正面朝 +Z（与相机同侧）。整棵子树的网格都当这一格的拾取目标。 */
-  private addSpecialBuilding(proto: THREE.Object3D, tile: TileDef, at: THREE.Vector3): void {
+  /** 环上第 `index` 格「环外紧挨着格子」的水平位移（相对格心，已乘格边长）：
+   *  取前后两段路各自背离环心的外侧法线。直路格取一条法线 × 格边长（落在街外侧相邻一格），
+   *  转角格取两条法线之和 × 格边长（落在环外拐角那一格的中心）。 */
+  private ringOutside(index: number, cell: number): THREE.Vector3 {
+    const n = this.ringFrames.length;
+    const i = ((index % n) + n) % n;
+    const p = this.ringFrames[i]!.at;
+    const prev = this.ringFrames[(i - 1 + n) % n]!.at;
+    const next = this.ringFrames[(i + 1) % n]!.at;
+    const center = new THREE.Vector3();
+    for (const f of this.ringFrames) center.add(f.at);
+    center.multiplyScalar(1 / n);
+    const away = p.clone().sub(center);
+    const side = (from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 => {
+      const dir = to.clone().sub(from).normalize();
+      const normal = new THREE.Vector3(dir.z, 0, -dir.x);
+      if (normal.dot(away) < 0) normal.negate();
+      return normal;
+    };
+    const nIn = side(prev, p);
+    const nOut = side(p, next);
+    if (nIn.dot(nOut) > 0.999) return nIn.multiplyScalar(cell);
+    return nIn.add(nOut).multiplyScalar(cell);
+  }
+
+  /** 特殊格的真模型：`baseY` 是脚底高度（支线尽端踩路面 0.005，环外草地踩 PLOT_SURFACE_Y），
+   *  Z-up → Y-up 立起，正面朝 +Z（与相机同侧）。整棵子树的网格都当这一格的拾取目标。 */
+  private addSpecialBuilding(
+    proto: THREE.Object3D,
+    tile: TileDef,
+    at: THREE.Vector3,
+    baseY: number,
+  ): void {
     const root = new THREE.Group();
-    root.position.set(at.x, 0.005, at.z);
+    root.position.set(at.x, baseY, at.z);
     this.group.add(root);
     const holder = new THREE.Group();
     holder.rotation.x = -Math.PI / 2;

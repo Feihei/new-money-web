@@ -14,15 +14,44 @@ export const COM_SCALE = 1.6;
 /** 特殊格模型缩放（参考实现 `render::special::SCALE`：最宽的监狱约 2.0，装得进一格）。 */
 export const SPECIAL_SCALE = 1.15;
 
-/** 四类特殊格建筑：银行 / 医院 / 监狱 / 保险公司，各一栋（`special_<键>.glb`）。 */
-export type SpecialKey = 'bank' | 'hospital' | 'prison' | 'insurance';
-export const SPECIAL_KEYS: readonly SpecialKey[] = ['bank', 'hospital', 'prison', 'insurance'];
+/** 特殊格建筑槽位：银行 / 医院 / 监狱 / 保险公司 / 百货公司 / 科技公司 / 地产公司 / 航空公司。 */
+export type SpecialKey =
+  | 'bank'
+  | 'hospital'
+  | 'prison'
+  | 'insurance'
+  | 'shop'
+  | 'tech'
+  | 'estate'
+  | 'airline';
+/** 需要尝试加载的槽位（`special_<键>.glb`，缺哪栋就退回环上薄饼 / 支线尽端旧样子）。 */
+export const SPECIAL_KEYS: readonly SpecialKey[] = [
+  'bank',
+  'hospital',
+  'prison',
+  'insurance',
+  'shop',
+  'tech',
+  'estate',
+  'airline',
+];
+
+/** 公司格按股票行业（`data.stock`）选楼：科技 / 地产 / 银行保险 / 民生消费 / 航空。 */
+const COMPANY_BY_STOCK: Record<string, SpecialKey> = {
+  stock_001: 'tech',
+  stock_002: 'estate',
+  stock_003: 'insurance',
+  stock_004: 'shop',
+  stock_005: 'airline',
+};
 
 /**
  * 这一格该摆哪栋特殊建筑：`inBranch` 区分主环格与支线格。
- * - 主环：银行格 → `bank`；`fee.insure` 的公司格（保险公司）→ `insurance`；
- * - 支线：监狱支线尽头 → `prison`；医院支线尽头 → `hospital`。
- * 其余（含主环的监狱/医院接入格、其他公司）返回 `null`，照旧摆薄饼圆盘。
+ * - 主环：银行格 → `bank`；百货公司格（`shop`）→ `shop`；
+ *   公司格按股票行业取楼（`fee.insure` 优先算 `insurance`，其余看 `data.stock`，见 [`COMPANY_BY_STOCK`]）。
+ *   环上格子的圆片图标照旧保留，模型摆到环外紧挨这一格的外侧（没有支线）；
+ * - 支线：监狱支线尽头 → `prison`；医院支线尽头 → `hospital`（模型直接换掉尽端的薄饼）。
+ * 其余（含主环的监狱/医院接入格、未知公司）返回 `null`。
  */
 export function specialKeyFor(tile: TileDef, inBranch = false): SpecialKey | null {
   if (inBranch) {
@@ -31,8 +60,13 @@ export function specialKeyFor(tile: TileDef, inBranch = false): SpecialKey | nul
     return null;
   }
   if (tile.kind === 'bank') return 'bank';
-  const fee = tile.data?.fee;
-  if (tile.kind === 'company' && fee && 'insure' in fee) return 'insurance';
+  if (tile.kind === 'shop') return 'shop';
+  if (tile.kind === 'company') {
+    const fee = tile.data?.fee;
+    if (fee && 'insure' in fee) return 'insurance';
+    const stock = tile.data?.stock;
+    return (stock && COMPANY_BY_STOCK[stock]) || null;
+  }
   return null;
 }
 
@@ -54,7 +88,7 @@ export interface BuildingSet {
 export interface BuildingModels {
   dwell: BuildingSet | null;
   com: Map<BuildingKind, BuildingSet>;
-  /** 特殊格建筑：逐栋独立，缺哪栋那一格照旧摆薄饼圆盘。 */
+  /** 特殊格建筑：逐栋独立，缺哪栋就只留环上的薄饼圆盘（或支线尽端的旧样子）。 */
   specials: Map<SpecialKey, THREE.Object3D>;
 }
 
