@@ -83,7 +83,7 @@ import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { PerformanceHold } from '../core/game/turn';
 import { readSave, writeSave } from './save';
 import { applyQuerySettings, applyWalkSpeed, loadSettings, saveSettings, type Settings } from './settings';
-import { BoardScene, type SceneOccupancyState } from '../render/board-scene';
+import { BoardScene, type SceneOccupancyState, type ScenePlayerState } from '../render/board-scene';
 import { loadActors, loadBoardArt, spriteKeyOf, spriteUrl } from '../render/assets';
 import { loadBuildingModels } from '../render/buildings';
 import { clear, cssColor, el, money } from '../ui/dom';
@@ -253,6 +253,7 @@ export class GameController {
   private lastBoardId = 'shanghai';
   private lastCount = 2;
   private lastRoster: string[] = [];
+  private lastStartCash = 200_000;
   private characters: CharacterOption[] = [];
   private charactersLoaded = false;
   private mapPins: readonly MapPin[] = [];
@@ -527,7 +528,14 @@ export class GameController {
     const setup = createSetup(
       BOARD_OPTIONS,
       this.characters,
-      (result) => void this.startGame(result.boardId, result.playerCount, result.characterIds, setup),
+      (result) =>
+        void this.startGame(
+          result.boardId,
+          result.playerCount,
+          result.characterIds,
+          setup,
+          result.startCash,
+        ),
       () => this.showMenu(),
       this.mapPins,
     );
@@ -591,6 +599,7 @@ export class GameController {
     playerCount: number,
     characterIds?: readonly string[],
     setupUi?: ReturnType<typeof createSetup>,
+    startCash?: number,
   ): Promise<void> {
     const ui = setupUi ?? this.activeSetup;
     ui?.setBusy(true);
@@ -605,11 +614,14 @@ export class GameController {
       const roster = characterIds && characterIds.length > 0 ? characterIds : this.lastRoster;
       const picked = pickPlayers(this.characters, playerCount, roster);
       this.lastRoster = picked.ids;
+      const cash = startCash ?? this.lastStartCash;
+      this.lastStartCash = cash;
       const setup: GameSetup = { players: picked.players };
       const handles = beginGame(app.world, {
         board,
         seed: randomSeed(),
         setup,
+        startCash: cash,
         rules: new GameRules(),
         stocks: this.stockSet,
         holidays: this.holidaySet,
@@ -647,6 +659,7 @@ export class GameController {
     this.human = handles.players[0];
     this.lastBoardId = boardId;
     this.lastCount = playerCount;
+    this.lastStartCash = handles.rules.startCash;
     this.visualTiles = new Map(handles.players.map((p) => [p, app.world.get(p, TokenPosition)?.tile ?? 0]));
     this.log = [firstLine];
     this.lastDice = null;
@@ -1043,7 +1056,18 @@ export class GameController {
     });
   }
 
-  private playerStates(): { id: number; tile: number; color: string; current: boolean; name: string }[] {
+  /** 被关着的人眼睛站在死胡同尽端（建筑那儿）；逻辑上的 `TokenPosition` 仍是接入点，
+   *  放出来就从接入点沿环线继续走。`Away`（出国）不在地图上，回退到接入点。 */
+  private restOf(world: World, entity: Entity): { col: number; row: number } | undefined {
+    const held = world.get(entity, Detention);
+    if (!held) return undefined;
+    const branch =
+      held.place === 'Jail' ? 'jail' : held.place === 'Hospital' ? 'hospital' : undefined;
+    const end = branch ? this.board?.branchEnd(branch) : undefined;
+    return end ? { col: end.col, row: end.row } : undefined;
+  }
+
+  private playerStates(): ScenePlayerState[] {
     const world = this.world;
     const handles = this.handles;
     if (!world || !handles) return [];
@@ -1054,6 +1078,7 @@ export class GameController {
         return {
           id: p,
           tile: this.visualTiles.get(p) ?? world.get(p, TokenPosition)?.tile ?? 0,
+          rest: this.restOf(world, p),
           color: color ? cssColor(color.rgb) : '#ffffff',
           current: p === current,
           name: world.get(p, PlayerName)?.name ?? '',
@@ -1066,6 +1091,7 @@ export class GameController {
           return {
             id: p,
             tile: world.get(p, TokenPosition)?.tile ?? 0,
+            rest: this.restOf(world, p),
             color: color ? cssColor(color.rgb) : '#cccccc',
             current: p === current,
             name: world.get(p, PlayerName)?.name ?? '',
@@ -2133,15 +2159,26 @@ export class GameController {
           `${this.nameOf(m.from)} 把「${PASSIVE_ROW_LABEL[m.event]}」嫁祸给 ${this.nameOf(m.to)}`,
         ),
     );
-    add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace }) => {
+    add(Msg.PlayerDetained, (m: { player: Entity; place: DetentionPlace; junction: number }) => {
+      // 逻辑位置落回接入点（放出来从环线接着走），眼睛在 restOf 里改站到支线尽端
+      this.visualTiles.set(m.player, m.junction);
       this.pushLog(`${this.nameOf(m.player)} 被送进${PLACE_LABEL[m.place]}`);
       this.audio.playSfx('jail');
       this.voiceOfPlayer(m.player, 'detained');
     });
-    add(Msg.PlayerBailed, (m: { player: Entity; by: Entity; place: DetentionPlace; points: number }) =>
-      this.pushLog(
-        `${this.nameOf(m.by)} 花 ${m.points} 点券从${PLACE_LABEL[m.place]}保释了 ${this.nameOf(m.player)}`,
-      ),
+    add(Msg.DetentionLifted, (m: { player: Entity; place: DetentionPlace; junction: number }) => {
+      // 期满出来：从支线尽端滑回接入点，之后照常在环线上走
+      this.visualTiles.set(m.player, m.junction);
+    });
+    add(
+      Msg.PlayerBailed,
+      (m: { player: Entity; by: Entity; place: DetentionPlace; points: number; junction: number }) => {
+        // 保释与期满同一个出口：视觉上从支线尽端回接入点
+        this.visualTiles.set(m.player, m.junction);
+        this.pushLog(
+          `${this.nameOf(m.by)} 花 ${m.points} 点券从${PLACE_LABEL[m.place]}保释了 ${this.nameOf(m.player)}`,
+        );
+      },
     );
     add(Msg.NewsFired, (m: NewsFired) => this.pushLog(this.newsHeadline(m)));
 

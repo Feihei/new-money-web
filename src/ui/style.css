@@ -138,13 +138,12 @@ body {
 }
 
 .setup-panel {
-  width: min(780px, 92vw);
-  max-height: 90vh;
-  overflow: auto;
+  width: min(1160px, 96vw);
+  max-height: 96vh;
   background: rgba(23, 28, 35, 0.96);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 26px 30px;
+  padding: 16px 24px;
 }
 
 .panel-title {
@@ -161,13 +160,13 @@ body {
 
 .board-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
 
 .board-option {
   text-align: left;
-  padding: 12px 14px;
+  padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel-2);
@@ -190,8 +189,8 @@ body {
 }
 
 .board-note {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--dim);
 }
 
@@ -237,12 +236,7 @@ body {
 }
 
 .roster-chip.seat {
-  cursor: pointer;
-}
-
-.roster-chip.seat.focused {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent) inset;
+  cursor: default;
 }
 
 .roster-chip.empty {
@@ -264,76 +258,107 @@ body {
   color: var(--danger);
 }
 
+.seat-move {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.seat-move:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.seat-move:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
 .seat-hint {
   margin-top: 8px;
   font-size: 12px;
   color: var(--dim);
 }
 
-.char-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  margin-top: 8px;
-  max-height: 290px;
-  overflow: auto;
-}
-
-.char-card {
-  position: relative;
+/* 选人界面：地图底部浮层座位条 */
+.setup-seats {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  gap: 10px;
+  padding: 7px 10px;
+  background: linear-gradient(transparent, rgba(12, 16, 20, 0.86) 35%);
 }
 
-.char-card:hover {
-  border-color: var(--dim);
+.setup-seats .roster {
+  flex: none;
+  flex-wrap: nowrap;
+  min-height: 0;
+  gap: 6px;
 }
 
-.char-card.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent) inset;
+.setup-seats .roster-chip {
+  padding: 4px 9px;
+  gap: 5px;
+  background: rgba(23, 28, 35, 0.92);
 }
 
-.char-meta {
+.setup-seats .roster-chip .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.setup-seats .seat-hint {
+  flex: 1 1 auto;
   min-width: 0;
-}
-
-.char-name {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.char-quote {
+  margin-top: 0;
   font-size: 11px;
-  color: var(--dim);
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.seat-badge {
-  position: absolute;
-  top: 5px;
-  right: 6px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #10151b;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
+/* 地图与初始资金并排 */
+.setup-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.setup-group .field-label {
+  margin: 0 0 6px;
+}
+
+.setup-group .count-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.setup-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.setup-footer .setup-error {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 0;
+}
+
+.setup-footer .setup-actions {
+  flex: none;
+  margin-top: 0;
 }
 
 .dot {
@@ -1573,9 +1598,9 @@ body {
 
 .setup-map {
   position: relative;
-  width: 100%;
+  width: min(100%, calc(56vh * 2), 1080px);
   aspect-ratio: 2 / 1;
-  margin: 10px 0 4px;
+  margin: 0 auto;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1601,21 +1626,32 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   opacity: 0.42;
   transition: opacity 0.15s ease, transform 0.15s ease;
   pointer-events: auto;
   cursor: pointer;
 }
 
+.map-pin:hover {
+  opacity: 0.85;
+}
+
 .map-pin.on {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1.06);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.map-pin .avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  border-width: 3px;
 }
 
 .map-pin-name {
-  font-size: 10px;
-  padding: 0 5px;
+  font-size: 13px;
+  padding: 1px 8px;
   border-radius: 999px;
   background: rgba(12, 16, 20, 0.78);
   color: var(--text);

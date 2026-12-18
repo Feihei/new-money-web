@@ -100,11 +100,27 @@ export interface SceneLandState {
 export interface ScenePlayerState {
   id: number;
   tile: number;
+  /** 被关着（入狱 / 住院）时的视觉落点：支线尽端的网格坐标。有它就站那儿，
+   *  `tile` 仍是环线上的接入点（放出来从接入点接着走）。 */
+  rest?: { col: number; row: number };
   color: string;
   current: boolean;
   /** 角色表里的诨名：决定用哪张待机横条。 */
   name: string;
 }
+
+/** 被关在支线尽端时的站位（相对格心的 XZ 偏移）：楼占满一格，棋子排在楼前（+Z 朝镜头）
+ *  与两肩，避免被 3D 建筑模型吞进去。 */
+const REST_SPOTS: readonly (readonly [number, number])[] = [
+  [0, 1.02],
+  [-0.6, 0.98],
+  [0.6, 0.98],
+  [-0.98, 0.78],
+  [0.98, 0.78],
+  [0, 1.38],
+  [-0.48, 1.36],
+  [0.48, 1.36],
+];
 
 /** 路上的一件放置物；`kind` 是规则层的种类名，`label` 是给人看的那两个字。
  *
@@ -869,21 +885,34 @@ export class BoardScene {
     }
 
     const screenRight = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-    const perTile = new Map<number, number>();
-    for (const p of players) perTile.set(p.tile, (perTile.get(p.tile) ?? 0) + 1);
+    // 分角与站位都按「眼睛站的那一处」算：被关着的人虽然逻辑 tile 是接入点，
+    // 眼睛在支线尽端，不该和接入点上的路人挤同一个圆。
+    const spotOf = (p: ScenePlayerState): string =>
+      p.rest ? `b:${p.rest.col},${p.rest.row}` : `t:${p.tile}`;
+    const perSpot = new Map<string, number>();
+    for (const p of players) perSpot.set(spotOf(p), (perSpot.get(spotOf(p)) ?? 0) + 1);
     const seen = new Set<number>();
-    const placed = new Map<number, number>();
+    const placed = new Map<string, number>();
     for (const p of players) {
       seen.add(p.id);
-      const slot = placed.get(p.tile) ?? 0;
-      placed.set(p.tile, slot + 1);
-      const count = perTile.get(p.tile) ?? 1;
-      const base = this.worldOfTile(p.tile);
+      const spot = spotOf(p);
+      const slot = placed.get(spot) ?? 0;
+      placed.set(spot, slot + 1);
+      const count = perSpot.get(spot) ?? 1;
+      const base = p.rest
+        ? this.frames.get(`${p.rest.col},${p.rest.row}`)?.at.clone()
+        : this.worldOfTile(p.tile);
       if (!base) continue;
-      const angle = count > 1 ? (slot / count) * Math.PI * 2 : 0;
-      const radius = count > 1 ? 0.52 : 0;
-      base.x += Math.cos(angle) * radius;
-      base.z += Math.sin(angle) * radius;
+      if (p.rest) {
+        const offset = REST_SPOTS[slot % REST_SPOTS.length]!;
+        base.x += offset[0];
+        base.z += offset[1];
+      } else {
+        const angle = count > 1 ? (slot / count) * Math.PI * 2 : 0;
+        const radius = count > 1 ? 0.52 : 0;
+        base.x += Math.cos(angle) * radius;
+        base.z += Math.sin(angle) * radius;
+      }
 
       let token = this.tokenViews.get(p.id);
       if (!token) {
