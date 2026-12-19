@@ -138,8 +138,8 @@ interface Tracked {
 }
 
 const BOARD_OPTIONS: BoardOption[] = [
-  { id: 'shanghai', label: '上海', note: '48 格 · 8 条街 · 斜街切角 · 外滩与陆家嘴' },
-  { id: 'fogport', label: '雾港', note: '48 格 · 8 条街 · 斜街切角 · 虚构港城' },
+  { id: 'shanghai', label: '上海', note: '48 格 · 8 条街 · 斜街自由转折 · 外滩与陆家嘴' },
+  { id: 'fogport', label: '雾港', note: '48 格 · 8 条街 · 斜街自由转折 · 虚构港城' },
 ];
 
 /** 道具浮层里那一句说明（与规则层同一份口径，只是换了人话）。 */

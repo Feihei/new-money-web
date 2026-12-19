@@ -148,6 +148,12 @@ export interface LandDef {
 const DEFAULT_CELL_SIZE = 2.0;
 const DEFAULT_START_CASH = 20_000;
 
+/**
+ * 主环一步允许的最大跨度（按主轴格数）。
+ * 1 = 只准 8 邻接（正交或 45°）；2 = 允许 (2,1)、(1,2) 这类浅斜街，转折角就不止 45°。
+ */
+const MAX_STEP_SPAN = 2;
+
 export class BoardDef {
   readonly name: string;
   readonly startCash: number;
@@ -349,8 +355,34 @@ export class BoardDef {
       const b = this.tiles[(i + 1) % this.tiles.length]!;
       const dc = Math.abs(a.col - b.col);
       const dr = Math.abs(a.row - b.row);
-      if (dc > 1 || dr > 1 || (dc === 0 && dr === 0)) {
+      if (dc === 0 && dr === 0) {
+        errs.push(`主环断裂：格 ${a.id} 与 ${b.id} 坐标重合`);
+        continue;
+      }
+      if (Math.max(dc, dr) > MAX_STEP_SPAN) {
         errs.push(`主环断裂：格 ${a.id}(${a.col},${a.row}) → ${b.id}(${b.col},${b.row}) 非法步长`);
+        continue;
+      }
+      if (Math.max(dc, dr) === 2) {
+        // 跨格的一步（浅斜街）：路面会从中间那几格上方掠过，
+        // 那些格若也在主环上，路网就自己贴上了。
+        const mx = (a.col + b.col) / 2;
+        const my = (a.row + b.row) / 2;
+        const dx = b.col - a.col;
+        const dy = b.row - a.row;
+        const len2 = dx * dx + dy * dy;
+        for (const t of this.tiles) {
+          if (t.id === a.id || t.id === b.id) continue;
+          const ux = t.col - a.col;
+          const uy = t.row - a.row;
+          const proj = (ux * dx + uy * dy) / len2;
+          if (proj <= 0 || proj >= 1) continue;
+          const perp = Math.abs(ux * dy - uy * dx) / Math.sqrt(len2);
+          if (perp <= 0.75) {
+            errs.push(`主环自贴边：格 ${a.id} → ${b.id} 跨过了主环格 ${t.id}(${t.col},${t.row})`);
+            break;
+          }
+        }
       }
     }
 

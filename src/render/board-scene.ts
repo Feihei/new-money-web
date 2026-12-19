@@ -403,9 +403,9 @@ export class BoardScene {
     this.resize();
   }
 
-  /** 主环按等步长折线铺开：相邻两格中心距恒为 `cellSize`，斜街也边对边咬合。
+  /** 主环按方格坐标铺开：格心就在 world(col,row)，路面长度随这一步跨几格而变。
    *
-   * 网格坐标只用来读方向；地块的位置由它绑定的道路格推出来，摆在街的同一侧。
+   * 网格坐标既是位置来源也是方向来源；地块由它绑定的道路格推出来，摆在街的同一侧。
    */
   private buildGeometry(board: BoardDef): void {
     const n = board.tiles.length;
@@ -421,11 +421,8 @@ export class BoardScene {
     const positions: THREE.Vector3[] = [];
     for (let i = 0; i < n; i++) {
       const tile = board.tiles[i]!;
-      positions.push(
-        i === 0
-          ? new THREE.Vector3(tile.col * cell, 0, tile.row * cell)
-          : positions[i - 1]!.clone().addScaledVector(dirIn[i]!, cell),
-      );
+      // 位置直接来自方格坐标：这一步可以跨两格（浅斜街），累加步长会漂。
+      positions.push(new THREE.Vector3(tile.col * cell, 0, tile.row * cell));
     }
     for (let i = 0; i < n; i++) {
       const inDir = dirIn[i]!;
@@ -442,19 +439,17 @@ export class BoardScene {
       this.tilePicks.push({ def: board.tiles[i]!, at: positions[i]! });
     }
 
-    // 支线同样按等步长从接入点走出去
+    // 支线同样按方格坐标走出去
     for (let i = 0; i < n; i++) {
       const branch = board.tiles[i]!.branch;
       if (!branch || branch.tiles.length === 0) continue;
       let prevDef: { col: number; row: number } = board.tiles[i]!;
-      let prevAt = positions[i]!;
       for (const bt of branch.tiles) {
         const dir = stepDir(prevDef, bt);
-        const at = prevAt.clone().addScaledVector(dir, cell);
+        const at = new THREE.Vector3(bt.col * cell, 0, bt.row * cell);
         this.frames.set(cellKey(bt), { at, yaw: Math.atan2(-dir.z, dir.x), bend: false });
         this.tilePicks.push({ def: bt, at });
         prevDef = bt;
-        prevAt = at;
       }
     }
 

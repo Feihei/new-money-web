@@ -2,8 +2,8 @@
  "board_name": "fogport",
  "start_cash": 150000,
  "cell_size": 2,
- "grid_cols": 23,
- "grid_rows": 23,
+ "grid_cols": 30,
+ "grid_rows": 29,
  "street_labels": {
   "oldport": "老码头街",
   "clocktower": "钟楼街",
@@ -96,21 +96,11 @@
    "id": 6,
    "col": 13,
    "row": 1,
-   "type": "shop",
-   "name": "码头百货",
-   "data": {
-    "stock": "stock_003"
-   }
-  },
-  {
-   "id": 7,
-   "col": 14,
-   "row": 1,
    "type": "road",
    "name": "街口"
   },
   {
-   "id": 8,
+   "id": 7,
    "col": 15,
    "row": 2,
    "type": "property",
@@ -118,33 +108,43 @@
    "land_id": 4
   },
   {
-   "id": 9,
-   "col": 16,
+   "id": 8,
+   "col": 17,
    "row": 3,
    "type": "property",
    "name": "钟楼街2号",
    "land_id": 5
   },
   {
-   "id": 10,
-   "col": 17,
+   "id": 9,
+   "col": 19,
    "row": 4,
    "type": "property",
    "name": "钟楼街3号",
    "land_id": 6
   },
   {
-   "id": 11,
-   "col": 18,
+   "id": 10,
+   "col": 21,
    "row": 5,
    "type": "property",
    "name": "钟楼街4号",
    "land_id": 7
   },
   {
-   "id": 12,
-   "col": 19,
+   "id": 11,
+   "col": 23,
    "row": 6,
+   "type": "shop",
+   "name": "码头百货",
+   "data": {
+    "stock": "stock_003"
+   }
+  },
+  {
+   "id": 12,
+   "col": 25,
+   "row": 7,
    "type": "company",
    "name": "雾港航运",
    "data": {
@@ -159,38 +159,77 @@
   },
   {
    "id": 13,
-   "col": 20,
-   "row": 7,
+   "col": 27,
+   "row": 8,
    "type": "news",
    "name": "新闻中心"
   },
   {
    "id": 14,
-   "col": 20,
-   "row": 8,
+   "col": 27,
+   "row": 9,
    "type": "property",
    "name": "铁桥路1号",
    "land_id": 8
   },
   {
    "id": 15,
-   "col": 20,
-   "row": 9,
+   "col": 27,
+   "row": 10,
    "type": "property",
    "name": "铁桥路2号",
    "land_id": 8
   },
   {
    "id": 16,
-   "col": 20,
-   "row": 10,
+   "col": 27,
+   "row": 11,
    "type": "arcade",
    "name": "雾港游乐场"
   },
   {
    "id": 17,
-   "col": 20,
-   "row": 11,
+   "col": 27,
+   "row": 12,
+   "type": "lottery",
+   "name": "彩票中心"
+  },
+  {
+   "id": 18,
+   "col": 26,
+   "row": 14,
+   "type": "property",
+   "name": "潮汐路1号",
+   "land_id": 9
+  },
+  {
+   "id": 19,
+   "col": 25,
+   "row": 16,
+   "type": "property",
+   "name": "潮汐路2号",
+   "land_id": 10
+  },
+  {
+   "id": 20,
+   "col": 24,
+   "row": 18,
+   "type": "property",
+   "name": "潮汐路3号",
+   "land_id": 11
+  },
+  {
+   "id": 21,
+   "col": 23,
+   "row": 20,
+   "type": "property",
+   "name": "潮汐路4号",
+   "land_id": 12
+  },
+  {
+   "id": 22,
+   "col": 22,
+   "row": 22,
    "type": "coupon",
    "name": "点券箱",
    "data": {
@@ -199,132 +238,45 @@
    }
   },
   {
-   "id": 18,
-   "col": 20,
-   "row": 12,
-   "type": "fate",
-   "name": "命运"
-  },
-  {
-   "id": 19,
-   "col": 19,
-   "row": 13,
-   "type": "property",
-   "name": "潮汐路1号",
-   "land_id": 9
-  },
-  {
-   "id": 20,
-   "col": 18,
-   "row": 14,
-   "type": "property",
-   "name": "潮汐路2号",
-   "land_id": 10
-  },
-  {
-   "id": 21,
-   "col": 17,
-   "row": 15,
-   "type": "property",
-   "name": "潮汐路3号",
-   "land_id": 11
-  },
-  {
-   "id": 22,
-   "col": 16,
-   "row": 16,
-   "type": "property",
-   "name": "潮汐路4号",
-   "land_id": 12
-  },
-  {
    "id": 23,
-   "col": 15,
-   "row": 17,
-   "type": "coupon",
-   "name": "点券箱",
-   "data": {
-    "coupon": 50,
-    "refresh": 6
-   }
-  },
-  {
-   "id": 24,
-   "col": 14,
-   "row": 18,
+   "col": 21,
+   "row": 24,
    "type": "magic",
    "name": "魔法屋"
   },
   {
-   "id": 25,
-   "col": 13,
-   "row": 19,
-   "type": "road",
-   "name": "街口"
-  },
-  {
-   "id": 26,
-   "col": 12,
-   "row": 19,
-   "type": "property",
-   "name": "东岸街1号",
-   "land_id": 13
-  },
-  {
-   "id": 27,
-   "col": 11,
-   "row": 19,
-   "type": "property",
-   "name": "东岸街2号",
-   "land_id": 13
-  },
-  {
-   "id": 28,
-   "col": 10,
-   "row": 19,
-   "type": "fate",
-   "name": "命运"
-  },
-  {
-   "id": 29,
-   "col": 9,
-   "row": 19,
-   "type": "road",
-   "name": "街口"
-  },
-  {
-   "id": 30,
-   "col": 8,
-   "row": 19,
+   "id": 24,
+   "col": 20,
+   "row": 26,
    "type": "hospital",
    "name": "雾港医院",
    "branch": {
     "type": "hospital",
     "tiles": [
      {
-      "col": 8,
-      "row": 18,
+      "col": 20,
+      "row": 25,
       "type": "road",
       "name": "探病路",
       "data": {}
      },
      {
-      "col": 8,
-      "row": 17,
+      "col": 20,
+      "row": 24,
       "type": "road",
       "name": "探病路",
       "data": {}
      },
      {
-      "col": 8,
-      "row": 16,
+      "col": 20,
+      "row": 23,
       "type": "road",
       "name": "探病路",
       "data": {}
      },
      {
-      "col": 8,
-      "row": 15,
+      "col": 20,
+      "row": 22,
       "type": "hospital",
       "name": "雾港医院",
       "data": {}
@@ -333,41 +285,82 @@
    }
   },
   {
-   "id": 31,
-   "col": 7,
-   "row": 18,
+   "id": 25,
+   "col": 19,
+   "row": 26,
+   "type": "property",
+   "name": "东岸街1号",
+   "land_id": 13
+  },
+  {
+   "id": 26,
+   "col": 18,
+   "row": 26,
+   "type": "property",
+   "name": "东岸街2号",
+   "land_id": 13
+  },
+  {
+   "id": 27,
+   "col": 17,
+   "row": 26,
+   "type": "coupon",
+   "name": "点券箱",
+   "data": {
+    "coupon": 50,
+    "refresh": 6
+   }
+  },
+  {
+   "id": 28,
+   "col": 16,
+   "row": 26,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 29,
+   "col": 15,
+   "row": 26,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 30,
+   "col": 13,
+   "row": 25,
    "type": "property",
    "name": "云梯路1号",
    "land_id": 14
   },
   {
-   "id": 32,
-   "col": 6,
-   "row": 17,
+   "id": 31,
+   "col": 11,
+   "row": 24,
    "type": "property",
    "name": "云梯路2号",
    "land_id": 15
   },
   {
-   "id": 33,
-   "col": 5,
-   "row": 16,
+   "id": 32,
+   "col": 9,
+   "row": 23,
    "type": "property",
    "name": "云梯路3号",
    "land_id": 16
   },
   {
-   "id": 34,
-   "col": 4,
-   "row": 15,
+   "id": 33,
+   "col": 7,
+   "row": 22,
    "type": "property",
    "name": "云梯路4号",
    "land_id": 17
   },
   {
-   "id": 35,
-   "col": 3,
-   "row": 14,
+   "id": 34,
+   "col": 5,
+   "row": 21,
    "type": "company",
    "name": "雾港地产",
    "data": {
@@ -381,77 +374,84 @@
    }
   },
   {
+   "id": 35,
+   "col": 3,
+   "row": 20,
+   "type": "fate",
+   "name": "命运"
+  },
+  {
    "id": 36,
-   "col": 2,
-   "row": 13,
-   "type": "road",
-   "name": "街口"
+   "col": 1,
+   "row": 19,
+   "type": "fate",
+   "name": "命运"
   },
   {
    "id": 37,
-   "col": 2,
-   "row": 12,
+   "col": 1,
+   "row": 18,
    "type": "property",
    "name": "南屏街1号",
    "land_id": 18
   },
   {
    "id": 38,
-   "col": 2,
-   "row": 11,
+   "col": 1,
+   "row": 17,
    "type": "property",
    "name": "南屏街2号",
    "land_id": 19
   },
   {
    "id": 39,
-   "col": 2,
-   "row": 10,
+   "col": 1,
+   "row": 16,
    "type": "property",
    "name": "南屏街3号",
    "land_id": 20
   },
   {
    "id": 40,
-   "col": 2,
-   "row": 9,
+   "col": 1,
+   "row": 15,
    "type": "property",
    "name": "南屏街4号",
    "land_id": 21
   },
   {
    "id": 41,
-   "col": 2,
-   "row": 8,
+   "col": 1,
+   "row": 14,
    "type": "jail",
    "name": "看守所",
    "branch": {
     "type": "jail",
     "tiles": [
      {
+      "col": 2,
+      "row": 14,
+      "type": "road",
+      "name": "探监路",
+      "data": {}
+     },
+     {
       "col": 3,
-      "row": 8,
+      "row": 14,
       "type": "road",
       "name": "探监路",
       "data": {}
      },
      {
       "col": 4,
-      "row": 8,
+      "row": 14,
       "type": "road",
       "name": "探监路",
       "data": {}
      },
      {
       "col": 5,
-      "row": 8,
-      "type": "road",
-      "name": "探监路",
-      "data": {}
-     },
-     {
-      "col": 6,
-      "row": 8,
+      "row": 14,
       "type": "jail",
       "name": "看守所",
       "data": {}
@@ -461,52 +461,52 @@
   },
   {
    "id": 42,
-   "col": 2,
-   "row": 7,
-   "type": "shop",
-   "name": "潮汐百货",
-   "data": {
-    "stock": "stock_004"
-   }
+   "col": 1,
+   "row": 13,
+   "type": "road",
+   "name": "街口"
   },
   {
    "id": 43,
    "col": 2,
-   "row": 6,
-   "type": "lottery",
-   "name": "彩票中心"
-  },
-  {
-   "id": 44,
-   "col": 3,
-   "row": 5,
+   "row": 11,
    "type": "property",
    "name": "中央街1号",
    "land_id": 22
   },
   {
-   "id": 45,
-   "col": 4,
-   "row": 4,
+   "id": 44,
+   "col": 3,
+   "row": 9,
    "type": "property",
    "name": "中央街2号",
    "land_id": 23
   },
   {
-   "id": 46,
-   "col": 5,
-   "row": 3,
+   "id": 45,
+   "col": 4,
+   "row": 7,
    "type": "property",
    "name": "中央街3号",
    "land_id": 24
   },
   {
-   "id": 47,
-   "col": 6,
-   "row": 2,
+   "id": 46,
+   "col": 5,
+   "row": 5,
    "type": "property",
    "name": "中央街4号",
    "land_id": 25
+  },
+  {
+   "id": 47,
+   "col": 6,
+   "row": 3,
+   "type": "shop",
+   "name": "潮汐百货",
+   "data": {
+    "stock": "stock_004"
+   }
   }
  ],
  "lands": [
@@ -596,8 +596,8 @@
   },
   {
    "id": 4,
-   "col": 16,
-   "row": 2,
+   "col": 15,
+   "row": 1,
    "size": 1,
    "name": "钟楼街1号",
    "owner": null,
@@ -618,7 +618,7 @@
   {
    "id": 5,
    "col": 17,
-   "row": 3,
+   "row": 2,
    "size": 1,
    "name": "钟楼街2号",
    "owner": null,
@@ -638,8 +638,8 @@
   },
   {
    "id": 6,
-   "col": 18,
-   "row": 4,
+   "col": 19,
+   "row": 3,
    "size": 1,
    "name": "钟楼街3号",
    "owner": null,
@@ -659,8 +659,8 @@
   },
   {
    "id": 7,
-   "col": 19,
-   "row": 5,
+   "col": 21,
+   "row": 4,
    "size": 1,
    "name": "钟楼街4号",
    "owner": null,
@@ -680,8 +680,8 @@
   },
   {
    "id": 8,
-   "col": 21,
-   "row": 8,
+   "col": 28,
+   "row": 9,
    "size": 2,
    "name": "铁桥路1号",
    "owner": null,
@@ -701,8 +701,8 @@
   },
   {
    "id": 9,
-   "col": 20,
-   "row": 13,
+   "col": 27,
+   "row": 14,
    "size": 1,
    "name": "潮汐路1号",
    "owner": null,
@@ -722,8 +722,8 @@
   },
   {
    "id": 10,
-   "col": 19,
-   "row": 14,
+   "col": 26,
+   "row": 16,
    "size": 1,
    "name": "潮汐路2号",
    "owner": null,
@@ -743,8 +743,8 @@
   },
   {
    "id": 11,
-   "col": 18,
-   "row": 15,
+   "col": 25,
+   "row": 18,
    "size": 1,
    "name": "潮汐路3号",
    "owner": null,
@@ -764,8 +764,8 @@
   },
   {
    "id": 12,
-   "col": 17,
-   "row": 16,
+   "col": 24,
+   "row": 20,
    "size": 1,
    "name": "潮汐路4号",
    "owner": null,
@@ -785,8 +785,8 @@
   },
   {
    "id": 13,
-   "col": 11,
-   "row": 20,
+   "col": 18,
+   "row": 27,
    "size": 2,
    "name": "东岸街1号",
    "owner": null,
@@ -820,8 +820,8 @@
   },
   {
    "id": 14,
-   "col": 6,
-   "row": 18,
+   "col": 13,
+   "row": 26,
    "size": 1,
    "name": "云梯路1号",
    "owner": null,
@@ -841,8 +841,8 @@
   },
   {
    "id": 15,
-   "col": 5,
-   "row": 17,
+   "col": 11,
+   "row": 25,
    "size": 1,
    "name": "云梯路2号",
    "owner": null,
@@ -862,8 +862,8 @@
   },
   {
    "id": 16,
-   "col": 4,
-   "row": 16,
+   "col": 9,
+   "row": 24,
    "size": 1,
    "name": "云梯路3号",
    "owner": null,
@@ -883,8 +883,8 @@
   },
   {
    "id": 17,
-   "col": 3,
-   "row": 15,
+   "col": 7,
+   "row": 23,
    "size": 1,
    "name": "云梯路4号",
    "owner": null,
@@ -904,8 +904,8 @@
   },
   {
    "id": 18,
-   "col": 1,
-   "row": 12,
+   "col": 0,
+   "row": 18,
    "size": 1,
    "name": "南屏街1号",
    "owner": null,
@@ -925,8 +925,8 @@
   },
   {
    "id": 19,
-   "col": 1,
-   "row": 11,
+   "col": 0,
+   "row": 17,
    "size": 1,
    "name": "南屏街2号",
    "owner": null,
@@ -946,8 +946,8 @@
   },
   {
    "id": 20,
-   "col": 1,
-   "row": 10,
+   "col": 0,
+   "row": 16,
    "size": 1,
    "name": "南屏街3号",
    "owner": null,
@@ -967,8 +967,8 @@
   },
   {
    "id": 21,
-   "col": 1,
-   "row": 9,
+   "col": 0,
+   "row": 15,
    "size": 1,
    "name": "南屏街4号",
    "owner": null,
@@ -988,8 +988,8 @@
   },
   {
    "id": 22,
-   "col": 2,
-   "row": 5,
+   "col": 1,
+   "row": 11,
    "size": 1,
    "name": "中央街1号",
    "owner": null,
@@ -1009,8 +1009,8 @@
   },
   {
    "id": 23,
-   "col": 3,
-   "row": 4,
+   "col": 2,
+   "row": 9,
    "size": 1,
    "name": "中央街2号",
    "owner": null,
@@ -1030,8 +1030,8 @@
   },
   {
    "id": 24,
-   "col": 4,
-   "row": 3,
+   "col": 3,
+   "row": 7,
    "size": 1,
    "name": "中央街3号",
    "owner": null,
@@ -1051,8 +1051,8 @@
   },
   {
    "id": 25,
-   "col": 5,
-   "row": 2,
+   "col": 4,
+   "row": 5,
    "size": 1,
    "name": "中央街4号",
    "owner": null,

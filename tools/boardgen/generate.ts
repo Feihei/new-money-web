@@ -212,11 +212,12 @@ export function generateBoard(spec: MapSpec): GeneratedBoard {
     const cells = propertyBySegment.get(i) ?? [];
     const size = street.landType === 'commercial' ? 2 : 1;
     if (size === 2) {
+      const unit = Math.max(Math.abs(run.dir.col), Math.abs(run.dir.row)) === 1;
       const axis = run.dir.col === 0 || run.dir.row === 0;
-      if (!axis) {
+      if (!unit || !axis) {
         throw new Error(
-          `街 ${street.label} 是斜街，不能挂 2×2 商业地：2×2 的地必须整块落在街的一侧，` +
-            '斜街放不下（会被道路格压到）。请把商业地放到正交的街上。',
+          `商业地 ${street.label} 所在的街不是「一格一步的正交街」，放不下 2×2：2×2 的地必须整块落在街的一侧，` +
+            '斜街或跨两格的街都会让两个绑定格离得太远。请把商业地放到正交的单位街上。',
         );
       }
       const [a, b] = cells as [Cell, Cell];
@@ -355,23 +356,23 @@ function flip(side: Cell): Cell {
 }
 
 /**
- * 选地块摆哪一侧。
- * - 正交街：取背离环心的法线（横向或纵向一格）。
- * - 斜街：整体横移一格（朝环外），与《大富翁4》参考盘的斜街楼群一致。
+ * 选地块摆哪一侧：贴在街的「侧面」一格。
+ * 主轴是 x（横街、浅斜街）就上下错开，主轴是 y（纵街、陡斜街）就左右错开，
+ * 45°（两轴相等）按参考盘惯例横移。方向取背离环心的那一侧。
  */
 function pickSide(run: Run, center: Cell, side: 'auto' | 'inside' | 'outside'): Cell {
   const probe = run.cells[Math.floor(run.cells.length / 2)]!;
-  const diag = run.dir.col !== 0 && run.dir.row !== 0;
-  if (diag) {
-    const away: Cell = probe.col >= center.col ? { col: 1, row: 0 } : { col: -1, row: 0 };
-    return side === 'inside' ? flip(away) : away;
-  }
-  const [n1, n2] = normals(run.dir);
-  const out1 = (probe.col - center.col) * n1.col + (probe.row - center.row) * n1.row;
-  const out2 = (probe.col - center.col) * n2.col + (probe.row - center.row) * n2.row;
-  const away = out1 >= out2 ? n1 : n2;
-  if (side === 'inside') return out1 >= out2 ? n2 : n1;
-  return away;
+  const dx = Math.abs(run.dir.col);
+  const dy = Math.abs(run.dir.row);
+  const horizontal = dy >= dx;
+  const away: Cell = horizontal
+    ? probe.col >= center.col
+      ? { col: 1, row: 0 }
+      : { col: -1, row: 0 }
+    : probe.row >= center.row
+      ? { col: 0, row: 1 }
+      : { col: 0, row: -1 };
+  return side === 'inside' ? flip(away) : away;
 }
 
 const DEFAULT_NAMES: Partial<Record<TileKind, string>> = {

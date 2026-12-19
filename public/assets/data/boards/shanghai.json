@@ -2,8 +2,8 @@
  "board_name": "shanghai",
  "start_cash": 200000,
  "cell_size": 2,
- "grid_cols": 23,
- "grid_rows": 23,
+ "grid_cols": 29,
+ "grid_rows": 29,
  "street_labels": {
   "yangpu": "杨浦路",
   "jingan": "静安路",
@@ -44,14 +44,14 @@
  "loop": [
   {
    "id": 0,
-   "col": 8,
+   "col": 15,
    "row": 1,
    "type": "bank",
    "name": "上海银行"
   },
   {
    "id": 1,
-   "col": 9,
+   "col": 16,
    "row": 1,
    "type": "property",
    "name": "杨浦路1号",
@@ -59,7 +59,7 @@
   },
   {
    "id": 2,
-   "col": 10,
+   "col": 17,
    "row": 1,
    "type": "property",
    "name": "杨浦路2号",
@@ -67,7 +67,7 @@
   },
   {
    "id": 3,
-   "col": 11,
+   "col": 18,
    "row": 1,
    "type": "property",
    "name": "杨浦路3号",
@@ -75,7 +75,7 @@
   },
   {
    "id": 4,
-   "col": 12,
+   "col": 19,
    "row": 1,
    "type": "property",
    "name": "杨浦路4号",
@@ -83,7 +83,7 @@
   },
   {
    "id": 5,
-   "col": 13,
+   "col": 20,
    "row": 1,
    "type": "coupon",
    "name": "点券箱",
@@ -94,8 +94,47 @@
   },
   {
    "id": 6,
-   "col": 14,
+   "col": 21,
    "row": 1,
+   "type": "road",
+   "name": "街口"
+  },
+  {
+   "id": 7,
+   "col": 22,
+   "row": 3,
+   "type": "property",
+   "name": "静安路1号",
+   "land_id": 4
+  },
+  {
+   "id": 8,
+   "col": 23,
+   "row": 5,
+   "type": "property",
+   "name": "静安路2号",
+   "land_id": 5
+  },
+  {
+   "id": 9,
+   "col": 24,
+   "row": 7,
+   "type": "property",
+   "name": "静安路3号",
+   "land_id": 6
+  },
+  {
+   "id": 10,
+   "col": 25,
+   "row": 9,
+   "type": "property",
+   "name": "静安路4号",
+   "land_id": 7
+  },
+  {
+   "id": 11,
+   "col": 26,
+   "row": 11,
    "type": "shop",
    "name": "南京东路百货",
    "data": {
@@ -103,87 +142,48 @@
    }
   },
   {
-   "id": 7,
-   "col": 15,
-   "row": 1,
-   "type": "road",
-   "name": "街口"
-  },
-  {
-   "id": 8,
-   "col": 16,
-   "row": 2,
-   "type": "property",
-   "name": "静安路1号",
-   "land_id": 4
-  },
-  {
-   "id": 9,
-   "col": 17,
-   "row": 3,
-   "type": "property",
-   "name": "静安路2号",
-   "land_id": 5
-  },
-  {
-   "id": 10,
-   "col": 18,
-   "row": 4,
-   "type": "property",
-   "name": "静安路3号",
-   "land_id": 6
-  },
-  {
-   "id": 11,
-   "col": 19,
-   "row": 5,
-   "type": "property",
-   "name": "静安路4号",
-   "land_id": 7
-  },
-  {
    "id": 12,
-   "col": 20,
-   "row": 6,
-   "type": "fate",
-   "name": "命运"
+   "col": 27,
+   "row": 13,
+   "type": "news",
+   "name": "新闻中心"
   },
   {
    "id": 13,
-   "col": 20,
-   "row": 7,
+   "col": 27,
+   "row": 14,
    "type": "property",
    "name": "外滩街1号",
    "land_id": 8
   },
   {
    "id": 14,
-   "col": 20,
-   "row": 8,
+   "col": 27,
+   "row": 15,
    "type": "property",
    "name": "外滩街2号",
    "land_id": 9
   },
   {
    "id": 15,
-   "col": 20,
-   "row": 9,
+   "col": 27,
+   "row": 16,
    "type": "property",
    "name": "外滩街3号",
    "land_id": 10
   },
   {
    "id": 16,
-   "col": 20,
-   "row": 10,
+   "col": 27,
+   "row": 17,
    "type": "property",
    "name": "外滩街4号",
    "land_id": 11
   },
   {
    "id": 17,
-   "col": 20,
-   "row": 11,
+   "col": 27,
+   "row": 18,
    "type": "coupon",
    "name": "点券箱",
    "data": {
@@ -193,8 +193,8 @@
   },
   {
    "id": 18,
-   "col": 20,
-   "row": 12,
+   "col": 27,
+   "row": 19,
    "type": "company",
    "name": "申城科技",
    "data": {
@@ -209,84 +209,117 @@
   },
   {
    "id": 19,
-   "col": 20,
-   "row": 13,
-   "type": "news",
-   "name": "新闻中心"
+   "col": 27,
+   "row": 20,
+   "type": "lottery",
+   "name": "彩票中心"
   },
   {
    "id": 20,
-   "col": 19,
-   "row": 14,
+   "col": 25,
+   "row": 21,
    "type": "property",
    "name": "徐汇路1号",
    "land_id": 12
   },
   {
    "id": 21,
-   "col": 18,
-   "row": 15,
+   "col": 23,
+   "row": 22,
    "type": "property",
    "name": "徐汇路2号",
    "land_id": 13
   },
   {
    "id": 22,
-   "col": 17,
-   "row": 16,
+   "col": 21,
+   "row": 23,
    "type": "property",
    "name": "徐汇路3号",
    "land_id": 14
   },
   {
    "id": 23,
-   "col": 16,
-   "row": 17,
+   "col": 19,
+   "row": 24,
    "type": "property",
    "name": "徐汇路4号",
    "land_id": 15
   },
   {
    "id": 24,
-   "col": 15,
-   "row": 18,
+   "col": 17,
+   "row": 25,
    "type": "fate",
    "name": "命运"
   },
   {
    "id": 25,
-   "col": 14,
-   "row": 19,
-   "type": "lottery",
-   "name": "彩票中心"
+   "col": 15,
+   "row": 26,
+   "type": "hospital",
+   "name": "仁济医院",
+   "branch": {
+    "type": "hospital",
+    "tiles": [
+     {
+      "col": 15,
+      "row": 25,
+      "type": "road",
+      "name": "探病路",
+      "data": {}
+     },
+     {
+      "col": 15,
+      "row": 24,
+      "type": "road",
+      "name": "探病路",
+      "data": {}
+     },
+     {
+      "col": 15,
+      "row": 23,
+      "type": "road",
+      "name": "探病路",
+      "data": {}
+     },
+     {
+      "col": 15,
+      "row": 22,
+      "type": "hospital",
+      "name": "仁济医院",
+      "data": {}
+     }
+    ]
+   }
   },
   {
    "id": 26,
-   "col": 13,
-   "row": 19,
+   "col": 14,
+   "row": 26,
    "type": "property",
    "name": "黄浦路1号",
    "land_id": 16
   },
   {
    "id": 27,
-   "col": 12,
-   "row": 19,
+   "col": 13,
+   "row": 26,
    "type": "property",
    "name": "黄浦路2号",
    "land_id": 16
   },
   {
    "id": 28,
-   "col": 11,
-   "row": 19,
+   "col": 12,
+   "row": 26,
    "type": "arcade",
    "name": "外滩游乐场"
   },
   {
    "id": 29,
-   "col": 10,
-   "row": 19,
+   "col": 11,
+   "row": 26,
    "type": "coupon",
    "name": "点券箱",
    "data": {
@@ -296,100 +329,67 @@
   },
   {
    "id": 30,
-   "col": 9,
-   "row": 19,
-   "type": "hospital",
-   "name": "仁济医院",
-   "branch": {
-    "type": "hospital",
-    "tiles": [
-     {
-      "col": 9,
-      "row": 18,
-      "type": "road",
-      "name": "探病路",
-      "data": {}
-     },
-     {
-      "col": 9,
-      "row": 17,
-      "type": "road",
-      "name": "探病路",
-      "data": {}
-     },
-     {
-      "col": 9,
-      "row": 16,
-      "type": "road",
-      "name": "探病路",
-      "data": {}
-     },
-     {
-      "col": 9,
-      "row": 15,
-      "type": "hospital",
-      "name": "仁济医院",
-      "data": {}
-     }
-    ]
-   }
+   "col": 10,
+   "row": 26,
+   "type": "road",
+   "name": "街口"
   },
   {
    "id": 31,
-   "col": 8,
-   "row": 18,
+   "col": 9,
+   "row": 24,
    "type": "property",
    "name": "浦东路1号",
    "land_id": 17
   },
   {
    "id": 32,
-   "col": 7,
-   "row": 17,
+   "col": 8,
+   "row": 22,
    "type": "property",
    "name": "浦东路2号",
    "land_id": 18
   },
   {
    "id": 33,
-   "col": 6,
-   "row": 16,
+   "col": 7,
+   "row": 20,
    "type": "property",
    "name": "浦东路3号",
    "land_id": 19
   },
   {
    "id": 34,
-   "col": 5,
-   "row": 15,
+   "col": 6,
+   "row": 18,
    "type": "property",
    "name": "浦东路4号",
    "land_id": 20
   },
   {
    "id": 35,
-   "col": 4,
-   "row": 14,
+   "col": 5,
+   "row": 16,
    "type": "magic",
    "name": "魔法屋"
   },
   {
    "id": 36,
-   "col": 3,
-   "row": 13,
+   "col": 4,
+   "row": 14,
    "type": "road",
    "name": "街口"
   },
   {
    "id": 37,
-   "col": 2,
+   "col": 3,
    "row": 12,
-   "type": "road",
-   "name": "街口"
+   "type": "fate",
+   "name": "命运"
   },
   {
    "id": 38,
-   "col": 2,
+   "col": 3,
    "row": 11,
    "type": "property",
    "name": "虹口路1号",
@@ -397,7 +397,7 @@
   },
   {
    "id": 39,
-   "col": 2,
+   "col": 3,
    "row": 10,
    "type": "property",
    "name": "虹口路2号",
@@ -405,20 +405,13 @@
   },
   {
    "id": 40,
-   "col": 2,
+   "col": 3,
    "row": 9,
    "type": "jail",
    "name": "看守所",
    "branch": {
     "type": "jail",
     "tiles": [
-     {
-      "col": 3,
-      "row": 9,
-      "type": "road",
-      "name": "探监路",
-      "data": {}
-     },
      {
       "col": 4,
       "row": 9,
@@ -436,6 +429,13 @@
      {
       "col": 6,
       "row": 9,
+      "type": "road",
+      "name": "探监路",
+      "data": {}
+     },
+     {
+      "col": 7,
+      "row": 9,
       "type": "jail",
       "name": "看守所",
       "data": {}
@@ -445,7 +445,7 @@
   },
   {
    "id": 41,
-   "col": 2,
+   "col": 3,
    "row": 8,
    "type": "company",
    "name": "浦江地产",
@@ -461,14 +461,14 @@
   },
   {
    "id": 42,
-   "col": 2,
+   "col": 3,
    "row": 7,
    "type": "road",
    "name": "街口"
   },
   {
    "id": 43,
-   "col": 3,
+   "col": 5,
    "row": 6,
    "type": "property",
    "name": "陆家嘴街1号",
@@ -476,7 +476,7 @@
   },
   {
    "id": 44,
-   "col": 4,
+   "col": 7,
    "row": 5,
    "type": "property",
    "name": "陆家嘴街2号",
@@ -484,7 +484,7 @@
   },
   {
    "id": 45,
-   "col": 5,
+   "col": 9,
    "row": 4,
    "type": "property",
    "name": "陆家嘴街3号",
@@ -492,7 +492,7 @@
   },
   {
    "id": 46,
-   "col": 6,
+   "col": 11,
    "row": 3,
    "type": "property",
    "name": "陆家嘴街4号",
@@ -500,7 +500,7 @@
   },
   {
    "id": 47,
-   "col": 7,
+   "col": 13,
    "row": 2,
    "type": "shop",
    "name": "豫园百货",
@@ -512,7 +512,7 @@
  "lands": [
   {
    "id": 0,
-   "col": 9,
+   "col": 16,
    "row": 0,
    "size": 1,
    "name": "杨浦路1号",
@@ -533,7 +533,7 @@
   },
   {
    "id": 1,
-   "col": 10,
+   "col": 17,
    "row": 0,
    "size": 1,
    "name": "杨浦路2号",
@@ -554,7 +554,7 @@
   },
   {
    "id": 2,
-   "col": 11,
+   "col": 18,
    "row": 0,
    "size": 1,
    "name": "杨浦路3号",
@@ -575,7 +575,7 @@
   },
   {
    "id": 3,
-   "col": 12,
+   "col": 19,
    "row": 0,
    "size": 1,
    "name": "杨浦路4号",
@@ -596,8 +596,8 @@
   },
   {
    "id": 4,
-   "col": 17,
-   "row": 2,
+   "col": 23,
+   "row": 3,
    "size": 1,
    "name": "静安路1号",
    "owner": null,
@@ -617,8 +617,8 @@
   },
   {
    "id": 5,
-   "col": 18,
-   "row": 3,
+   "col": 24,
+   "row": 5,
    "size": 1,
    "name": "静安路2号",
    "owner": null,
@@ -638,8 +638,8 @@
   },
   {
    "id": 6,
-   "col": 19,
-   "row": 4,
+   "col": 25,
+   "row": 7,
    "size": 1,
    "name": "静安路3号",
    "owner": null,
@@ -659,8 +659,8 @@
   },
   {
    "id": 7,
-   "col": 20,
-   "row": 5,
+   "col": 26,
+   "row": 9,
    "size": 1,
    "name": "静安路4号",
    "owner": null,
@@ -680,8 +680,8 @@
   },
   {
    "id": 8,
-   "col": 21,
-   "row": 7,
+   "col": 28,
+   "row": 14,
    "size": 1,
    "name": "外滩街1号",
    "owner": null,
@@ -701,8 +701,8 @@
   },
   {
    "id": 9,
-   "col": 21,
-   "row": 8,
+   "col": 28,
+   "row": 15,
    "size": 1,
    "name": "外滩街2号",
    "owner": null,
@@ -722,8 +722,8 @@
   },
   {
    "id": 10,
-   "col": 21,
-   "row": 9,
+   "col": 28,
+   "row": 16,
    "size": 1,
    "name": "外滩街3号",
    "owner": null,
@@ -743,8 +743,8 @@
   },
   {
    "id": 11,
-   "col": 21,
-   "row": 10,
+   "col": 28,
+   "row": 17,
    "size": 1,
    "name": "外滩街4号",
    "owner": null,
@@ -764,8 +764,8 @@
   },
   {
    "id": 12,
-   "col": 20,
-   "row": 14,
+   "col": 25,
+   "row": 22,
    "size": 1,
    "name": "徐汇路1号",
    "owner": null,
@@ -785,8 +785,8 @@
   },
   {
    "id": 13,
-   "col": 19,
-   "row": 15,
+   "col": 23,
+   "row": 23,
    "size": 1,
    "name": "徐汇路2号",
    "owner": null,
@@ -806,8 +806,8 @@
   },
   {
    "id": 14,
-   "col": 18,
-   "row": 16,
+   "col": 21,
+   "row": 24,
    "size": 1,
    "name": "徐汇路3号",
    "owner": null,
@@ -827,8 +827,8 @@
   },
   {
    "id": 15,
-   "col": 17,
-   "row": 17,
+   "col": 19,
+   "row": 25,
    "size": 1,
    "name": "徐汇路4号",
    "owner": null,
@@ -848,8 +848,8 @@
   },
   {
    "id": 16,
-   "col": 12,
-   "row": 20,
+   "col": 13,
+   "row": 27,
    "size": 2,
    "name": "黄浦路1号",
    "owner": null,
@@ -869,8 +869,8 @@
   },
   {
    "id": 17,
-   "col": 7,
-   "row": 18,
+   "col": 8,
+   "row": 24,
    "size": 1,
    "name": "浦东路1号",
    "owner": null,
@@ -890,8 +890,8 @@
   },
   {
    "id": 18,
-   "col": 6,
-   "row": 17,
+   "col": 7,
+   "row": 22,
    "size": 1,
    "name": "浦东路2号",
    "owner": null,
@@ -911,8 +911,8 @@
   },
   {
    "id": 19,
-   "col": 5,
-   "row": 16,
+   "col": 6,
+   "row": 20,
    "size": 1,
    "name": "浦东路3号",
    "owner": null,
@@ -932,8 +932,8 @@
   },
   {
    "id": 20,
-   "col": 4,
-   "row": 15,
+   "col": 5,
+   "row": 18,
    "size": 1,
    "name": "浦东路4号",
    "owner": null,
@@ -953,7 +953,7 @@
   },
   {
    "id": 21,
-   "col": 0,
+   "col": 1,
    "row": 10,
    "size": 2,
    "name": "虹口路1号",
@@ -988,8 +988,8 @@
   },
   {
    "id": 22,
-   "col": 2,
-   "row": 6,
+   "col": 5,
+   "row": 5,
    "size": 1,
    "name": "陆家嘴街1号",
    "owner": null,
@@ -1009,8 +1009,8 @@
   },
   {
    "id": 23,
-   "col": 3,
-   "row": 5,
+   "col": 7,
+   "row": 4,
    "size": 1,
    "name": "陆家嘴街2号",
    "owner": null,
@@ -1030,8 +1030,8 @@
   },
   {
    "id": 24,
-   "col": 4,
-   "row": 4,
+   "col": 9,
+   "row": 3,
    "size": 1,
    "name": "陆家嘴街3号",
    "owner": null,
@@ -1051,8 +1051,8 @@
   },
   {
    "id": 25,
-   "col": 5,
-   "row": 3,
+   "col": 11,
+   "row": 2,
    "size": 1,
    "name": "陆家嘴街4号",
    "owner": null,

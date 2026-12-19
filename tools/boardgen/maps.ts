@@ -1,10 +1,11 @@
 /**
  * 棋盘地图定义：地形轮廓 → 直线街 → 街区。
  *
- * 每张盘都是「八方向闭合轮廓」：4 条正交大街 + 4 段 45° 切角。
- * 切角不是凑数格，而是《大富翁4》式的斜街——沿斜街排一列楼；
- * 环上的特殊格（银行 / 点券 / 游乐场 / 商店 / 公司…）分散在街与街之间，
- * 不再像老地图那样在边上挤成一长条。
+ * 每张盘都是「八段闭合轮廓」：4 条正交大街 + 4 段斜街。
+ * 斜街不是一律 45°——坡度可以是 26.6°（(2,1)/(1,2) 步）也可以是 63.4°，
+ * 拐角处的转折角因此自由混用；轮廓顶点的位移按最大公约数约分，
+ * 约分出来的整向量就是这条街的「一步走多远」。
+ * 大街长短也不一样（5~7 步不等），整张盘才不像模具压出来的。
  *
  * 经济数据（街名、地价、租金表、升级价、设施收费）沿用原盘，只有形状和排布变了。
  */
@@ -21,25 +22,30 @@ const FACILITY_FEES = {
   gas_station: { per_step: { rate: 150, requires_mount: true } },
 };
 
-/** 上海盘：外滩—陆家嘴一线，切角大小不等，西边探监、东边探病伸进市中心。 */
+/**
+ * 上海盘：外滩—陆家嘴一线。
+ * 轮廓（顺时针）：上街 → 右上斜街 → 右街 → 右下斜街 → 下街 → 左下斜街 → 左街 → 左上斜街。
+ * 坡度混用：右上 63.4°、右下 26.6°、左下 63.4°、左上 26.6°，转折角不再一律 45°。
+ * 大街 6~7 步、斜街 6 步，长短不齐；西边探监、东边探病伸进市中心。
+ */
 export const SHANGHAI: MapSpec = {
   name: 'shanghai',
   startCash: 200000,
   cellSize: 2,
-  cols: 23,
-  rows: 23,
+  cols: 29,
+  rows: 29,
   // 轮廓顶点（顺时针）：上街 → 右上斜街 → 右街 → 右下斜街 → 下街 → 左下斜街 → 左街 → 左上斜街
   outline: [
-    { col: 8, row: 1 },
     { col: 15, row: 1 },
-    { col: 20, row: 6 },
-    { col: 20, row: 13 },
-    { col: 14, row: 19 },
-    { col: 9, row: 19 },
-    { col: 2, row: 12 },
-    { col: 2, row: 7 },
+    { col: 21, row: 1 },
+    { col: 27, row: 13 },
+    { col: 27, row: 20 },
+    { col: 15, row: 26 },
+    { col: 10, row: 26 },
+    { col: 3, row: 12 },
+    { col: 3, row: 7 },
   ],
-  startAt: { col: 8, row: 1 },
+  startAt: { col: 15, row: 1 },
   segments: [
     {
       street: {
@@ -51,13 +57,10 @@ export const SHANGHAI: MapSpec = {
         landType: 'residential',
         cells: 4,
       },
-      mids: [
-        { kind: 'coupon', name: '点券箱', data: { coupon: 30, refresh: 6 } },
-        { kind: 'shop', name: '南京东路百货', data: { stock: 'stock_004' } },
-      ],
+      mids: [{ kind: 'coupon', name: '点券箱', data: { coupon: 30, refresh: 6 } }],
     },
     {
-      // 右上斜街：沿坡排一列楼
+      // 右上斜街：63.4° 的陡坡，一步跨一列，沿坡排一列楼
       street: {
         key: 'jingan',
         label: '静安路',
@@ -67,6 +70,7 @@ export const SHANGHAI: MapSpec = {
         landType: 'residential',
         cells: 4,
       },
+      mids: [{ kind: 'shop', name: '南京东路百货', data: { stock: 'stock_004' } }],
     },
     {
       street: {
@@ -91,6 +95,7 @@ export const SHANGHAI: MapSpec = {
       ],
     },
     {
+      // 右下斜街：26.6° 的浅坡，一步跨两列
       street: {
         key: 'xuhui',
         label: '徐汇路',
@@ -103,7 +108,7 @@ export const SHANGHAI: MapSpec = {
       mids: [{ kind: 'fate', name: '命运' }],
     },
     {
-      // 下街：黄浦路的 2×2 商业地，正交街上才放得下
+      // 下街：黄浦路的 2×2 商业地，正交的单位街上才放得下
       street: {
         key: 'huangpu',
         label: '黄浦路',
@@ -173,17 +178,18 @@ export const SHANGHAI: MapSpec = {
   ],
   corners: [
     { kind: 'road', name: '街口' },
-    { kind: 'fate', name: '命运' },
     { kind: 'news', name: '新闻中心' },
     { kind: 'lottery', name: '彩票中心' },
+    // 仁济医院：支线接入点，从南边拐角向北探进市中心
     { kind: 'hospital', name: '仁济医院' },
     { kind: 'road', name: '街口' },
+    { kind: 'fate', name: '命运' },
     { kind: 'road', name: '街口' },
     { kind: 'bank', name: '上海银行' },
   ],
   branches: [
     {
-      at: { col: 2, row: 9 },
+      at: { col: 3, row: 9 },
       kind: 'jail',
       dir: { col: 1, row: 0 },
       length: 4,
@@ -191,7 +197,7 @@ export const SHANGHAI: MapSpec = {
       roadName: '探监路',
     },
     {
-      at: { col: 9, row: 19 },
+      at: { col: 15, row: 26 },
       kind: 'hospital',
       dir: { col: 0, row: -1 },
       length: 4,
@@ -202,22 +208,26 @@ export const SHANGHAI: MapSpec = {
   facilityFees: FACILITY_FEES,
 };
 
-/** 雾港盘：同样的骨架，换一套地形——切角更斜、长短街更不均匀。 */
+/**
+ * 雾港盘：同样的骨架，换一套地形——
+ * 斜街坡度跟上海盘正好互补（右上 26.6°、右下 63.4°、左下 26.6°、左上 63.4°），
+ * 长街放在东南角、切角放在西北角，两盘一眼能看出不是同一张图。
+ */
 export const FOGPORT: MapSpec = {
   name: 'fogport',
   startCash: 150000,
   cellSize: 2,
-  cols: 23,
-  rows: 23,
+  cols: 30,
+  rows: 29,
   outline: [
     { col: 7, row: 1 },
-    { col: 14, row: 1 },
-    { col: 20, row: 7 },
-    { col: 20, row: 12 },
-    { col: 13, row: 19 },
-    { col: 8, row: 19 },
-    { col: 2, row: 13 },
-    { col: 2, row: 6 },
+    { col: 13, row: 1 },
+    { col: 27, row: 8 },
+    { col: 27, row: 12 },
+    { col: 20, row: 26 },
+    { col: 15, row: 26 },
+    { col: 1, row: 19 },
+    { col: 1, row: 13 },
   ],
   startAt: { col: 7, row: 1 },
   segments: [
@@ -231,12 +241,10 @@ export const FOGPORT: MapSpec = {
         landType: 'residential',
         cells: 4,
       },
-      mids: [
-        { kind: 'coupon', name: '点券箱', data: { coupon: 30, refresh: 6 } },
-        { kind: 'shop', name: '码头百货', data: { stock: 'stock_003' } },
-      ],
+      mids: [{ kind: 'coupon', name: '点券箱', data: { coupon: 30, refresh: 6 } }],
     },
     {
+      // 右上斜街：26.6° 的浅坡，一步跨两列
       street: {
         key: 'clocktower',
         label: '钟楼街',
@@ -247,6 +255,7 @@ export const FOGPORT: MapSpec = {
         cells: 4,
       },
       mids: [
+        { kind: 'shop', name: '码头百货', data: { stock: 'stock_003' } },
         {
           kind: 'company',
           name: '雾港航运',
@@ -258,6 +267,7 @@ export const FOGPORT: MapSpec = {
       ],
     },
     {
+      // 右街：铁桥路的 2×2 商业地，正交的单位街上才放得下
       street: {
         key: 'ironbridge',
         label: '铁桥路',
@@ -267,12 +277,10 @@ export const FOGPORT: MapSpec = {
         landType: 'commercial',
         cells: 2,
       },
-      mids: [
-        { kind: 'arcade', name: '雾港游乐场' },
-        { kind: 'coupon', name: '点券箱', data: { coupon: 40, refresh: 6 } },
-      ],
+      mids: [{ kind: 'arcade', name: '雾港游乐场' }],
     },
     {
+      // 右下斜街：63.4° 的陡坡
       street: {
         key: 'tidebay',
         label: '潮汐路',
@@ -283,7 +291,7 @@ export const FOGPORT: MapSpec = {
         cells: 4,
       },
       mids: [
-        { kind: 'coupon', name: '点券箱', data: { coupon: 50, refresh: 6 } },
+        { kind: 'coupon', name: '点券箱', data: { coupon: 40, refresh: 6 } },
         { kind: 'magic', name: '魔法屋' },
       ],
     },
@@ -300,7 +308,7 @@ export const FOGPORT: MapSpec = {
         fee: MALL_FEE,
       },
       mids: [
-        { kind: 'fate', name: '命运' },
+        { kind: 'coupon', name: '点券箱', data: { coupon: 50, refresh: 6 } },
         { kind: 'road', name: '街口' },
       ],
     },
@@ -323,6 +331,7 @@ export const FOGPORT: MapSpec = {
             fee: { random_stay: { sides: 6, per_day: 420 } },
           },
         },
+        { kind: 'fate', name: '命运' },
       ],
     },
     {
@@ -338,7 +347,6 @@ export const FOGPORT: MapSpec = {
       mids: [
         // 看守所：支线接入点，支线一路伸进市中心
         { kind: 'jail', name: '看守所' },
-        { kind: 'shop', name: '潮汐百货', data: { stock: 'stock_004' } },
       ],
     },
     {
@@ -351,21 +359,23 @@ export const FOGPORT: MapSpec = {
         landType: 'residential',
         cells: 4,
       },
+      mids: [{ kind: 'shop', name: '潮汐百货', data: { stock: 'stock_004' } }],
     },
   ],
   corners: [
     { kind: 'road', name: '街口' },
     { kind: 'news', name: '新闻中心' },
-    { kind: 'fate', name: '命运' },
-    { kind: 'road', name: '街口' },
+    { kind: 'lottery', name: '彩票中心' },
+    // 雾港医院：支线接入点，从南边拐角向北探进市中心
     { kind: 'hospital', name: '雾港医院' },
     { kind: 'road', name: '街口' },
-    { kind: 'lottery', name: '彩票中心' },
+    { kind: 'fate', name: '命运' },
+    { kind: 'road', name: '街口' },
     { kind: 'bank', name: '雾港银行' },
   ],
   branches: [
     {
-      at: { col: 2, row: 8 },
+      at: { col: 1, row: 14 },
       kind: 'jail',
       dir: { col: 1, row: 0 },
       length: 4,
@@ -373,7 +383,7 @@ export const FOGPORT: MapSpec = {
       roadName: '探监路',
     },
     {
-      at: { col: 8, row: 19 },
+      at: { col: 20, row: 26 },
       kind: 'hospital',
       dir: { col: 0, row: -1 },
       length: 4,

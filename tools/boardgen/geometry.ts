@@ -1,10 +1,15 @@
 /**
- * 棋盘几何：轮廓顶点 → 8 方向直线段（街段）。
+ * 棋盘几何：轮廓顶点 → 直线段（街段）。
  *
- * 这里的「轮廓」是闭合多边形，每条边必须落在 8 个方向之一（正交或 45°），
- * 这样一条边就天然是「一条直线街」——与 `board.ts` 的街规（同一街必须是
- * 连续的一段直线）对得上。地形感来自轮廓本身怎么拐，而不是靠棋盘代码。
+ * 这里的「轮廓」是闭合多边形，每条边必须是一条直线：格与格之间等距同向，
+ * 步向量取该边位移的最大公约约分后的整向量（例如 (8,4) → 步长 (2,1)，
+ * 也就是 26.6° 的浅斜街）。步向量的主轴跨度不超过 `MAX_STEP_SPAN`，
+ * 否则这一步跨太远，路网看着像断掉。
+ * 地形感来自轮廓本身怎么拐，而不是靠棋盘代码。
  */
+
+/** 主轴跨度上限：1 = 只准 8 邻接（正交 / 45°）；2 = 允许 (2,1)、(1,2) 这类浅斜街。 */
+export const MAX_STEP_SPAN = 2;
 
 export interface Cell {
   col: number;
@@ -35,11 +40,23 @@ export function stepIndex(dc: number, dr: number): number {
   return -1;
 }
 
+/** 最大公约数（把边的位移约分成「一步走多远」）。 */
+export function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
 /** 一条直线段：从起点沿固定方向走若干格。 */
 export interface Run {
   /** 段上的格子（含首尾）。 */
   cells: Cell[];
-  /** 这一段的单位方向。 */
+  /** 这一段的步向量（整向量，可以是 (2,1) 这种浅斜）。 */
   dir: Cell;
   /** 段的序号（对应轮廓里的第几条边）。 */
   index: number;
@@ -57,22 +74,22 @@ export function expandOutline(vertices: readonly Cell[]): Run[] {
     const b = vertices[(i + 1) % vertices.length]!;
     const dc = b.col - a.col;
     const dr = b.row - a.row;
-    // 方向取符号，长度另算：一条边可以走多格，但方向必须是 8 方向之一。
-    const sign = (v: number): number => (v > 0 ? 1 : v < 0 ? -1 : 0);
-    const dir = stepIndex(sign(dc), sign(dr));
-    if (dir < 0) {
+    const g = gcd(dc, dr);
+    if (g === 0) throw new Error(`边 ${i} 长度为 0：(${a.col},${a.row})`);
+    // 步向量 = 位移约分后的整向量；这条边的格子数 = g + 1。
+    const step: Cell = { col: dc / g, row: dr / g };
+    const span = Math.max(Math.abs(step.col), Math.abs(step.row));
+    if (span > MAX_STEP_SPAN) {
       throw new Error(
-        `边 ${i} 不是 8 方向直线：(${a.col},${a.row}) → (${b.col},${b.row})；` +
-          '每条边只能是正交或 45°，否则这条街就不是直线。',
+        `边 ${i} 的坡太陡：((${a.col},${a.row}) → (${b.col},${b.row})) 一步跨 ${span} 格，` +
+          `上限 ${MAX_STEP_SPAN}；请让这条边的位移含有更大的公约数。`,
       );
     }
-    const d = STEP8[dir]!;
-    const steps = Math.max(Math.abs(dc), Math.abs(dr));
     const cells: Cell[] = [];
-    for (let s = 0; s <= steps; s++) {
-      cells.push({ col: a.col + d.col * s, row: a.row + d.row * s });
+    for (let s = 0; s <= g; s++) {
+      cells.push({ col: a.col + step.col * s, row: a.row + step.row * s });
     }
-    runs.push({ cells, dir: d, index: i });
+    runs.push({ cells, dir: step, index: i });
   }
   return runs;
 }
@@ -121,7 +138,7 @@ export function adjacent8(a: Cell, b: Cell): boolean {
   return Math.abs(a.col - b.col) <= 1 && Math.abs(a.row - b.row) <= 1;
 }
 
-/** 段方向的左右法线（未归一化，斜向时长度 √2）。 */
+/** 段方向的左右法线（未归一化）。 */
 export function normals(dir: Cell): [Cell, Cell] {
   return [
     { col: dir.row, row: -dir.col },
