@@ -2,11 +2,12 @@ node_modules/
 dist/
 *.log
 .tmp/
-.box-agent/
+.box-agent*/
 tools/oracle-rng/target/
 reference/
 .trae-html-share-packages/
 .screenshots/
+.ref/
 
 *.png
 *.webp
