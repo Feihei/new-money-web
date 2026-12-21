@@ -161,6 +161,7 @@ const PHASE_HINT: Record<TurnPhaseName, string> = {
   WaitDecision: '',
   Placing: '落地中 · 点击画面跳过',
   TurnEnd: '回合结算…',
+  DayEnd: '晚间结算…',
   Over: '对局结束',
 };
 
@@ -178,6 +179,7 @@ const ROLL_LABEL: Record<TurnPhaseName, string> = {
   WaitDecision: '结算中…',
   Placing: '落定中…',
   TurnEnd: '结算中…',
+  DayEnd: '结算中…',
   Over: '对局结束',
 };
 

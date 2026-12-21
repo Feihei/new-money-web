@@ -283,7 +283,7 @@ export interface GodLeft {
   reason: GodExit;
 }
 
-/** 路上新刷出一位神（开局那两位不走这条，只有每回合补刷发）。 */
+/** 路上新刷出一位神（开局那两位不走这条，只有每天补刷发）。 */
 export interface GodAppeared {
   god: God;
   tile: TileIndex;
@@ -657,7 +657,7 @@ export interface StockTradeRequested {
   shares: number;
 }
 
-/** 踩到证券格：只报到，行情已经改到每回合结束推进。 */
+/** 踩到证券格：只报到，行情已经改到每天（一轮）结束推进。 */
 export interface StockVisited {
   player: Entity;
 }

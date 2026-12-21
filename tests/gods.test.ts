@@ -528,6 +528,9 @@ describe('天数与离场', () => {
     const g = makeGame();
     const w = g.app.world;
     clearOccupancies(g);
+    // 当夜补神会把路上的神凑到 MAX_ON_BOARD：先摆两位在远处，补神跳过，5 号格留空
+    w.spawn(Occupancy.deity('SmallRich', 10));
+    w.spawn(Occupancy.deity('SmallPoor', 15));
     waitRoll(g);
     const p0 = g.order.current()!;
     pose(g, p0, 5);

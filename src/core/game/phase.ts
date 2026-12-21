@@ -13,6 +13,7 @@ export type TurnPhaseName =
   | 'WaitDecision'
   | 'Placing'
   | 'TurnEnd'
+  | 'DayEnd'
   | 'Over';
 
 /** 初始态的 `OnEnter` 不会触发（Bevy 行为），开局装配直接把 pending 设成 TurnStart。 */

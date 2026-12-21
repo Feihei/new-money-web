@@ -12,6 +12,7 @@ import { gainCard } from '../src/core/game/hand';
 import { areaOfLands } from '../src/core/game/land';
 import { PendingDecision } from '../src/core/game/landing';
 import { Msg } from '../src/core/game/msgs';
+import { phase } from '../src/core/game/phase';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
 import { ageLandStatuses, LandStatusCell } from '../src/core/game/status';
@@ -139,7 +140,7 @@ describe('地块限时状态', () => {
     expect(cellOf(g, 0)).toBeUndefined();
   });
 
-  it('回合末那一批会自己减一天（不是每笔结算都掉）', () => {
+  it('每轮末那一批会自己减一天：一个人的回合结束不算，走完一整轮（DayEnd）才减', () => {
     const g = makeGame();
     const w = g.app.world;
     const p0 = atWaitRoll(g);
@@ -150,16 +151,29 @@ describe('地块限时状态', () => {
     play(g, p0, 'item_hike', { kind: 'Land', land: 0 });
     expect(cellOf(g, 0)?.daysLeft).toBe(5);
 
-    w.send(Msg.RequestRoll, { player: p0, dice: 0 });
-    for (let i = 0; i < 20 && g.order.current() !== p1; i++) {
-      const active = w.res(PendingDecision).active();
-      if (active) {
-        const action = active[1].kind === 'Buy' || active[1].kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
-        w.send(Msg.DecisionChosen, { player: active[0], action });
+    const playTurn = (player: Entity): void => {
+      const before = g.session.turnCount;
+      for (let i = 0; i < 80 && g.session.turnCount === before; i++) {
+        if (phase(w) === 'WaitRoll' && g.order.current() === player) {
+          w.send(Msg.RequestRoll, { player, dice: 0 });
+        }
+        const active = w.res(PendingDecision).active();
+        if (active) {
+          const action = active[1].kind === 'Buy' || active[1].kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+          w.send(Msg.DecisionChosen, { player: active[0], action });
+        }
+        step(g);
       }
-      step(g);
-    }
+      expect(g.session.turnCount).toBeGreaterThan(before);
+    };
+
+    playTurn(p0);
+    // 一个人的回合结束只是把回合交给下一位：这一天还没过完，状态不掉
     expect(g.order.current()).toBe(p1);
+    expect(cellOf(g, 0)?.daysLeft).toBe(5);
+    // 走完一整轮 → DayEnd 过一天
+    playTurn(p1);
+    step(g); // 晚间结算（DayEnd）在下一帧的进入回调里跑
     expect(cellOf(g, 0)?.daysLeft).toBe(4);
   });
 

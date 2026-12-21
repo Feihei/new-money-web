@@ -48,7 +48,7 @@ export function marketHaltNow(holidays: HolidaySet, session: GameSession, tick: 
   return marketHalt(closed, session.suspensions.daysLeft('StockMarket'));
 }
 
-/** 回合末停摆计龄（两家各减一天）。 */
+/** 每天（一轮结束的 `DayEnd`）停摆计龄（两家各减一天）。 */
 export const ageSuspensionsSystem: SysFn = (w) => {
   w.res(GameSession).suspensions.age();
 };
@@ -60,7 +60,7 @@ export function priceOf(w: World, stock: string): number | undefined {
   return undefined;
 }
 
-/** 踩到证券格：只报到，行情已经在每回合结束推进。 */
+/** 踩到证券格：只报到，行情已经在每天（一轮）结束推进。 */
 export const settleMarketLanding: SysFn = (w) => {
   const landing = w.res(Landing).value;
   if (!landing || landing.domain !== 'Market') return;
@@ -100,8 +100,8 @@ function payDividends(w: World, ledger: Ledger, session: GameSession, rules: Gam
   }
 }
 
-/** 回合结束 = 一天过去：休市那天 tick 照走、行情不推，分红照发。 */
-export const marketTickOnTurnEndSystem: SysFn = (w) => {
+/** 每轮结束 = 一天过去（`DayEnd` 链）：休市那天 tick 照走、行情不推，分红照发。 */
+export const marketTickOnDayEndSystem: SysFn = (w) => {
   const clock = w.res(MarketClock);
   clock.tick += 1;
   const rules = w.res(GameRules);

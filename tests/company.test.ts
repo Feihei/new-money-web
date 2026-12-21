@@ -16,7 +16,7 @@ import {
 import { ActiveBoard } from '../src/core/game/active';
 import { BuildingLevel, Owner } from '../src/core/game/land';
 import { detain, PendingDecision } from '../src/core/game/landing';
-import { marketTickOnTurnEndSystem } from '../src/core/game/market';
+import { marketTickOnDayEndSystem } from '../src/core/game/market';
 import { Msg } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
 import { Detention, Insured, StockHoldings, TokenPosition, Wallet } from '../src/core/game/player';
@@ -126,7 +126,7 @@ function cashOf(g: Game, p: Entity): number {
 /** 推到 1 月 15 日：tick 12 推完变 13，分红日那一半就在这一推里。 */
 function marchToDividendDay(g: Game): void {
   g.app.world.res(MarketClock).tick = 12;
-  marketTickOnTurnEndSystem(g.app.world, new SystemRuntime(g.app.world));
+  marketTickOnDayEndSystem(g.app.world, new SystemRuntime(g.app.world));
   g.ev.collect();
 }
 
@@ -195,7 +195,7 @@ describe('分红日', () => {
     const before = cashOf(g, p1);
 
     w.res(MarketClock).tick = 11; // 1 月 14 日
-    marketTickOnTurnEndSystem(w, new SystemRuntime(w));
+    marketTickOnDayEndSystem(w, new SystemRuntime(w));
     expect(g.ev.of(Msg.CompanyPayout)).toEqual([]);
     expect(cashOf(g, p1)).toBe(before);
     expect(w.res(CompanyLedgers).find('stock_001')?.net()).toBe(600);

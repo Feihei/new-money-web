@@ -30,7 +30,7 @@ import { Ledger } from './settle';
 
 /** 开局在路上放几位神（装配那一步，一次放满）。 */
 export const STARTING_GODS = 2;
-/** 路上常驻几位（不含已经附身在谁身上的）。少了每回合至多补一位。 */
+/** 路上常驻几位（不含已经附身在谁身上的）。少了每天（DayEnd）至多补一位。 */
 export const MAX_ON_BOARD = 2;
 /** 一次刷出最多试几格找空位；试满仍没有就这一回合不刷。 */
 const SPAWN_TRIES = 8;
@@ -894,7 +894,7 @@ export function spawnStartingGods(w: World, def: BoardDef, rng: Rng): { god: God
 
 const TOP_UP_CLAIMED = Symbol('claimed god tiles');
 
-/** 每回合至多补一位，把路上凑到 `MAX_ON_BOARD` 位（一次放满只在开局）。 */
+/** 每天（`DayEnd`）至多补一位，把路上凑到 `MAX_ON_BOARD` 位（一次放满只在开局）。 */
 export const topUpGodsSystem: SysFn = (w, rt) => {
   const def = w.res(ActiveBoard).def;
   const onBoard = w.q1(Occupancy).filter(([, occ]) => occ.kind === 'God').length;
@@ -910,7 +910,7 @@ export const topUpGodsSystem: SysFn = (w, rt) => {
 };
 
 /**
- * 每回合结束，路上每位神自己挪一格。
+ * 每天结束（`DayEnd`），路上每位神自己挪一格。
  *
  * 两条边界：**挪到有人站着的格可以**（「这一格上有人」只挡玩家主动放置）；
  * **挪到已有放置物的格不行**（一格一件对谁都一样），挤不进去就这一回合站着不动。

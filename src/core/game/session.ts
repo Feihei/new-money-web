@@ -42,7 +42,7 @@ export class Suspensions {
     this.days[what] = Math.max(0, days);
   }
 
-  /** 回合末减一天，减到 0 为止。 */
+  /** 每天（一轮结束的 `DayEnd`）减一天，减到 0 为止。 */
   age(): void {
     for (const what of Object.keys(this.days) as Institution[]) {
       this.days[what] = Math.max(0, this.days[what] - 1);

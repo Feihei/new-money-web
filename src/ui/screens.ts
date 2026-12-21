@@ -61,6 +61,7 @@ const PHASE_LABEL: Record<TurnPhaseName, string> = {
   WaitDecision: '待决定',
   Placing: '落定',
   TurnEnd: '回合结束',
+  DayEnd: '晚间结算',
   Over: '对局结束',
 };
 

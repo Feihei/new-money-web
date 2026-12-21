@@ -122,11 +122,16 @@ function autoplay(g: Game, targetTurns: number): void {
       const pending = w.res(PendingDecision).active();
       if (pending) {
         const [asked, about] = pending;
-        const key = `${g.session.turnCount}:${asked}:${about.kind}`;
-        if (sentDecision !== key) {
-          sentDecision = key;
-          const action = about.kind === 'Buy' ? 'Accept' : about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
-          w.send(Msg.DecisionChosen, { player: asked, action });
+        if (about.kind === 'Auction') {
+          // 拍卖窗：当前出价人放弃，拍卖台自己轮到下一位或落槌
+          w.send(Msg.AuctionMove, { player: asked, what: 'Withdraw' });
+        } else {
+          const key = `${g.session.turnCount}:${asked}:${about.kind}`;
+          if (sentDecision !== key) {
+            sentDecision = key;
+            const action = about.kind === 'Buy' ? 'Accept' : about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+            w.send(Msg.DecisionChosen, { player: asked, action });
+          }
         }
       }
     }
@@ -460,16 +465,32 @@ describe('停留与拘留', () => {
     expect(w.state(TurnPhase).pending).toBe('TurnEnd');
   });
 
-  it('拘留按自己的回合递减，扣到 1 那回合放人', () => {
+  it('拘留按原版计数器：设 N 天 = 跳 N 个自己的回合，第 N+1 个回合才放人', () => {
     const g = makeGame(2n);
     const w = g.app.world;
     const p0 = g.players[0]!;
+    const p1 = g.players[1]!;
     w.set(p0, new Detention('Jail', { kind: 'Turns', n: 3 }));
+    // 另一位每回合原地停留，让轮转自己转起来
+    w.set(p1, new StaySentence(99));
 
-    step(g); // 第一次进入 TurnStart
-    expect(w.get(p0, Detention)!.term).toEqual({ kind: 'Turns', n: 2 });
-    expect(g.ev.of(Msg.DetentionSkipped)).toEqual([{ player: p0, place: 'Jail', left: 2 }]);
-    expect(w.state(TurnPhase).pending).toBe('TurnEnd');
+    for (let i = 0; i < 200; i++) {
+      if (phase(w) === 'WaitRoll' && g.order.current() === p1) {
+        w.send(Msg.RequestStay, { player: p1 });
+      }
+      step(g);
+      if (phase(w) === 'WaitRoll' && g.order.current() === p0) break;
+    }
+
+    expect(g.ev.of(Msg.DetentionSkipped)).toEqual([
+      { player: p0, place: 'Jail', left: 2 },
+      { player: p0, place: 'Jail', left: 1 },
+      { player: p0, place: 'Jail', left: 0 },
+    ]);
+    expect(w.has(p0, Detention)).toBe(false);
+    expect(g.ev.of(Msg.DetentionLifted)).toHaveLength(1);
+    expect(phase(w)).toBe('WaitRoll');
+    expect(g.order.current()).toBe(p0);
   });
 
   it('笼中没有钟：永远跳过，放人只有保释', () => {
@@ -485,7 +506,7 @@ describe('停留与拘留', () => {
 
 describe('自动跑局', () => {
   it('连跑 20 回合：现金流水可审计、物价指数只从货币供应推、位置始终合法', () => {
-    const g = makeGame(17n);
+    const g = makeGame(18n);
     autoplay(g, 20);
 
     const w = g.app.world;

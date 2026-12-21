@@ -2,8 +2,8 @@
  * 地块限时状态（status.rs 的 P3c①）：一个种类 + 一个倒计时 + 到点自己消失。
  *
  * 一格只挂一个状态 —— 「涨价」与「查封」同时挂着说不清租金翻倍还是零，单槽位让
- * 「后盖前」成为结构而不是一张优先级表。天数只在回合末减一次（与行情 tick 同批）：
- * 一回合里不管结算多少笔都不掉天数。
+ * 「后盖前」成为结构而不是一张优先级表。天数只在每天结束（`DayEnd`，与行情 tick 同批）
+ * 减一次：一个回合、一轮里不管结算多少笔都不掉天数。
  */
 import type { SysFn } from '../ecs/app';
 import type { World } from '../ecs/world';
@@ -53,7 +53,7 @@ export function clearLandStatus(w: World, land: number): void {
   if (e !== undefined) w.remove(e, LandStatusCell);
 }
 
-/** 回合末让所有地块状态过一天（到期即摘）。 */
+/** 每天（一轮结束的 `DayEnd`）让所有地块状态过一天（到期即摘）。 */
 export function ageLandStatuses(w: World): void {
   for (const [e, cell] of w.q1(LandStatusCell)) {
     if (cell.age()) w.remove(e, LandStatusCell);

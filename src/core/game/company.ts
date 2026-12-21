@@ -144,7 +144,7 @@ export const insuranceClaimSystem: SysFn = (w, rt) => {
   }
 };
 
-/** 保单效期逐回合扣表：一天 = 自己的一个回合，与拘留/停留同一把尺。 */
+/** 保单效期逐回合扣表：按**自己的回合**开始减 1（与拘留/停留同一把尺）。 */
 export const tickInsuranceSystem: SysFn = (w) => {
   const current = w.res(TurnOrder).current();
   if (current === undefined) return;

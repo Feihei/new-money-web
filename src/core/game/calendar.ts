@@ -89,7 +89,7 @@ export function daysInMonth(year: number, month: number): number {
   }
 }
 
-/** tick 0 是开局那天；一天 = 一个回合结束。 */
+/** tick 0 是开局那天；一天 = 一轮（所有人都走过一次，`DayEnd` 里 tick += 1）。 */
 export function dateOf(tick: number, epoch: GameDate): GameDate {
   return epoch.addDays(tick);
 }

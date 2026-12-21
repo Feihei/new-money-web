@@ -16,10 +16,10 @@ import {
   takenByOther,
 } from '../src/core/game/lottery';
 import { MarketClock } from '../src/core/game/stock';
-import { marketTickOnTurnEndSystem } from '../src/core/game/market';
+import { marketTickOnDayEndSystem } from '../src/core/game/market';
 import { Msg } from '../src/core/game/msgs';
-import { setPhase } from '../src/core/game/phase';
-import { Bankrupt, LotteryTickets, TokenPosition, Wallet } from '../src/core/game/player';
+import { setPhase, phase } from '../src/core/game/phase';
+import { Bankrupt, LotteryTickets, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { Ledger } from '../src/core/game/settle';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
@@ -231,7 +231,7 @@ describe('开奖与结息', () => {
 
     w.res(MarketClock).tick = 13; // 1 月 14 日
     const rt = new SystemRuntime(w);
-    marketTickOnTurnEndSystem(w, rt);
+    marketTickOnDayEndSystem(w, rt);
     expect(dateOf(w.res(MarketClock).tick, g.session.epoch).toString()).toBe('2048-01-15');
 
     drawLotterySystem(w, rt);
@@ -300,17 +300,25 @@ describe('开奖与结息', () => {
     expect(g.ev.of(Msg.JackpotChanged).length).toBe(1);
   });
 
-  it('走完一个回合结束的整条链：行情 tick 之后就地开奖', () => {
+  it('走完一整轮结束的整条链：DayEnd 先推行情 tick，再就地开奖', () => {
     const g = makeGame(5n, new GameDate(2048, 1, 1));
     const w = g.app.world;
     const p0 = openLottery(g);
+    const p1 = g.players.find((p) => p !== p0)!;
     const expected = new Rng(5n).pickLottery(1, 36);
     w.get(p0, LotteryTickets)!.add(expected);
     w.res(Jackpot).pot = 2_000;
-    w.res(MarketClock).tick = 13; // 这回合结束时正好是 1 月 15 日
+    w.res(MarketClock).tick = 13; // 这一轮结束时正好是 1 月 15 日
 
     w.send(Msg.DecisionChosen, { player: p0, action: 'Acknowledge' });
-    step(g, 3);
+    // 一天 = 一轮：让同一轮的最后一位原地停留，把这一轮走完才会进 DayEnd
+    w.set(p1, new StaySentence(1));
+    for (let i = 0; i < 120 && w.res(MarketClock).tick === 13; i++) {
+      if (phase(w) === 'WaitRoll' && g.order.current() === p1) {
+        w.send(Msg.RequestStay, { player: p1 });
+      }
+      step(g);
+    }
 
     expect(dateOf(w.res(MarketClock).tick, g.session.epoch).toString()).toBe('2048-01-15');
     expect(g.ev.of(Msg.LotteryDrawn)).toEqual([{ number: expected, winner: p0, pot: 2_000 }]);

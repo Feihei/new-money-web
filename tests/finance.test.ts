@@ -24,7 +24,7 @@ import {
 } from '../src/core/game/economy';
 import { Owner } from '../src/core/game/land';
 import { PendingDecision } from '../src/core/game/landing';
-import { marketTickOnTurnEndSystem, marketTrade, priceOf } from '../src/core/game/market';
+import { marketTickOnDayEndSystem, marketTrade, priceOf } from '../src/core/game/market';
 import { Msg } from '../src/core/game/msgs';
 import { phase, setPhase } from '../src/core/game/phase';
 import { BankBalance, Heading, StockHoldings, TokenPosition, Wallet } from '../src/core/game/player';
@@ -146,12 +146,16 @@ function autoplay(g: Game, targetTurns: number): void {
       const pending = w.res(PendingDecision).active();
       if (pending) {
         const [asked, about] = pending;
-        const key = `${g.session.turnCount}:${asked}:${about.kind}`;
-        if (sentDecision !== key) {
-          sentDecision = key;
-          const action =
-            about.kind === 'Buy' ? 'Accept' : about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
-          w.send(Msg.DecisionChosen, { player: asked, action });
+        if (about.kind === 'Auction') {
+          w.send(Msg.AuctionMove, { player: asked, what: 'Withdraw' });
+        } else {
+          const key = `${g.session.turnCount}:${asked}:${about.kind}`;
+          if (sentDecision !== key) {
+            sentDecision = key;
+            const action =
+              about.kind === 'Buy' ? 'Accept' : about.kind === 'Upgrade' ? 'Decline' : 'Acknowledge';
+            w.send(Msg.DecisionChosen, { player: asked, action });
+          }
         }
       }
     }
@@ -450,11 +454,14 @@ describe('证券交易', () => {
     expect(w.get(p0, BankBalance)!.deposit).toBe(depositBefore + 1_000);
   });
 
-  it('每回合结束推一次行情，价格始终在区间内', () => {
+  it('每一轮结束推一次行情（一天 = 一轮），价格始终在区间内', () => {
     const g = makeGame(17n);
     autoplay(g, 8);
+    // autoplay 停在刚收尾的那一帧（pending = DayEnd）；再走一步，晚间结算才把 tick 推上去
+    step(g);
     const w = g.app.world;
-    expect(w.res(MarketClock).tick).toBe(g.session.turnCount);
+    // 2 人局：8 个回合 = 4 轮 = 4 天
+    expect(w.res(MarketClock).tick).toBe(4);
     expect(g.ev.of(Msg.StockPriceChanged).length).toBeGreaterThan(0);
     const set = loadStocks();
     for (const def of set.stocks) {
@@ -476,7 +483,7 @@ describe('证券交易', () => {
 
     w.res(MarketClock).tick = 13; // 1 月 14 日
     const rt = new SystemRuntime(w);
-    marketTickOnTurnEndSystem(w, rt);
+    marketTickOnDayEndSystem(w, rt);
     expect(w.res(MarketClock).tick).toBe(14);
     expect(dateOf(w.res(MarketClock).tick, g.session.epoch).toString()).toBe('2048-01-15');
 
@@ -486,7 +493,7 @@ describe('证券交易', () => {
     expect(cash).toEqual([{ player: p0, delta: expected, balance: 10_000 + expected }]);
     expect(w.get(p0, Wallet)!.cash).toBe(10_000 + expected);
 
-    marketTickOnTurnEndSystem(w, rt);
+    marketTickOnDayEndSystem(w, rt);
     expect(w.messages.read(Msg.CashChanged, 0)[0].length).toBe(1);
   });
 

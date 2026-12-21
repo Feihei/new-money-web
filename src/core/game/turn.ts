@@ -86,7 +86,10 @@ export const beginTurnSystem: SysFn = (w) => {
       setPhase(w, 'TurnEnd');
       return;
     }
-    if (held.term.n > 1) {
+    // 原版计数器（01 §3.2）：设 N 天 = 影响 N 个自己的回合，第 N+1 个回合开始时解除。
+    // 回合开始时先减 1；减到 0 的这一回合仍然跳过（原版的 0x80「已到期、等下回合处理」），
+    // 下一回合开始时 n === 0 才放人、照常行动。
+    if (held.term.n > 0) {
       const left = held.term.n - 1;
       w.set(player, new Detention(held.place, { kind: 'Turns', n: left }));
       w.send(Msg.TurnStarted, { player });
@@ -231,7 +234,8 @@ export const remoteDiceSystem: SysFn = (w, rt) => {
   }
 };
 
-/** 回合收尾：先问「还剩几个玩家」（终局），再问「下一个是谁」（轮转）。 */
+/** 回合收尾：先问「还剩几个玩家」（终局），再问「下一个是谁」（轮转）。
+ *  游标绕回（下一位不比这一位靠后）= 这一轮走完了：去 `DayEnd` 过一晚，再回 `TurnStart`。 */
 export const endTurnSystem: SysFn = (w) => {
   const order = w.res(TurnOrder);
   const player = order.current();
@@ -251,13 +255,21 @@ export const endTurnSystem: SysFn = (w) => {
     setPhase(w, 'Over');
     return;
   }
+  const before = order.cursor;
   order.advanceToActive((e) => isActiveMover(w, e));
+  // 新游标不大于旧游标 = 往前找时绕回了表头，一轮到此为止（一天 = 一轮，01 §3.1）
+  const wrapped = order.cursor <= before;
   // 游标已经离开刚收尾的这一位：现在摘笼中恶人/遣返失主恶人才不会与 advance 叠加
   villainRotation(w);
+  setPhase(w, wrapped ? 'DayEnd' : 'TurnStart');
+};
+
+/** 一晚结算（`DayEnd` 链）走完：新的一天从玩家 0 的回合开始。 */
+export const finishDayEndSystem: SysFn = (w) => {
   setPhase(w, 'TurnStart');
 };
 
-/** 每个回合结束重算物价指数（分子按上一回合的指数折价地产）。 */
+/** 每天（每轮结束）重算物价指数（分子按上一回合的指数折价地产）。 */
 export const updatePriceIndexSystem: SysFn = (w) => {
   const ledger = w.res(Ledger);
   const session = w.res(GameSession);

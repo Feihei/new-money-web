@@ -35,7 +35,7 @@ import {
 } from './gods';
 import { buildOpSystem, Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
-import { marketTickOnTurnEndSystem, ageSuspensionsSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import { marketTickOnDayEndSystem, ageSuspensionsSystem, settleMarketLanding, tradeRequestSystem } from './market';
 import { NewsSet, settleNewsLandingSystem } from './news';
 import { MagicFilterOverride, MagicRitual, magicSpellSystem, settleMagicLandingSystem } from './magic';
 import { ArcadeDeal, minigameScoreSystem, settleArcadeLanding } from './minigame';
@@ -70,6 +70,7 @@ import {
   beginTurnSystem,
   endTurnSystem,
   finishBeatSystem,
+  finishDayEndSystem,
   gameOverSystem,
   inBeat,
   LastRoll,
@@ -246,7 +247,7 @@ export function installCore(app: App): void {
   app.addSystems(
     OnEnter(TurnPhase, 'TurnStart'),
     chain(
-      // 节日在回合开始之前结算：一天 = 一回合，不必另找「一天的起点」
+      // 节日在新一天的第一个回合开始之前结算（一天 = 一轮，日期已在 `DayEnd` 推进）
       sys('calendar_fx', deliverCalendarEventsSystem),
       sys('begin_turn', beginTurnSystem),
       sys('tick_insurance', tickInsuranceSystem),
@@ -359,10 +360,12 @@ export function installCore(app: App): void {
     ),
   );
 
+  // 一天 = 一轮（01 §3.1）：上面这些只在**一轮的最后一位行动者**收尾后进 `DayEnd` 跑一次；
+  // 普通玩家的 `TurnEnd` 只是把回合交下一位。
   app.addSystems(
-    OnEnter(TurnPhase, 'TurnEnd'),
+    OnEnter(TurnPhase, 'DayEnd'),
     chain(
-      sys('market_tick', marketTickOnTurnEndSystem),
+      sys('market_tick', marketTickOnDayEndSystem),
       // 停摆计龄必须排在行情 tick 之后：先推行情再减天数，否则「停 1 天」当天就成 0
       sys('age_suspensions', ageSuspensionsSystem),
       sys('expire_land_status', expireLandStatusSystem),
@@ -372,6 +375,8 @@ export function installCore(app: App): void {
       sys('month_end_interest', applyMonthEndInterestSystem),
       sys('jackpot_interest', accrueJackpotInterestSystem),
       sys('update_price_index', updatePriceIndexSystem),
+      // 一晚过完，新的一天从下一位（一轮的开头）的 `TurnStart` 开始
+      sys('finish_day_end', finishDayEndSystem),
     ),
   );
 

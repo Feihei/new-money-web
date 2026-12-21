@@ -228,7 +228,7 @@ export function villainKindFromKey(key: string): VillainKind | undefined {
   }
 }
 
-/** 人寿保单（P10d②）：一天 = 自己的一个回合，与拘留/停留同一把尺。 */
+/** 人寿保单（P10d②）：按**自己的回合**开始减 1（与拘留/停留同一把尺）。 */
 export class Insured {
   constructor(
     readonly insurer: string,

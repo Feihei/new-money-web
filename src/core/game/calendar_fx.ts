@@ -1,9 +1,9 @@
 /**
  * 日历事件（P2b）：圣诞礼物与春节红包。
  *
- * 两者都挂在**玩家回合开始之前**（`OnEnter(TurnStart)`，排在 `begin_turn` 前面）：
- * 一天恰好是一个回合，所以「12/25 那天第一个回合之前」在这个游戏里就是「那一天的那个
- * 回合开始之前」，不需要另找「一天的起点」。
+ * 两者都挂在**玩家回合开始之前**（`OnEnter(TurnStart)`，排在 `begin_turn` 前面）。
+ * 一天 = 一轮（原版口径）：日期只在 `DayEnd` 推进，所以新一天的第一个 `TurnStart`
+ * 读到的就是新日期；`lastGiftYear/lastEnvelopeYear` 保证同一天只发一次。
  *
  * 三条纪律：
  * - **发过没有要留位**（`GameSession.lastGiftYear/lastEnvelopeYear`）：没有它，读档回到
