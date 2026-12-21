@@ -359,8 +359,9 @@ describe('日产建设 · 远程加盖', () => {
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });
 
-  it('远程加盖走正路：自己的地逐层升，每层扣一次价', () => {
+  it('远程加盖：一趟停留只许付费盖一级（二连盖被拒），换一趟停留才能再盖', () => {
     const g = makeGame();
+    const w = g.app.world;
     step(g);
     const p = g.order.current()!;
     giveLand(g, 0, p);
@@ -378,12 +379,20 @@ describe('日产建设 · 远程加盖', () => {
       cause: 'Upgrade',
     });
 
-    // 单块自己的地也能继续加盖到 2 层
+    // 原版 02 §3.2：每次停留最多付费加盖 1 级 —— 同一次停留里二连盖被拒，不扣钱、不发凭据
+    requestRemote(g, p, 0);
+    expect(levelOf(g, 0)).toBe(1);
+    expect(cashOf(g, p)).toBe(10_000 - 800);
+    expect(g.ev.of(Msg.LandUpgraded).length).toBe(1);
+    expect(g.ev.of(Msg.CashChanged).length).toBe(1);
+    expect(w.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
+
+    // 换一趟停留（重新落格）：名额重置，还能再盖一级
+    landAt(g, COMPANY_BUILD_TILE);
     requestRemote(g, p, 0);
     expect(levelOf(g, 0)).toBe(2);
     expect(cashOf(g, p)).toBe(10_000 - 1600);
     expect(g.ev.of(Msg.LandUpgraded).length).toBe(2);
-    expect(g.app.world.res(PendingDecision).active()).toEqual([p, { kind: 'RemoteBuild' }]);
   });
 
   it('别人的地在这张柜台升不了：不扣钱、不发凭据', () => {

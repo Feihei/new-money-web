@@ -50,7 +50,23 @@ function cashCauseOf(kind: ChargeKind): CashCause | undefined {
 }
 
 export class Ledger {
+  /**
+   * 这一次停留已经付费加盖过的玩家（原版 02 §3.2：每次停留最多付费加盖 1 级）。
+   * 每次新落脚／停留由 `beginStay` 清空；免费入口（建设公司董事长、天使、女巫）不记。
+   */
+  private upgradedInStay: Entity | null = null;
+
   constructor(private readonly world: World) {}
+
+  /** 新的一次停留开始：上一趟的「已付费加盖」作废。 */
+  beginStay(): void {
+    this.upgradedInStay = null;
+  }
+
+  /** 这次停留里这位玩家是否已经付费加盖过（灰色按钮与规则层读同一句）。 */
+  paidUpgradedInStay(player: Entity): boolean {
+    return this.upgradedInStay === player;
+  }
 
   private get active(): ActiveBoard {
     return this.world.res(ActiveBoard);
@@ -239,7 +255,12 @@ export class Ledger {
     return price;
   }
 
-  /** 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（住宅）／`canUpgradeFacility`（商业）。 */
+  /**
+   * 加盖一级；返回新等级。判据全在 `economy::canUpgrade`（住宅）／`canUpgradeFacility`（商业）。
+   *
+   * 原版 02 §3.2：每次停留最多**付费**加盖 1 级 —— 一次成功的付费加盖之后，同一趟停留里
+   * 再调只会被拒（`AlreadyUpgraded`）；免费入口（董事长 `chairman`、天使、女巫）不占这次名额。
+   */
   upgrade(player: Entity, land: number, chairman = false): number | undefined {
     const god = heldGod(this.world, player);
     if (god !== undefined && deniesAcquire(god)) return undefined;
@@ -261,9 +282,10 @@ export class Ledger {
     }
     const cost = chairman ? 0 : this.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
     const cash = this.balance(player);
+    const ctx = { upgradedThisStay: !chairman && this.paidUpgradedInStay(player) };
     const allowed = commercial
-      ? canUpgradeFacility(view, pid, cost, cash, cap)
-      : canUpgrade(view, pid, cost, cash, this.rules);
+      ? canUpgradeFacility(view, pid, cost, cash, cap, ctx)
+      : canUpgrade(view, pid, cost, cash, this.rules, ctx);
     if (!allowed) return undefined;
     if (cost > 0 && !this.tryDebit(player, cost, 'Upgrade')) return undefined;
     const level = this.world.get(e, BuildingLevel);
@@ -272,6 +294,7 @@ export class Ledger {
     // 封顶那一位上多出来的那层少掉（4 代也没有「盖穿顶」）
     const bump = chairman ? 2 : 1 + (god !== undefined ? extraLevels(god) : 0);
     level.level = Math.min(level.level + bump, cap);
+    if (!chairman) this.upgradedInStay = player;
     return level.level;
   }
 

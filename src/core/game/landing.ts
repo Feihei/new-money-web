@@ -82,6 +82,8 @@ import { newJob, PassiveGate, submitJob } from './passive';
 export { detain } from './afflict';
 
 export const classifyLandingSystem: SysFn = (w) => {
+  // 新的一次落脚：上一趟「已付费加盖」的名额作废（原版 02 §3.2：每次停留最多 1 级）
+  w.res(Ledger).beginStay();
   const landing = w.res(Landing);
   landing.value = null;
   const player = w.res(TurnOrder).current();
@@ -198,7 +200,8 @@ export function offerOwnLand(
     const cap = FACILITY_MAX_LEVEL[facility];
     if (!facilityUpgradable(facility) || view.level >= cap) return false;
     const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
-    if (upgradeFacilityDeny(view, pid, cost, ledger.balance(player), cap) !== undefined) return false;
+    const ctx = { upgradedThisStay: ledger.paidUpgradedInStay(player) };
+    if (upgradeFacilityDeny(view, pid, cost, ledger.balance(player), cap, ctx) !== undefined) return false;
     offer({ kind: 'Upgrade', land });
     w.send(Msg.UpgradeOffered, { player, land, cost });
     return true;
@@ -208,7 +211,9 @@ export function offerOwnLand(
   // 衰神／死神在：加盖必败，与买地同一条口径 —— 不报价（规则层 `Ledger.upgrade` 也拒）
   if (ledger.deniedGod(player) !== undefined) return false;
   const cost = ledger.quoted({ kind: 'Upgrade', land }, player, def.upgradeCost);
-  const deny = upgradeDeny(view, pid, cost, ledger.balance(player), w.res(GameRules));
+  const deny = upgradeDeny(view, pid, cost, ledger.balance(player), w.res(GameRules), {
+    upgradedThisStay: ledger.paidUpgradedInStay(player),
+  });
   if (deny !== undefined) {
     w.send(Msg.UpgradeBlocked, { player, land, reason: deny });
     return false;

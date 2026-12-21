@@ -120,6 +120,8 @@ export const takeStaySystem: SysFn = (w, rt) => {
     w.send(Msg.StayLifted, { player: current });
   }
   const ledger = w.res(Ledger);
+  // 停留也是一次「停留」：原地这两天的那一趟重新给一次付费加盖的名额（原版 02 §3.2）
+  ledger.beginStay();
   const offered = offerHere(w, ledger, current);
   setPhase(w, offered ? 'WaitDecision' : 'TurnEnd');
 };

@@ -201,6 +201,7 @@ const UPGRADE_DENY_LABEL: Record<UpgradeDeny, string> = {
   Mortgaged: '押着的地不能加盖',
   Maxed: '已到最高级',
   Sealed: '查封中不能加盖',
+  AlreadyUpgraded: '本次停留已加盖',
   ShortOfCash: '现金不够',
 };
 
@@ -1002,7 +1003,9 @@ export class GameController {
             const rules = this.world?.tryRes(GameRules);
             if (this.human !== undefined && myId !== undefined && view.owner === myId && rules) {
               const cost = ledger.quoted({ kind: 'Upgrade', land: info.landId }, this.human, land.upgradeCost);
-              const deny = upgradeDeny(view, myId, cost, ledger.balance(this.human), rules);
+              const deny = upgradeDeny(view, myId, cost, ledger.balance(this.human), rules, {
+                upgradedThisStay: ledger.paidUpgradedInStay(this.human),
+              });
               statusLine =
                 deny === undefined ? `可加盖 · 费用 ${money(cost)}` : `暂不能加盖：${UPGRADE_DENY_LABEL[deny]}`;
             } else {
@@ -1747,7 +1750,9 @@ export class GameController {
           const cost = chairman
             ? 0
             : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
-          const deny = upgradeFacilityDeny(view, pid, cost, cash, cap);
+          const deny = upgradeFacilityDeny(view, pid, cost, cash, cap, {
+            upgradedThisStay: !chairman && ledger.paidUpgradedInStay(asked),
+          });
           rows.push({
             land: l.id,
             name: `${l.name}·${FACILITY_LABEL[facility]}`,
@@ -1760,7 +1765,9 @@ export class GameController {
         const cost = chairman
           ? 0
           : ledger.quoted({ kind: 'Upgrade', land: l.id }, asked, l.upgradeCost);
-        const deny = upgradeDeny(view, pid, cost, cash, rules);
+        const deny = upgradeDeny(view, pid, cost, cash, rules, {
+          upgradedThisStay: !chairman && ledger.paidUpgradedInStay(asked),
+        });
         rows.push({
           land: l.id,
           name: l.name,

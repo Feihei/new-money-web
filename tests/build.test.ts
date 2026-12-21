@@ -181,8 +181,11 @@ describe('设施升级', () => {
     expect(ledger.buy(owner, EMPTY_LAND)).toBeDefined();
     expect(ledger.build(owner, EMPTY_LAND, 'mall')).toBeDefined();
     for (let level = 2; level <= 5; level++) {
+      // 每次停留最多付费加盖 1 级（原版 02 §3.2）：逐层升要跨停留
+      ledger.beginStay();
       expect(ledger.upgrade(owner, EMPTY_LAND)).toBe(level);
     }
+    ledger.beginStay();
     expect(ledger.upgrade(owner, EMPTY_LAND)).toBeUndefined();
 
     w.get(owner, Wallet)!.cash += 100_000;

@@ -665,19 +665,21 @@ class AiHand {
     if (!view || !def) return undefined;
     if (view.owner !== me || view.mortgaged || view.status === 'Sealed') return undefined;
     if (this.ledger.deniedGod(subject) !== undefined) return undefined;
+    // 原版 02 §3.2：付费加盖每趟停留只许 1 级（免费入口 `free` 不占名额）
+    const ctx = { upgradedThisStay: !free && this.ledger.paidUpgradedInStay(subject) };
     if (def.landType === 'commercial') {
       const kind = this.ledger.facilityOf(land);
       if (kind === undefined || !facilityUpgradable(kind)) return undefined;
       const cap = FACILITY_MAX_LEVEL[kind];
       if (view.level >= cap) return undefined;
       const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
-      if (!canUpgradeFacility(view, me, cost, this.ledger.balance(subject), cap)) return undefined;
+      if (!canUpgradeFacility(view, me, cost, this.ledger.balance(subject), cap, ctx)) return undefined;
       return [cost, this.visitFee(land, kind)];
     }
     if (view.level >= this.rules.maxBuildingLevel) return undefined;
     const cost = free ? 0 : this.ledger.quoted({ kind: 'Upgrade', land }, subject, def.upgradeCost);
     const views = this.ledger.views();
-    if (!canUpgrade(view, me, cost, this.ledger.balance(subject), this.rules)) return undefined;
+    if (!canUpgrade(view, me, cost, this.ledger.balance(subject), this.rules, ctx)) return undefined;
     const now = this.ledger.quoted({ kind: 'Rent', land }, subject, this.ledger.rentOf(land));
     const at = views.findIndex((v) => v.id === land);
     const laterView = { ...views[at]!, level: views[at]!.level + 1 };
@@ -701,14 +703,18 @@ class AiHand {
     return table;
   }
 
-  upgradeTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+  /**
+   * 原版 02 §3.2 / §12.2：电脑只要现金 ≥ 费用就**一定**加盖 —— 没有保留资金判断，也不算回本。
+   * 只有现金不够（或判据表拒了）才回 Decline。
+   */
+  upgradeTable(subject: Entity, _profile: AiProfile, land: number): Candidates {
     const table = new Candidates();
-    table.add(0, { kind: 'Decide', action: 'Decline' });
     const uplift = this.upgradeUplift(subject, land, false);
-    if (!uplift) return table;
-    const [cost, delta] = uplift;
-    if (!this.canAfford(subject, profile, cost)) return table;
-    table.add(plotValue(delta, cost, leverage(profile.build)), { kind: 'Decide', action: 'Accept' });
+    if (uplift && this.ledger.balance(subject) >= uplift[0]) {
+      table.add(1, { kind: 'Decide', action: 'Accept' });
+      return table;
+    }
+    table.add(0, { kind: 'Decide', action: 'Decline' });
     return table;
   }
 

@@ -156,7 +156,16 @@ export function ownsFullGroup(
 }
 
 /** 设施加盖的理由，全是 `UpgradeDeny` 的成员（灰按钮共用同一张文案表）。 */
-export type FacilityUpgradeDeny = Extract<UpgradeDeny, 'NotOwner' | 'Mortgaged' | 'Maxed' | 'Sealed' | 'ShortOfCash'>;
+export type FacilityUpgradeDeny = Extract<
+  UpgradeDeny,
+  'NotOwner' | 'Mortgaged' | 'Maxed' | 'Sealed' | 'AlreadyUpgraded' | 'ShortOfCash'
+>;
+
+/** 加盖的停留状态（由调用方从账本读出）。缺省 = 还没在这次停留加盖过。 */
+export interface UpgradeContext {
+  /** 这一次停留已经付费加盖过一次（原版 02 §3.2：每次停留最多付费加盖 1 级）。 */
+  upgradedThisStay?: boolean;
+}
 
 /** 商业设施只看自己那一块：设施封顶按类别算。 */
 export function upgradeFacilityDeny(
@@ -165,11 +174,13 @@ export function upgradeFacilityDeny(
   cost: number,
   cash: number,
   cap: number,
+  ctx: UpgradeContext = {},
 ): FacilityUpgradeDeny | undefined {
   if (land.owner !== by) return 'NotOwner';
   if (land.mortgaged) return 'Mortgaged';
   if (land.level >= cap) return 'Maxed';
   if (land.status === 'Sealed') return 'Sealed';
+  if (ctx.upgradedThisStay) return 'AlreadyUpgraded';
   if (cash < cost) return 'ShortOfCash';
   return undefined;
 }
@@ -180,8 +191,9 @@ export function canUpgradeFacility(
   cost: number,
   cash: number,
   cap: number,
+  ctx: UpgradeContext = {},
 ): boolean {
-  return upgradeFacilityDeny(land, by, cost, cash, cap) === undefined;
+  return upgradeFacilityDeny(land, by, cost, cash, cap, ctx) === undefined;
 }
 
 /** 加盖被判掉的理由；`undefined` = 办得成。灰按钮与规则层读同一张表。 */
@@ -190,20 +202,25 @@ export type UpgradeDeny =
   | 'Mortgaged'
   | 'Maxed'
   | 'Sealed'
+  | 'AlreadyUpgraded'
   | 'ShortOfCash';
 
-/** 大富翁4 口径：只要是自己的住宅地、未抵押未查封未满级、现金够，就能逐层加盖。 */
+/**
+ * 大富翁4 口径（原版 02 §3.2）：自己的地、未抵押未查封未满级、这次停留还没付费盖过、现金够（只看现金）。
+ */
 export function upgradeDeny(
   land: LandView,
   by: number,
   cost: number,
   cash: number,
   rules: GameRules,
+  ctx: UpgradeContext = {},
 ): UpgradeDeny | undefined {
   if (land.owner !== by) return 'NotOwner';
   if (land.mortgaged) return 'Mortgaged';
   if (land.level >= rules.maxBuildingLevel) return 'Maxed';
   if (land.status === 'Sealed') return 'Sealed';
+  if (ctx.upgradedThisStay) return 'AlreadyUpgraded';
   if (cash < cost) return 'ShortOfCash';
   return undefined;
 }
@@ -214,8 +231,9 @@ export function canUpgrade(
   cost: number,
   cash: number,
   rules: GameRules,
+  ctx: UpgradeContext = {},
 ): boolean {
-  return upgradeDeny(land, by, cost, cash, rules) === undefined;
+  return upgradeDeny(land, by, cost, cash, rules, ctx) === undefined;
 }
 
 /** 未抵押地产总价：可贷额度的基数。 */
