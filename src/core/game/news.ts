@@ -159,6 +159,9 @@ export class NewsSet {
           case 'suspend':
             if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的停摆天数是 0`);
             break;
+          case 'bank_reject':
+            if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的拒绝往来天数是 0`);
+            break;
           case 'damage':
           case 'release':
           case 'auction':
@@ -210,6 +213,7 @@ export function familyOf(effect: CardEffect): Family {
     case 'summon_god':
     case 'banish_god':
     case 'share_cash':
+    case 'bank_reject':
       return 'People';
     case 'land_status':
     case 'damage':
@@ -316,6 +320,7 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
     case 'summon_god':
     case 'banish_god':
     case 'suspend':
+    case 'bank_reject':
     case 'share_cash':
       return undefined;
     default: {
@@ -345,6 +350,7 @@ export function onlyPublic(effect: CardEffect): boolean {
     case 'summon_god':
     case 'banish_god':
     case 'suspend':
+    case 'bank_reject':
     case 'share_cash':
       return false;
     default: {
@@ -561,12 +567,20 @@ export function fireNews(w: World, actor: Entity, id: NewsId): boolean {
     }
     case 'Institution': {
       const what = def.scope.what;
+      let days = 0;
       for (const effect of def.effects) {
-        if (effect.action === 'suspend') session.suspensions.suspend(effect.what, effect.days);
+        if (effect.action !== 'suspend') continue;
+        if (effect.what === 'Bank') {
+          // 原版 02 §8.2：新闻「银行挤兑停止放款」把所有存活玩家的停贷计数设为 N 天
+          for (const [player] of w.res(Ledger).solvent()) w.res(Ledger).haltLending(player, effect.days);
+          days = Math.max(days, effect.days);
+        } else {
+          days = Math.max(days, session.suspensions.suspendStock(effect.days));
+        }
       }
       w.send(Msg.NewsFired, {
         broadcaster: actor,
-        news: noticeOf(def, { kind: 'Institution', what, days: session.suspensions.daysLeft(what) }),
+        news: noticeOf(def, { kind: 'Institution', what, days }),
       });
       return true;
     }

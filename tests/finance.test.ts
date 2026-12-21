@@ -14,7 +14,6 @@ import {
   depositInterest,
   depositPlan,
   dividendPerShare,
-  loanInterest,
   loanPlan,
   repayPlan,
   sellPlan,
@@ -194,17 +193,17 @@ describe('银行/股票纯函数', () => {
     expect(withdrawPlan(101, 100)).toBeUndefined();
     expect(loanPlan(100, 0, 100)).toBe(100);
     expect(loanPlan(1, 100, 100)).toBeUndefined();
-    expect(repayPlan(500, 1000, 300)).toBe(300);
-    expect(repayPlan(500, 100, 300)).toBeUndefined();
-    expect(repayPlan(500, 1000, 0)).toBeUndefined();
+    // 先扣存款再扣现金
+    expect(repayPlan(500, 1000, 200, 300)).toEqual({ paid: 300, fromDeposit: 200, fromCash: 100 });
+    expect(repayPlan(500, 100, 100, 300)).toBeUndefined();
+    expect(repayPlan(500, 1000, 1000, 0)).toBeUndefined();
   });
 
-  it('利息向下取整', () => {
+  it('存款月息按 ×1.1 截断取增额；贷款不计息', () => {
     const rules = new GameRules();
     expect(depositInterest(10_000, rules)).toBe(1_000);
     expect(depositInterest(9_999, rules)).toBe(999);
-    expect(loanInterest(5_000, rules)).toBe(750);
-    expect(loanInterest(0, rules)).toBe(0);
+    expect(depositInterest(0, rules)).toBe(0);
   });
 
   it('买卖取整方向相反，买不满按钱折算', () => {
@@ -299,7 +298,7 @@ describe('银行柜台', () => {
     expect(g.ev.of(Msg.BankVisited)).toEqual([{ player: p0, deposit: 10_000, loan: 0 }]);
     expect(phase(w)).toBe('Landed');
 
-    // 借的额度来自名下地块：徐家汇 3800 × 2.0 = 7600
+    // 可借额度 = 当前总资产（现金 10_000 + 存款 10_000 + 徐家汇 3_800 = 23_800）
     w.get(landEntity(g, 3), Owner)!.id = 0;
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Deposit', amount: 5_000 });
@@ -315,19 +314,25 @@ describe('银行柜台', () => {
 
     w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 7_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(14_000);
+    // 借款进存款，不进现金；第一笔定下到期日
+    expect(w.get(p0, Wallet)!.cash).toBe(7_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(20_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
+    expect(w.get(p0, BankBalance)!.loanDueDay).toBeGreaterThan(0);
 
-    // 超限：累计负债 8000 > 7600 —— 静默拒绝，一分不动
-    w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
+    // 超限：累计负债 27_000 > 总资产 23_800 —— 静默拒绝，一分不动
+    w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 20_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(14_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(7_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(20_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(7_000);
     expect(g.ev.of(Msg.BankOpDone).length).toBe(3);
 
+    // 还款先扣存款
     w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 3_000 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(11_000);
+    expect(w.get(p0, Wallet)!.cash).toBe(7_000);
+    expect(w.get(p0, BankBalance)!.deposit).toBe(17_000);
     expect(w.get(p0, BankBalance)!.loan).toBe(4_000);
 
     // 柜台只认被挂着的那一位
@@ -341,41 +346,56 @@ describe('银行柜台', () => {
     expect(w.res(PendingDecision).active()).toBeUndefined();
   });
 
-  it('还款多还的部分不收，没地产可贷额度为 0', () => {
+  it('还款多还的部分不收，还清后到期日清 0；没地产也能按总资产借', () => {
     const g = makeGame(3n);
     const w = g.app.world;
     const p0 = g.players[0]!;
     step(g);
     forceLanding(g, p0, 8);
 
-    w.get(p0, BankBalance)!.loan = 500;
+    const bank = w.get(p0, BankBalance)!;
+    bank.loan = 500;
+    bank.loanDueDay = 123;
     w.send(Msg.BankOpRequested, { player: p0, op: 'Repay', amount: 5_000 });
     step(g);
-    expect(w.get(p0, BankBalance)!.loan).toBe(0);
-    expect(w.get(p0, Wallet)!.cash).toBe(9_500);
+    expect(bank.loan).toBe(0);
+    expect(bank.loanDueDay).toBe(0);
+    expect(bank.deposit).toBe(9_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
 
+    // 无地产时额度 = 现金 + 存款 = 20_000，借 1_000 进存款
     w.send(Msg.BankOpRequested, { player: p0, op: 'Borrow', amount: 1_000 });
     step(g);
-    expect(w.get(p0, BankBalance)!.loan).toBe(0);
-    expect(w.get(p0, Wallet)!.cash).toBe(9_500);
+    expect(bank.loan).toBe(1_000);
+    expect(bank.deposit).toBe(10_500);
+    expect(w.get(p0, Wallet)!.cash).toBe(10_000);
   });
 
-  it('月末结息进余额与负债，不走现金', () => {
+  it('月结只给无贷款者存款月息，贷款不计息；还清后当月恢复', () => {
     const g = makeGame(7n, new GameDate(2048, 1, 1));
     const w = g.app.world;
-    const p0 = g.players[0]!;
-    w.get(p0, BankBalance)!.deposit = 10_000;
-    w.get(p0, BankBalance)!.loan = 5_000;
+    const [p0, p1] = g.players as [Entity, Entity];
+    const a = w.get(p0, BankBalance)!;
+    const b = w.get(p1, BankBalance)!;
+    a.deposit = 10_000;
+    a.loan = 5_000;
+    b.deposit = 10_000;
 
-    w.res(MarketClock).tick = 29; // 1 月 30 日
+    w.res(MarketClock).tick = 30; // 1 月 31 日：还没跨月
     applyMonthEndInterestSystem(w, new SystemRuntime(w));
-    expect(w.get(p0, BankBalance)!.deposit).toBe(10_000);
-    expect(w.get(p0, BankBalance)!.loan).toBe(5_000);
+    expect(a.deposit).toBe(10_000);
 
-    w.res(MarketClock).tick = 30; // 1 月 31 日
+    w.res(MarketClock).tick = 31; // 2 月 1 日：跨月
     applyMonthEndInterestSystem(w, new SystemRuntime(w));
-    expect(w.get(p0, BankBalance)!.deposit).toBe(11_000);
-    expect(w.get(p0, BankBalance)!.loan).toBe(5_750);
+    expect(a.deposit, '有贷款拿不到月息').toBe(10_000);
+    expect(a.loan, '贷款不计息').toBe(5_000);
+    expect(b.deposit).toBe(11_000);
+
+    // 还清后下一个月恢复月息（2048 是闰年：3 月 1 日 = tick 60）
+    a.loan = 0;
+    w.res(MarketClock).tick = 60;
+    applyMonthEndInterestSystem(w, new SystemRuntime(w));
+    expect(a.deposit).toBe(11_000);
     expect(w.messages.read(Msg.CashChanged, 0)[0]).toEqual([]);
   });
 });
@@ -514,6 +534,9 @@ describe('证券交易', () => {
     w.get(landEntity(g, 3), Owner)!.id = 0;
     expect(ledger.totalAssets()).toBe(43_800);
     expect(ledger.borrow(p0, 7_600)).toBe(true);
+    expect(ledger.totalAssets()).toBe(43_800);
+    // p0 总资产 23_800，已贷 7_600 → 再借 16_200 正好到顶，多 1 元拒
+    expect(ledger.borrow(p0, 16_200)).toBe(true);
     expect(ledger.totalAssets()).toBe(43_800);
     expect(ledger.borrow(p0, 1)).toBe(false);
 

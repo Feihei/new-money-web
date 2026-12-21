@@ -36,7 +36,6 @@ import type { Entity, World } from '../ecs/world';
 import { DIE_FACES, Rng } from '../rng';
 import { ActiveBoard } from './active';
 import { Auction } from './auction';
-import { bankLendingHalted, bankOpAllowed } from './bank';
 import { BUILDING_KINDS, FACILITY_MAX_LEVEL, facilityUpgradable, type BoardDef, type BuildingKind } from './board';
 import { HolidaySet } from './calendar';
 import { ItemCards, type CardDef, type CardEffect } from './cards';
@@ -47,7 +46,6 @@ import {
   calculateRent,
   canUpgrade,
   canUpgradeFacility,
-  loanInterest,
   loanPlan,
   mortgageCashout,
   repayPlan,
@@ -68,6 +66,7 @@ import { TurnOrder } from './order';
 import { affairRow, holdsPassive, PassiveGate, shiftable, type Affair, type Ask } from './passive';
 import type { Pending } from './pending';
 import {
+  Controller,
   Detention,
   Heading,
   LotteryTickets,
@@ -77,6 +76,8 @@ import {
   TokenPosition,
   type DetentionPlace,
 } from './player';
+
+export { Controller };
 import { GameRules, type MinigameKind } from './rules';
 import { protoOf } from './service';
 import { GameSession } from './session';
@@ -146,28 +147,6 @@ export const STOCK_APPETITE = 0.6;
 export const STOCK_DIP = 0.9;
 /** 害意门槛：低于它的座位不主动往别人头上落事。 */
 export const HARM_START = 0.2;
-
-/**
- * 这个座位由谁开车。**必挂**：查不到组件的人按人类处理。
- *
- * 「默认等人点」而不是「默认替他决定」是刻意的：漏挂一处的后果是「这个座位不动」，那看得见、
- * 报得出；反过来（漏挂＝AI 代打）的后果是「玩家的操作被静默吃掉」，而那种症状没人报。
- */
-export class Controller {
-  constructor(readonly profile: AiProfile | null = null) {}
-
-  isAi(): boolean {
-    return this.profile !== null;
-  }
-
-  static human(): Controller {
-    return new Controller(null);
-  }
-
-  static ai(profile: AiProfile): Controller {
-    return new Controller(profile);
-  }
-}
 
 // ===== 节奏与差事（墙钟，不进快照）=====
 
@@ -355,6 +334,7 @@ export function cardUse(effect: CardEffect): CardUse {
     case 'release':
     case 'suspend':
     case 'damage':
+    case 'bank_reject':
       return { kind: 'NotYet' };
     default: {
       const never: never = effect;
@@ -448,7 +428,7 @@ class AiHand {
 
   // ----- 基础读数 -----
 
-  /** 别人名下最贵一笔租金 + 贷款利息 + 自己押着的地赎回款：明天不办任何事也要付得起的钱。 */
+  /** 别人名下最贵一笔租金 + 自己押着的地赎回款：明天不办任何事也要付得起的钱（贷款不计息）。 */
   reserve(subject: Entity): number {
     const me = this.ledger.idOf(subject);
     if (me === undefined) return 0;
@@ -458,12 +438,11 @@ class AiHand {
       const paid = this.ledger.quoted({ kind: 'Rent', land: v.id }, subject, this.ledger.rentOf(v.id));
       if (paid > worst) worst = paid;
     }
-    const interest = loanInterest(this.ledger.bankOf(subject).loan, this.rules);
     let redeem = 0;
     for (const v of this.ledger.views()) {
       if (v.owner === me && v.mortgaged) redeem += this.ledger.redeemCostOf(v.id) ?? 0;
     }
-    return worst + interest + redeem;
+    return worst + redeem;
   }
 
   /** 保命线：越高越敢把现金压进房子；随物价指数折。 */
@@ -721,6 +700,8 @@ class AiHand {
   tellerTable(subject: Entity, profile: AiProfile): Candidates {
     const table = new Candidates();
     table.add(0, { kind: 'Teller', move: { kind: 'Idle' } });
+    // 拒绝往来：柜台整趟不受理，电脑也不办任何一笔（到期强制扣款由回合开始照常办）
+    if (this.ledger.bankRejected(subject)) return table;
     if (sameErrand(this.w.res(AiErrands).banked, subject, turnOf(this.w))) return table;
     const cash = this.ledger.balance(subject);
     const target = this.target(subject, profile);
@@ -736,22 +717,24 @@ class AiHand {
     // 缺钱：只在这一档性格肯动身家时借/押
     const gap = Math.max(target - cash, 0);
     if (gap > 0 && profile.debt >= LIQUIDIZE) {
-      const headroom = calcMaxLoan(this.board, this.ledger.views(), me, this.rules) - bank.loan;
+      const max = calcMaxLoan(this.ledger.assetsOf(subject));
+      const headroom = max - bank.loan;
       const want = Math.min(gap, Math.floor(headroom * profile.debt));
-      if (want > 0 && bankOpAllowed('Borrow', false, true) && bankLendingHalted(this.session) === 0) {
-        const planned = loanPlan(want, bank.loan, calcMaxLoan(this.board, this.ledger.views(), me, this.rules));
+      // 暂停放款时电脑不借款（ATM 提款不受此限，见 bankOpDeny）
+      if (want > 0 && !this.ledger.lendingHalted(subject)) {
+        const planned = loanPlan(want, bank.loan, max);
         if (planned !== undefined) table.add(1, { kind: 'Teller', move: { kind: 'Borrow', amount: planned } });
       }
       const pawn = this.pickPawn(subject, gap);
       if (pawn !== null) table.add(1, { kind: 'Teller', move: { kind: 'Mortgage', land: pawn } });
     }
 
-    // 余钱：还贷的分数是「少付的利息」，赎回的分数是「重新收得到的租」
+    // 余钱：贷款不计息，还贷的分数取实还额（还清后当月恢复存款月息），赎回的分数是「重新收得到的租」
     const surplus = Math.max(cash - target, 0);
     if (surplus > 0 && bank.loan > 0) {
-      const planned = repayPlan(surplus, cash, bank.loan);
+      const planned = repayPlan(surplus, cash, bank.deposit, bank.loan);
       if (planned !== undefined) {
-        table.add(loanInterest(planned, this.rules), { kind: 'Teller', move: { kind: 'Repay', amount: planned } });
+        table.add(planned.paid, { kind: 'Teller', move: { kind: 'Repay', amount: planned.paid } });
       }
     }
     for (const { land, view } of counterPlots(this.ledger, subject)) {

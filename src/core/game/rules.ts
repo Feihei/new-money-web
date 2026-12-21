@@ -21,9 +21,10 @@ export class GameRules {
   maxBuildingLevel = 5;
   hikeRentMultiplier = 2;
   dropRentDivisor = 2;
+  /** 存款月息（原版 02 §8.5）：每月跨月时 `trunc(存款 × (1 + depositRate))`，有贷款者不计。 */
   depositRate = 0.10;
-  loanRate = 0.15;
-  maxLoanRatio = 2.0;
+  /** 贷款借期（原版 02 §8.4）：90 天，到期日遇周日/节假日顺延；贷款本身不计息。 */
+  loanTermDays = 90;
   stockBaseDrift = 0.002;
   dividendDay = 15;
   dividendRate = 0.015;

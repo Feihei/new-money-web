@@ -4,6 +4,7 @@ import type { RunCond, SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { AtmAccess } from './bank';
+import { bankCounterTick } from './economy';
 import { agePossession, drainCards } from './gods';
 import { Inventory } from './items';
 import { offerOwnLand, PendingDecision } from './landing';
@@ -13,6 +14,7 @@ import { isThief, villainRotation } from './villain';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase, phase } from './phase';
 import {
+  BankBalance,
   Bankrupt,
   Detention,
   Mount,
@@ -26,6 +28,7 @@ import { GameRules } from './rules';
 import { Rng } from '../rng';
 import { GameSession } from './session';
 import { Ledger } from './settle';
+import { MarketClock } from './stock';
 import { applyPlan, BeatClock, planWalk, rollStateOf, WalkClock } from './walk';
 
 export { TurnPhase } from './phase';
@@ -71,6 +74,24 @@ export const beginTurnSystem: SysFn = (w) => {
   // ATM 活到**持有人自己的**下一回合开始；别人回合开始不清。
   const atm = w.tryRes(AtmAccess);
   if (atm && atm.player === player) atm.player = null;
+  // 银行计数与贷款到期（原版 02 §8.2 / §8.4）：都在**该玩家自己的回合开始**办。
+  // 拒绝往来 / 暂停放款：先按末日标记走一格（当回合仍有效），再检查到期强制扣款
+  // （拒绝往来也照常强制扣）。
+  const bank = w.get(player, BankBalance);
+  if (bank) {
+    bank.bankRejectDays = bankCounterTick(bank.bankRejectDays);
+    bank.bankHaltDays = bankCounterTick(bank.bankHaltDays);
+    if (bank.loan > 0 && bank.loanDueDay > 0 && bank.loanDueDay <= w.res(MarketClock).tick) {
+      const ledger = w.res(Ledger);
+      ledger.forceLoanDue(player);
+      // 到期扣款把现金也扣穿 → 当场破产；这个座位不再行动，直接交给下一位
+      if (ledger.isBankrupt(player)) {
+        w.send(Msg.TurnStarted, { player });
+        setPhase(w, 'TurnEnd');
+        return;
+      }
+    }
+  }
   // 身上那位神老一天 —— 排在拘留分支之前，被关着的人神也照老。
   // 期满离场由 `GodLeft` 说，恶犬接位由 `landDeitySuccessionSystem` 读那条消息去做。
   // 衰神每回合丢卡读的是**老完之后还在不在**：期满那一回合不再丢。

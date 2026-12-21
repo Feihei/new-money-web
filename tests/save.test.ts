@@ -133,7 +133,7 @@ describe('P15a 快照', () => {
     });
     recordCompanyEntry(world, 'ACME', 250, '门面服务费');
     world.res(GameSession).lastNews = 3;
-    world.res(GameSession).suspensions.suspend('StockMarket', 2);
+    world.res(GameSession).suspensions.suspendStock(2);
     world.res(MarketClock).tick = 12;
     world.spawn(Occupancy.onTile('Roadblock', 1));
 
@@ -145,7 +145,14 @@ describe('P15a 快照', () => {
     const me = snap.players.find((p) => p.id === 0)!;
     expect(me.cash).toBe(1_234);
     expect(me.points).toBe(56);
-    expect(me.bank).toEqual({ deposit: 70, loan: 8, financing: 0 });
+    expect(me.bank).toEqual({
+      deposit: 70,
+      loan: 8,
+      financing: 0,
+      loanDueDay: 0,
+      bankRejectDays: 0,
+      bankHaltDays: 0,
+    });
     expect(me.holdings).toEqual([
       ['ACME', 3],
       ['BETA', 2],

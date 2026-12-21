@@ -2,11 +2,12 @@
 import type { SysFn } from '../ecs/app';
 import type { World } from '../ecs/world';
 import { ActiveBoard } from './active';
-import { dateOf, isMonthEnd } from './calendar';
+import { dateOf } from './calendar';
 import { chairmanOf, FINANCE_STOCK } from './company';
 import { Landing, PendingDecision } from './landing';
 import { Msg, type BankOp } from './msgs';
 import { phase } from './phase';
+import { Controller } from './player';
 import { Ledger } from './settle';
 import { GameSession } from './session';
 import { MarketClock } from './stock';
@@ -21,30 +22,72 @@ export class AtmAccess {
 }
 
 /**
- * 哪种操作要在哪个窗口才准办。存/取 ATM 或柜台任一即可；借/还只在柜台。
+ * 一次银行操作的此刻环境（原版 02 §8.1–8.2）。灰按钮与规则层读同一张判据表。
+ */
+export interface BankAccess {
+  /** 路过银行格拿到的 ATM 卡（存/取）。 */
+  atm: boolean;
+  /** 站在银行格上，柜台还开着（四件事都能办）。 */
+  counter: boolean;
+  /** 拒绝往来：存、提、借、还、融资全停（到期强制扣款照常）。 */
+  rejected: boolean;
+  /** 暂停放款：不能借款；人类不能提款（电脑 ATM 仍可提）。 */
+  lendingHalted: boolean;
+  /** 这位玩家是真人（托管/电脑走另一条口径）。 */
+  human: boolean;
+}
+
+/** 银行操作被拒的理由；`undefined` = 办得成。 */
+export type BankDeny = 'NoWindow' | 'CounterOnly' | 'Rejected' | 'LendingHalted' | 'WithdrawHalted';
+
+/**
+ * 银行操作判据表（原版 02 §8.1–8.2）：
+ * - 存/取：ATM 或柜台任一即可；借/还只在柜台；
+ * - 拒绝往来：四件事全拒（融资另有入口）；
+ * - 暂停放款：借被拒；人类取款被拒（只能存），电脑/托管仍可提。
  * 银行全年无休：日历只挡股市。
  */
-export function bankOpAllowed(op: BankOp, atm: boolean, counter: boolean): boolean {
+export function bankOpDeny(op: BankOp, access: BankAccess): BankDeny | undefined {
+  if (access.rejected) return 'Rejected';
   switch (op) {
     case 'Deposit':
     case 'Withdraw':
-      return atm || counter;
+      if (!access.atm && !access.counter) return 'NoWindow';
+      break;
     case 'Borrow':
     case 'Repay':
-      return counter;
+      if (!access.counter) return access.atm ? 'CounterOnly' : 'NoWindow';
+      break;
     default: {
       const never: never = op;
       throw new Error(`unknown bank op ${String(never)}`);
     }
   }
+  if (access.lendingHalted) {
+    if (op === 'Borrow') return 'LendingHalted';
+    if (op === 'Withdraw' && access.human) return 'WithdrawHalted';
+  }
+  return undefined;
 }
 
-/**
- * 「停止放款」还剩几天（0 = 照常营业）。灰按钮与规则层读同一句：
- * 停摆只挡借 —— 存、取、还三颗照旧，否则就是凭空给欠债的人多记一笔逾期。
- */
-export function bankLendingHalted(session: GameSession): number {
-  return session.suspensions.daysLeft('Bank');
+/** 灰按钮与浮层的拒绝理由文案（与判据表同一份）。 */
+export function bankDenyLabel(deny: BankDeny): string {
+  switch (deny) {
+    case 'NoWindow':
+      return '不在银行窗口';
+    case 'CounterOnly':
+      return '只有站在银行格上才能借款/还款';
+    case 'Rejected':
+      return '银行拒绝往来';
+    case 'LendingHalted':
+      return '暂停放款';
+    case 'WithdrawHalted':
+      return '暂停放款期间只能存款';
+    default: {
+      const never: never = deny;
+      throw new Error(`unknown bank deny ${String(never)}`);
+    }
+  }
 }
 
 function isBank(w: World, tile: number): boolean {
@@ -60,10 +103,10 @@ export const settleBankLanding: SysFn = (w) => {
   w.res(PendingDecision).offer(landing.player, { kind: 'BankTeller' });
 };
 
-/** 月末结息：排在行情 tick 之后，读的是今天的新日期。 */
+/** 月结（原版 02 §8.5）：日推进跨月（新的一天是 1 号）时结息；排在行情 tick 之后，读的是新日期。 */
 export const applyMonthEndInterestSystem: SysFn = (w) => {
   const today = dateOf(w.res(MarketClock).tick, w.res(GameSession).epoch);
-  if (!isMonthEnd(today)) return;
+  if (today.day !== 1) return;
   w.res(Ledger).applyInterestAll();
 };
 
@@ -84,12 +127,17 @@ export const bankOpSystem: SysFn = (w, rt) => {
   const atm = w.res(AtmAccess);
   const pending = w.res(PendingDecision);
   const ledger = w.res(Ledger);
-  const lendingHalted = bankLendingHalted(w.res(GameSession));
   for (const r of rt.read(Msg.BankOpRequested)) {
     const behindCounter = pending.player === r.player && pending.about?.kind === 'BankTeller';
-    if (!bankOpAllowed(r.op, atm.allows(r.player), behindCounter)) continue;
-    // 新闻停贷期间不受理新贷款；还款不受影响
-    if (r.op === 'Borrow' && lendingHalted > 0) continue;
+    const human = !(w.get(r.player, Controller)?.isAi() ?? false);
+    const deny = bankOpDeny(r.op, {
+      atm: atm.allows(r.player),
+      counter: behindCounter,
+      rejected: ledger.bankRejected(r.player),
+      lendingHalted: ledger.lendingHalted(r.player),
+      human,
+    });
+    if (deny !== undefined) continue;
     let moved = false;
     switch (r.op) {
       case 'Deposit':
@@ -140,9 +188,10 @@ export const bankFinancingSystem: SysFn = (w, rt) => {
     rt.read(Msg.FinancingDrawRequested);
     return;
   }
-  // ① 挪用：认人只认董事长本人
+  // ① 挪用：认人只认董事长本人；拒绝往来时进不了董事长室，暂停放款时周转按钮按不动
+  const chairmanBanned = ledger.bankRejected(chairman) || ledger.lendingHalted(chairman);
   for (const r of rt.read(Msg.FinancingDrawRequested)) {
-    if (r.player !== chairman) continue;
+    if (r.player !== chairman || chairmanBanned) continue;
     const moved = ledger.financingDraw(chairman, r.ofPlayer, r.amount);
     if (moved > 0) w.send(Msg.FinancingDrawn, { chairman, amount: moved });
   }

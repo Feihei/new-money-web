@@ -78,8 +78,7 @@ export function rulesFromSnapshot(raw: RulesSnapshot): GameRules {
   r.hikeRentMultiplier = raw.hikeRentMultiplier;
   r.dropRentDivisor = raw.dropRentDivisor;
   r.depositRate = raw.depositRate;
-  r.loanRate = raw.loanRate;
-  r.maxLoanRatio = raw.maxLoanRatio;
+  r.loanTermDays = raw.loanTermDays ?? 90;
   r.stockBaseDrift = raw.stockBaseDrift;
   r.dividendDay = raw.dividendDay;
   r.dividendRate = raw.dividendRate;
@@ -213,8 +212,7 @@ export function restoreSnapshot(w: World, snap: GameSnapshot): void {
   // 旧档没有储备位：库里全部是储户的钱，按存款总额重算是唯一说得通的近似
   session.bankVault =
     snap.session.bankVault ?? snap.players.reduce((sum, p) => sum + p.bank.deposit, 0);
-  session.suspensions.set('StockMarket', snap.session.suspensions.StockMarket);
-  session.suspensions.set('Bank', snap.session.suspensions.Bank);
+  session.suspensions.setStock(snap.session.suspensions.StockMarket);
   w.res(MarketClock).tick = snap.marketClock;
   w.res(Rng).setPositions(snap.rng);
 
@@ -236,6 +234,9 @@ function restorePlayer(w: World, e: Entity, p: GameSnapshot['players'][number]):
   bank.deposit = p.bank.deposit;
   bank.loan = p.bank.loan;
   bank.financing = p.bank.financing ?? 0;
+  bank.loanDueDay = p.bank.loanDueDay ?? 0;
+  bank.bankRejectDays = p.bank.bankRejectDays ?? 0;
+  bank.bankHaltDays = p.bank.bankHaltDays ?? 0;
   const holdings = must(w.get(e, StockHoldings), 'StockHoldings', e);
   holdings.shares.clear();
   for (const [id, n] of p.holdings) holdings.set(id, n);

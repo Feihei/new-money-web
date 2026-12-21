@@ -1,6 +1,7 @@
 /** 经济核心的纯函数层（economy.rs）：只吃数字与快照，不碰世界、不发消息。 */
 import type { Rng } from '../rng';
 import type { BoardDef, LandType } from './board';
+import { dateOf, type GameDate, type HolidaySet } from './calendar';
 import type { God } from './gods';
 import type { DetentionPlace } from './player';
 import type { GameRules } from './rules';
@@ -236,19 +237,6 @@ export function canUpgrade(
   return upgradeDeny(land, by, cost, cash, rules, ctx) === undefined;
 }
 
-/** 未抵押地产总价：可贷额度的基数。 */
-export function propertyValue(
-  def: BoardDef,
-  all: readonly LandView[],
-  player: number,
-): number {
-  let sum = 0;
-  for (const l of all) {
-    if (l.owner === player && !l.mortgaged) sum += landPrice(def, l) ?? 0;
-  }
-  return sum;
-}
-
 /** 名义账面价值：地价 + 已花出去的加盖费（建筑数 = level）。 */
 export function estateValue(def: BoardDef, land: LandView): number {
   const price = landPrice(def, land) ?? 0;
@@ -276,13 +264,12 @@ export function priceIndex(total: number, alive: number, fund: number): number {
   return Math.trunc(Math.trunc(Math.max(total, 0) / alive) / fund);
 }
 
-export function calcMaxLoan(
-  def: BoardDef,
-  all: readonly LandView[],
-  player: number,
-  rules: GameRules,
-): number {
-  return Math.floor(Math.fround(propertyValue(def, all, player)) * rules.maxLoanRatio);
+/**
+ * 累计贷款上限（原版 02 §8.4）：不能超过当前总资产 `wealth`（§7.1 口径，已含贷款扣除）。
+ * 可借额 = `maxLoan − 已有贷款`，所以累计负债永远不超过借款那一刻的总资产。
+ */
+export function calcMaxLoan(wealth: number): number {
+  return Math.max(0, wealth);
 }
 
 // ===== 银行（bank_system.gd）=====
@@ -302,23 +289,79 @@ export function loanPlan(amount: number, loanNow: number, maxLoan: number): numb
   return amount > 0 && loanNow + amount <= maxLoan ? amount : undefined;
 }
 
-/** 还款合法额：多还的部分不收，实还 `min(amount, loan)`。 */
-export function repayPlan(amount: number, cash: number, loan: number): number | undefined {
-  if (amount <= 0 || loan <= 0) return undefined;
-  const actual = Math.min(amount, loan);
-  return cash >= actual ? actual : undefined;
+/** 还款怎么分账：先扣存款，不够的部分再扣现金。 */
+export interface RepayPlan {
+  paid: number;
+  fromDeposit: number;
+  fromCash: number;
 }
 
-/** 存款利息（每月一次，月末）：进余额不进现金。 */
+/**
+ * 还款合法额（原版 02 §8.4）：多还的部分不收；现金 + 存款不够 → `undefined`；
+ * **先扣存款再扣现金**。
+ */
+export function repayPlan(
+  amount: number,
+  cash: number,
+  deposit: number,
+  loan: number,
+): RepayPlan | undefined {
+  if (amount <= 0 || loan <= 0) return undefined;
+  const paid = Math.min(amount, loan);
+  if (cash + deposit < paid) return undefined;
+  const fromDeposit = Math.min(Math.max(0, deposit), paid);
+  return { paid, fromDeposit, fromCash: paid - fromDeposit };
+}
+
+/** 贷款到期日（原版 02 §8.4）：今天 + 借期；落在星期日或节假日就顺延一天，直到不是为止。 */
+export function loanDueDay(
+  todayTick: number,
+  epoch: GameDate,
+  holidays: HolidaySet,
+  termDays: number,
+): number {
+  let due = dateOf(todayTick, epoch).addDays(termDays);
+  while (due.weekday() === 7 || holidays.holidayName(due) !== undefined) due = due.addDays(1);
+  return due.toDays() - epoch.toDays();
+}
+
+/**
+ * 存款月息（原版 02 §8.5）：`trunc(存款 × 1.1)`，返回增量。只有无贷款者才拿这笔钱。
+ */
 export function depositInterest(deposit: number, rules: GameRules): number {
   if (deposit <= 0) return 0;
-  return Math.floor(Math.fround(Math.fround(deposit) * Math.fround(rules.depositRate)));
+  const grown = Math.trunc(Math.fround(Math.fround(deposit) * Math.fround(1 + rules.depositRate)));
+  return grown - deposit;
 }
 
-/** 贷款利息（每月一次，与储金同一天）：进负债不进现金。 */
-export function loanInterest(loan: number, rules: GameRules): number {
-  if (loan <= 0) return 0;
-  return Math.floor(Math.fround(Math.fround(loan) * Math.fround(rules.loanRate)));
+// ===== 银行计数（原版 02 §8.2，带 0x80 末日标记的回合计数器）=====
+
+/**
+ * 编码：`0` = 已失效；正数 = 还能生效的天数；`-1` = 本回合是最后一天（下回合开始清 0）。
+ * 每次**该玩家自己的回合开始**先调用这一句：原版先减 1，减到 0 时写 0x80（当回合仍有效）。
+ */
+export function bankCounterTick(value: number): number {
+  if (value === -1) return 0;
+  if (value > 0) return value === 1 ? -1 : value - 1;
+  return 0;
+}
+
+/** 本回合是否仍在生效。 */
+export function bankCounterActive(value: number): boolean {
+  return value !== 0;
+}
+
+/** 上屏天数（含今天，原版 ATM 读 `(value & 0x7f) + 1`）。 */
+export function bankCounterDays(value: number): number {
+  if (value === 0) return 0;
+  return value === -1 ? 1 : value + 1;
+}
+
+/** 原版「加 N 天」：仍在生效时从剩余天数累加；末日标记按已用完算。 */
+export function bankCounterAdd(value: number, days: number): number {
+  if (days <= 0) return value;
+  const left = value > 0 ? value : 0;
+  return left + days;
 }
 
 /** 抵押到手：账面价 × `mortgagePercent` / 100，向下取整。 */

@@ -143,8 +143,10 @@ export interface BankView {
   vault: number;
   /** 董事长本人看到的候选人；不是董事长时为空。 */
   financingCandidates: FinancingCandidate[];
-  /** 「停止放款」还剩几天（0 = 照常营业）；只挡借，不挡存/取/还。 */
+  /** 「暂停放款」还剩几天（0 = 照常营业）；只挡借与人类取款，不挡存/还。 */
   lendingHalted: number;
+  /** 「拒绝往来」还剩几天（0 = 正常）；存、取、借、还、融资全停。 */
+  rejected: number;
   plots: BankPlotRow[];
 }
 
@@ -1031,8 +1033,16 @@ export function createHud(cb: HudCallbacks): {
     const view = atmView;
     if (!view) return;
     const n = amountOf(atmInput);
-    atmDeposit.disabled = n <= 0 || n > view.cash;
-    atmWithdraw.disabled = n <= 0 || n > view.deposit;
+    const rejected = view.rejected > 0;
+    const halt = view.lendingHalted > 0;
+    atmDeposit.disabled = rejected || n <= 0 || n > view.cash;
+    atmDeposit.title = rejected ? `银行拒绝往来（剩 ${view.rejected} 天）` : '';
+    atmWithdraw.disabled = rejected || halt || n <= 0 || n > view.deposit;
+    atmWithdraw.title = rejected
+      ? `银行拒绝往来（剩 ${view.rejected} 天）`
+      : halt
+        ? `暂停放款（剩 ${view.lendingHalted} 天），只能存款`
+        : '';
   }
 
   atmInput.addEventListener('input', refreshAtmButtons);
@@ -1043,7 +1053,7 @@ export function createHud(cb: HudCallbacks): {
     atmView = view;
     atmPanel.classList.toggle('hidden', view === null);
     if (!view) return;
-    const sig = `${view.cash}:${view.deposit}`;
+    const sig = `${view.cash}:${view.deposit}:${view.rejected}:${view.lendingHalted}`;
     if (sig === atmSig) return;
     atmSig = sig;
     clear(atmFigures);
@@ -1464,11 +1474,14 @@ export function createHud(cb: HudCallbacks): {
       rows.appendChild(row('贷款', money(bank.loan)));
       // 融资债与贷款分家：不占额度、不计息，挪用与兜底都记它
       rows.appendChild(row('融资债', money(bank.financing)));
+      if (bank.rejected > 0) {
+        rows.appendChild(row('拒绝往来', `剩 ${bank.rejected} 天（存取借还全停）`));
+      }
       rows.appendChild(
         row(
-          bank.lendingHalted > 0 ? '停止放款' : '还可借',
+          bank.lendingHalted > 0 ? '暂停放款' : '还可借',
           bank.lendingHalted > 0
-            ? `停止放款（剩 ${bank.lendingHalted} 天）`
+            ? `暂停放款（剩 ${bank.lendingHalted} 天）`
             : money(Math.max(bank.maxLoan - bank.loan, 0)),
         ),
       );
@@ -1496,11 +1509,18 @@ export function createHud(cb: HudCallbacks): {
       addOp('Repay', '还款');
       const refresh = (): void => {
         const n = amountOf(input);
-        ops[0]!.disabled = n <= 0 || n > bank.cash;
-        ops[1]!.disabled = n <= 0 || n > bank.deposit;
-        ops[2]!.disabled = bank.lendingHalted > 0 || n <= 0 || bank.loan + n > bank.maxLoan;
-        ops[2]!.title = bank.lendingHalted > 0 ? `停止放款（剩 ${bank.lendingHalted} 天）` : '';
-        ops[3]!.disabled = n <= 0 || bank.loan <= 0 || n > bank.cash;
+        const rejected = bank.rejected > 0;
+        const halt = bank.lendingHalted > 0;
+        const rejectWhy = `银行拒绝往来（剩 ${bank.rejected} 天）`;
+        const haltWhy = `暂停放款（剩 ${bank.lendingHalted} 天）`;
+        ops[0]!.disabled = rejected || n <= 0 || n > bank.cash;
+        ops[0]!.title = rejected ? rejectWhy : '';
+        ops[1]!.disabled = rejected || halt || n <= 0 || n > bank.deposit;
+        ops[1]!.title = rejected ? rejectWhy : halt ? `${haltWhy}，只能存款` : '';
+        ops[2]!.disabled = rejected || halt || n <= 0 || bank.loan + n > bank.maxLoan;
+        ops[2]!.title = rejected ? rejectWhy : halt ? haltWhy : '';
+        ops[3]!.disabled = rejected || n <= 0 || bank.loan <= 0 || n > bank.cash + bank.deposit;
+        ops[3]!.title = rejected ? rejectWhy : '';
       };
       input.addEventListener('input', () => {
         bankAmount = amountOf(input);
@@ -1514,8 +1534,16 @@ export function createHud(cb: HudCallbacks): {
         const fins = el('div', 'modal-ops');
         for (const c of bank.financingCandidates) {
           const btn = el('button', 'btn small', `从 ${c.name} 挪（存 ${money(c.deposit)}）`);
-          btn.disabled = c.deposit <= 0;
-          if (btn.disabled) btn.title = '这位储户没有存款';
+          const banned = bank.rejected > 0 || bank.lendingHalted > 0;
+          btn.disabled = banned || c.deposit <= 0;
+          if (btn.disabled) {
+            btn.title =
+              bank.rejected > 0
+                ? `银行拒绝往来（剩 ${bank.rejected} 天）`
+                : bank.lendingHalted > 0
+                  ? `暂停放款（剩 ${bank.lendingHalted} 天）`
+                  : '这位储户没有存款';
+          }
           btn.addEventListener('click', () => cb.onFinancing(c.player, amountOf(input)));
           fins.appendChild(btn);
         }

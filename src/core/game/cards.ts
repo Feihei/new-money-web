@@ -84,6 +84,12 @@ export interface CardSuspend {
   days: number;
 }
 
+/** 命运「支票跳票」：银行拒绝往来 `days` 天（原版 +59 += 30，神明判定可免除）。 */
+export interface CardBankReject {
+  action: 'bank_reject';
+  days: number;
+}
+
 /** 对一片地打一拳（P11 天灾与强制征收）。 */
 export interface CardDamage {
   action: 'damage';
@@ -113,6 +119,7 @@ export type CardEffect =
   | CardLevy
   | CardRelease
   | CardSuspend
+  | CardBankReject
   | CardDamage
   | CardShareCash;
 
@@ -296,6 +303,8 @@ function effectOfRaw(raw: RawEffect): CardEffect {
       return { action: 'release', place: placeOf(raw.place) };
     case 'suspend':
       return { action: 'suspend', what: institutionName(raw.what), days: raw.days ?? 0 };
+    case 'bank_reject':
+      return { action: 'bank_reject', days: raw.days ?? 0 };
     case 'damage':
       return { action: 'damage', depth: depthOf(raw.depth), area: areaOf(raw.area, undefined) };
     case 'share_cash':
@@ -379,6 +388,9 @@ export class CardSet {
             if (!(e.percent >= 1 && e.percent <= 100)) {
               errs.push(`卡 ${c.id} 的税率是 ${e.percent}%，要写 1..=100`);
             }
+            break;
+          case 'bank_reject':
+            if (!(e.days > 0)) errs.push(`卡 ${c.id} 的拒绝往来天数应为正数：${e.days}`);
             break;
           case 'release':
             break;

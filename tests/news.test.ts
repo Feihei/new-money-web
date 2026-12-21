@@ -511,10 +511,10 @@ describe('新闻：机构档', () => {
     let tick = 0;
     while (!haltIsOpen(marketHaltNow(holiday, session, tick))) tick += 1;
     fire(g, p0, 'news_016');
-    expect(session.suspensions.daysLeft('StockMarket')).toBe(3);
+    expect(session.suspensions.stockDaysLeft()).toBe(3);
     expect(marketHaltNow(holiday, session, tick)).toEqual({ kind: 'News', days: 3 });
     for (let i = 0; i < 3; i++) session.suspensions.age();
-    expect(session.suspensions.daysLeft('StockMarket')).toBe(0);
+    expect(session.suspensions.stockDaysLeft()).toBe(0);
     expect(haltIsOpen(marketHaltNow(holiday, session, tick))).toBe(true);
     const fired = lastFired(g);
     if (fired.news.audience.kind === 'Institution') {
@@ -523,15 +523,18 @@ describe('新闻：机构档', () => {
     }
   });
 
-  it('银行停贷 3 天：更久的那张赢', () => {
+  it('银行停贷 3 天：所有存活玩家各自记暂停放款，更久的那张赢', () => {
     const g = makeGame();
-    const [p0] = g.players as [Entity];
-    const session = g.app.world.res(GameSession);
+    const [p0, p1] = g.players as [Entity, Entity];
+    const ledger = ledgerOf(g);
     fire(g, p0, 'news_017');
-    expect(session.suspensions.daysLeft('Bank')).toBe(3);
-    session.suspensions.suspend('Bank', 2);
-    expect(session.suspensions.daysLeft('Bank')).toBe(3);
-    session.suspensions.suspend('Bank', 5);
-    expect(session.suspensions.daysLeft('Bank')).toBe(5);
+    expect(ledger.lendingHalted(p0)).toBe(true);
+    expect(ledger.lendingHalted(p1)).toBe(true);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(3);
+    expect(ledger.bankOf(p1).bankHaltDays).toBe(3);
+    ledger.haltLending(p0, 2);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(3);
+    ledger.haltLending(p0, 5);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(5);
   });
 });

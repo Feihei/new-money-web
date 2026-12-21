@@ -79,7 +79,6 @@ export interface GameDateSnapshot {
 
 export interface SuspensionSnapshot {
   StockMarket: number;
-  Bank: number;
 }
 
 export interface RulesSnapshot {
@@ -91,8 +90,8 @@ export interface RulesSnapshot {
   hikeRentMultiplier: number;
   dropRentDivisor: number;
   depositRate: number;
-  loanRate: number;
-  maxLoanRatio: number;
+  /** 贷款借期（旧档缺省按 90 天）。 */
+  loanTermDays?: number;
   stockBaseDrift: number;
   dividendDay: number;
   dividendRate: number;
@@ -155,8 +154,15 @@ export interface PlayerSnapshot {
   controller: AiProfile | null;
   cash: number;
   points: number;
-  /** `financing` 是 P10d② 加的；旧档缺省按 0。 */
-  bank: { deposit: number; loan: number; financing?: number };
+  /** `financing` 是 P10d② 加的、贷款到期日与两种银行计数是 P0-4 加的；旧档缺省按 0。 */
+  bank: {
+    deposit: number;
+    loan: number;
+    financing?: number;
+    loanDueDay?: number;
+    bankRejectDays?: number;
+    bankHaltDays?: number;
+  };
   holdings: [string, number][];
   hand: string[];
   inventory: [ItemKind, number][];
@@ -340,8 +346,7 @@ export function captureSnapshot(w: World): GameSnapshot {
       lastEnvelopeYear: session.lastEnvelopeYear,
       bankVault: session.bankVault,
       suspensions: {
-        StockMarket: session.suspensions.daysLeft('StockMarket'),
-        Bank: session.suspensions.daysLeft('Bank'),
+        StockMarket: session.suspensions.stockDaysLeft(),
       },
     },
     players: capturePlayers(w),
@@ -386,7 +391,14 @@ function capturePlayers(w: World): PlayerSnapshot[] {
       controller: controller?.profile ? { ...controller.profile } : null,
       cash: wallet.cash,
       points: points.points,
-      bank: { deposit: bank.deposit, loan: bank.loan, financing: bank.financing },
+      bank: {
+        deposit: bank.deposit,
+        loan: bank.loan,
+        financing: bank.financing,
+        loanDueDay: bank.loanDueDay,
+        bankRejectDays: bank.bankRejectDays,
+        bankHaltDays: bank.bankHaltDays,
+      },
       holdings: holdings
         .entries()
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
@@ -520,8 +532,7 @@ function rulesSnapshot(r: GameRules): RulesSnapshot {
     hikeRentMultiplier: r.hikeRentMultiplier,
     dropRentDivisor: r.dropRentDivisor,
     depositRate: r.depositRate,
-    loanRate: r.loanRate,
-    maxLoanRatio: r.maxLoanRatio,
+    loanTermDays: r.loanTermDays,
     stockBaseDrift: r.stockBaseDrift,
     dividendDay: r.dividendDay,
     dividendRate: r.dividendRate,

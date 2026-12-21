@@ -2,8 +2,30 @@
 import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, Mount as MountName, TileIndex } from '../ids';
 import type { Rng } from '../rng';
-import type { Controller } from './ai';
+import type { AiProfile } from './ai';
 import { Inventory } from './items';
+
+/**
+ * 这个座位由谁开车。**必挂**：查不到组件的人按人类处理。
+ *
+ * 「默认等人点」而不是「默认替他决定」是刻意的：漏挂一处的后果是「这个座位不动」，那看得见、
+ * 报得出；反过来（漏挂＝AI 代打）的后果是「玩家的操作被静默吃掉」，而那种症状没人报。
+ */
+export class Controller {
+  constructor(readonly profile: AiProfile | null = null) {}
+
+  isAi(): boolean {
+    return this.profile !== null;
+  }
+
+  static human(): Controller {
+    return new Controller(null);
+  }
+
+  static ai(profile: AiProfile): Controller {
+    return new Controller(profile);
+  }
+}
 
 /** `PlayerId` 组件的替身：玩家序号（地块归属里存的也是它）。 */
 export class PlayerTag {
@@ -49,6 +71,12 @@ export class BankBalance {
     public deposit: number = 0,
     public loan: number = 0,
     public financing: number = 0,
+    /** 贷款到期日（tick，0 = 无贷款 / 未设）：今天 + 90 天，遇周日/节假日顺延。 */
+    public loanDueDay: number = 0,
+    /** 拒绝往来计数（0 = 正常，-1 = 本回合最后一天）；存提借还融资全停，到期扣款照常。 */
+    public bankRejectDays: number = 0,
+    /** 暂停放款计数（0 = 正常，-1 = 本回合最后一天）；不能借，人类不能取款。 */
+    public bankHaltDays: number = 0,
   ) {}
 }
 

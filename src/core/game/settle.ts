@@ -2,11 +2,12 @@
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { Auction, type LiquidationPlan } from './auction';
+import { HolidaySet } from './calendar';
 import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { buildOpAllowed, facilityHasFee, type BuildDeny } from './build';
 import { FACILITY_MAX_LEVEL, facilityUpgradable, type BuildingKind } from './board';
 import { strike, type LandDamage } from './damage';
-import { canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanInterest, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
+import { bankCounterActive, bankCounterAdd, bankCounterDays, canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanDueDay, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
 import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner } from './land';
@@ -25,7 +26,7 @@ import {
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { LandStatusCell } from './status';
-import { StockId, StockPrice } from './stock';
+import { MarketClock, StockId, StockPrice } from './stock';
 
 export class InsufficientFunds extends Error {
   constructor(
@@ -871,38 +872,132 @@ export class Ledger {
     return out;
   }
 
-  /** 借款：累计负债不超「未抵押地价 × 系数」（缺陷 #1 的修复点）。 */
+  /** 这种借款最多能借到多少（累计贷款上限，原版 02 §8.4）：当前总资产（§7.1 口径）。 */
+  loanLimit(player: Entity): number {
+    return calcMaxLoan(this.assetsOf(player));
+  }
+
+  /** 读档/UI 用：贷款到期日（tick；0 = 无）。 */
+  loanDueOf(player: Entity): number {
+    return this.bankOf(player).loanDueDay;
+  }
+
+  /** 借款（原版 02 §8.4）：累计负债不超当前总资产；钱进**存款**；第一笔定到期日（已有到期日不改）。 */
   borrow(player: Entity, amount: number): boolean {
-    const pid = this.idOf(player);
     const bank = this.world.get(player, BankBalance);
-    if (pid === undefined || !bank) return false;
-    const max = calcMaxLoan(this.active.def, this.views(), pid, this.rules);
+    if (!bank) return false;
+    const max = calcMaxLoan(this.assetsOf(player));
     const got = loanPlan(amount, bank.loan, max);
     if (got === undefined) return false;
     bank.loan += got;
-    this.credit(player, got);
+    bank.deposit += got;
+    // 借出来的信用进了存款账户，也要算进银行可付的储备
+    this.world.res(GameSession).bankVault += got;
+    if (bank.loanDueDay === 0) {
+      const session = this.world.res(GameSession);
+      const holidays = this.world.tryRes(HolidaySet) ?? new HolidaySet();
+      bank.loanDueDay = loanDueDay(
+        this.world.res(MarketClock).tick,
+        session.epoch,
+        holidays,
+        this.rules.loanTermDays,
+      );
+    }
     return true;
   }
 
-  /** 还款：多还的部分不收。 */
+  /**
+   * 还款（原版 02 §8.4）：多还的部分不收；**先扣存款再扣现金**；还清时到期日清 0。
+   */
   repay(player: Entity, amount: number): boolean {
     const bank = this.world.get(player, BankBalance);
     if (!bank) return false;
-    const paid = repayPlan(amount, this.balance(player), bank.loan);
-    if (paid === undefined) return false;
-    bank.loan -= paid;
-    this.debit(player, paid);
+    const plan = repayPlan(amount, this.balance(player), bank.deposit, bank.loan);
+    if (plan === undefined) return false;
+    if (plan.fromDeposit > 0) {
+      bank.deposit -= plan.fromDeposit;
+      this.world.res(GameSession).bankVault -= plan.fromDeposit;
+    }
+    if (plan.fromCash > 0) this.debit(player, plan.fromCash);
+    bank.loan -= plan.paid;
+    if (bank.loan === 0) bank.loanDueDay = 0;
     return true;
   }
 
-  /** 月末结息：储金与贷款各按利率进余额/负债，都不经过现金。 */
+  /**
+   * 贷款到期强制扣款（原版 02 §8.4）：先扣存款，存款不够的部分扣现金，都不够就破产。
+   * 不变卖股票与地产；扣掉的钱不进任何人。返回实际付出的金额。
+   */
+  forceLoanDue(player: Entity): number {
+    const bank = this.world.get(player, BankBalance);
+    if (!bank) return 0;
+    bank.loanDueDay = 0;
+    const amount = bank.loan;
+    if (amount <= 0) return 0;
+    bank.loan = 0;
+    const fromDeposit = Math.min(Math.max(0, bank.deposit), amount);
+    if (fromDeposit > 0) {
+      bank.deposit -= fromDeposit;
+      this.world.res(GameSession).bankVault -= fromDeposit;
+    }
+    let rest = amount - fromDeposit;
+    if (rest > 0) {
+      const wallet = this.world.get(player, Wallet);
+      const fromCash = Math.min(Math.max(0, wallet?.cash ?? 0), rest);
+      if (fromCash > 0) this.debit(player, fromCash);
+      rest -= fromCash;
+    }
+    if (rest > 0) this.bankrupt(player, rest);
+    return amount - rest;
+  }
+
+  /**
+   * 月结（原版 02 §8.5）：只有**没有贷款**的人拿存款月息（`trunc(存款 × 1.1)`）；
+   * 贷款不计息，有贷款的人当月没有月息（还清的当月恢复）。
+   */
   applyInterestAll(): void {
     for (const [player] of this.solvent()) {
       const bank = this.world.get(player, BankBalance);
-      if (!bank) continue;
+      if (!bank || bank.loan > 0) continue;
       bank.deposit += depositInterest(bank.deposit, this.rules);
-      bank.loan += loanInterest(bank.loan, this.rules);
     }
+  }
+
+  // ===== 拒绝往来 / 暂停放款计数（原版 02 §8.2）=====
+
+  /** 这位玩家正在被拒绝往来：存、提、借、还、融资全停（到期强制扣款照常）。 */
+  bankRejected(player: Entity): boolean {
+    return bankCounterActive(this.bankOf(player).bankRejectDays);
+  }
+
+  /** 这位玩家正在被暂停放款：不能申请借款，人类不能取款。 */
+  lendingHalted(player: Entity): boolean {
+    return bankCounterActive(this.bankOf(player).bankHaltDays);
+  }
+
+  /** 上屏读数：拒绝往来还剩几天（含今天；0 = 正常）。 */
+  bankRejectDays(player: Entity): number {
+    return bankCounterDays(this.bankOf(player).bankRejectDays);
+  }
+
+  /** 上屏读数：暂停放款还剩几天（含今天；0 = 正常）。 */
+  lendingHaltedDays(player: Entity): number {
+    return bankCounterDays(this.bankOf(player).bankHaltDays);
+  }
+
+  /** 命运「支票跳票」：拒绝往来 **加** `days` 天（原版 +59 += 30）。 */
+  rejectBank(player: Entity, days: number): void {
+    const bank = this.world.get(player, BankBalance);
+    if (!bank || days <= 0) return;
+    bank.bankRejectDays = bankCounterAdd(bank.bankRejectDays, days);
+  }
+
+  /** 新闻「银行挤兑停止放款」：把 `days` 设为暂停放款天数（原版 +60 = 15）。 */
+  haltLending(player: Entity, days: number): void {
+    const bank = this.world.get(player, BankBalance);
+    if (!bank || days <= 0) return;
+    const left = bank.bankHaltDays > 0 ? bank.bankHaltDays : bank.bankHaltDays === -1 ? 1 : 0;
+    bank.bankHaltDays = Math.max(left, days);
   }
 
   // ===== 抵押与赎回（P3d③）=====

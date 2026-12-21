@@ -17,36 +17,36 @@ export function institutionOf(raw: unknown): Institution {
 }
 
 /**
- * 停摆表（P11c②）：两格固定槽位，不写成 `Vec`。
+ * 停摆表（P11c②）：只有股市这一格会被新闻停牌。
  *
- * 这一族只有两家机构，写成表就要为「同一家出现两次」定一条优先级，而那条规则今天
- * 没有答案。叠加上去的口径与拘留、停留同一条：**更久的那一张赢**（不是覆盖）。
+ * 银行「暂停放款」在原版（02 §8.2）是记在**每位玩家自己**身上的回合计数
+ * （`BankBalance.bankHaltDays`），新闻给所有存活玩家各设一次，所以不在这里。
+ * 叠加上去的口径与拘留、停留同一条：**更久的那一张赢**（不是覆盖）。
  * 挂在 `GameSession` 上而不是单开资源：它要进存档（P15），而「开局归零」由新的一局
  * 顺带解决 —— 跨局残留少一个入口。
  */
 export class Suspensions {
-  private readonly days: Record<Institution, number> = { StockMarket: 0, Bank: 0 };
+  private stock = 0;
 
-  daysLeft(what: Institution): number {
-    return this.days[what];
+  /** 股市停牌还剩几天（0 = 正常）。 */
+  stockDaysLeft(): number {
+    return this.stock;
   }
 
   /** 更久的那张赢；返回落定后的天数（顶栏念世界上的数，不念条目上的数）。 */
-  suspend(what: Institution, days: number): number {
-    this.days[what] = Math.max(this.days[what], days);
-    return this.days[what];
+  suspendStock(days: number): number {
+    this.stock = Math.max(this.stock, days);
+    return this.stock;
   }
 
   /** 读档用：直接钉到快照上的天数（不经过「更久的那张赢」）。 */
-  set(what: Institution, days: number): void {
-    this.days[what] = Math.max(0, days);
+  setStock(days: number): void {
+    this.stock = Math.max(0, days);
   }
 
   /** 每天（一轮结束的 `DayEnd`）减一天，减到 0 为止。 */
   age(): void {
-    for (const what of Object.keys(this.days) as Institution[]) {
-      this.days[what] = Math.max(0, this.days[what] - 1);
-    }
+    this.stock = Math.max(0, this.stock - 1);
   }
 }
 

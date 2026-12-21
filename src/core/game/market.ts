@@ -45,10 +45,10 @@ export function haltWhy(halt: Halt): string | undefined {
 /** 下单处与 UI 读的是同一句：日历休市与新闻停牌合成一档。 */
 export function marketHaltNow(holidays: HolidaySet, session: GameSession, tick: number): Halt {
   const closed = holidays.isMarketClosed(dateOf(tick, session.epoch));
-  return marketHalt(closed, session.suspensions.daysLeft('StockMarket'));
+  return marketHalt(closed, session.suspensions.stockDaysLeft());
 }
 
-/** 每天（一轮结束的 `DayEnd`）停摆计龄（两家各减一天）。 */
+/** 每天（一轮结束的 `DayEnd`）股市停牌计龄（银行停贷按玩家自己的回合递减）。 */
 export const ageSuspensionsSystem: SysFn = (w) => {
   w.res(GameSession).suspensions.age();
 };

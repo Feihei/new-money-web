@@ -464,6 +464,7 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
         case 'auction':
         case 'release':
         case 'suspend':
+        case 'bank_reject':
         case 'summon_god':
         case 'banish_god':
         case 'share_cash':
@@ -639,7 +640,14 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       return;
     }
     case 'suspend': {
-      w.res(GameSession).suspensions.suspend(effect.what, effect.days);
+      if (effect.what === 'Bank') w.res(Ledger).haltLending(job.victim, effect.days);
+      else w.res(GameSession).suspensions.suspendStock(effect.days);
+      return;
+    }
+    case 'bank_reject': {
+      // 命运「支票跳票」：原版先过神明判定，可能免除
+      if (resistingGod(w, job.victim) !== undefined) return;
+      w.res(Ledger).rejectBank(job.victim, effect.days);
       return;
     }
     case 'summon_god': {

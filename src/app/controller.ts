@@ -2,7 +2,7 @@
 import { AudioEngine, type BgmScene, type VoiceEvent } from '../audio/engine';
 import { App } from '../core/ecs/app';
 import type { Entity, World } from '../core/ecs/world';
-import { AtmAccess, bankLendingHalted } from '../core/game/bank';
+import { AtmAccess } from '../core/game/bank';
 import { Auction, BID_DENY_LABEL, OPEN_DENY_LABEL, bidAllowed, canOpen } from '../core/game/auction';
 import {
   BUILDING_KINDS,
@@ -17,7 +17,7 @@ import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { NewsSet } from '../core/game/news';
 import { CompanyLedgers, BUILD_STOCK, FINANCE_STOCK, chairmanOf } from '../core/game/company';
-import { calcMaxLoan, estateValue, mortgageCashout, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
+import { estateValue, mortgageCashout, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
 import { GOD_LABEL, GOD_EXIT_LABEL, Possession, acquireDeniedWord, banishable, heldGod, nearestGod } from '../core/game/gods';
 import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
@@ -1302,9 +1302,8 @@ export class GameController {
     const board = this.board!;
     const ledger = world.res(Ledger);
     const bank = ledger.bankOf(player);
-    const pid = ledger.idOf(player) ?? -1;
     const rules = world.res(GameRules);
-    const maxLoan = calcMaxLoan(board, ledger.views(), pid, rules);
+    const maxLoan = ledger.loanLimit(player);
     const plots = counterPlots(ledger, player).map(({ land, view }) => {
       const op: MortgageOp = view.mortgaged ? 'Redeem' : 'Take';
       const facts = readMortgageFacts(ledger, player, land, atCounter);
@@ -1320,7 +1319,7 @@ export class GameController {
     });
     const isChairman = chairmanOf(ledger, FINANCE_STOCK) === player;
     const financingCandidates =
-      atCounter && isChairman
+      atCounter && isChairman && !ledger.bankRejected(player)
         ? ledger
             .solvent()
             .filter(([p]) => p !== player)
@@ -1338,7 +1337,8 @@ export class GameController {
       vault: world.res(GameSession).bankVault,
       financingCandidates,
       maxLoan,
-      lendingHalted: bankLendingHalted(world.res(GameSession)),
+      lendingHalted: ledger.lendingHaltedDays(player),
+      rejected: ledger.bankRejectDays(player),
       plots,
     };
   }
