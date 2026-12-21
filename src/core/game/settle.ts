@@ -84,6 +84,7 @@ export class Ledger {
     if (!tag || !owner || !level || !mortgage) return undefined;
     const def = this.active.def.land(tag.id);
     const holder = owner.id === null ? undefined : this.holder(owner.id);
+    const detention = holder === undefined ? undefined : this.world.get(holder, Detention);
     const detained = holder !== undefined && this.world.has(holder, Detention);
     const cell = this.world.get(e, LandStatusCell);
     return {
@@ -94,6 +95,8 @@ export class Ledger {
       mortgaged: mortgage.held(),
       status: cell?.status ?? null,
       ownerDetained: detained,
+      ownerDetention: detention?.place ?? null,
+      ownerGod: holder === undefined ? null : (heldGod(this.world, holder) ?? null),
     };
   }
 

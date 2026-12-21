@@ -535,6 +535,8 @@ class AiHand {
       v.owner = me;
       v.mortgaged = false;
       v.ownerDetained = false;
+      v.ownerDetention = null;
+      v.ownerGod = null;
     });
   }
 

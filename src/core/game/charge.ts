@@ -74,10 +74,12 @@ export function scalesWithPrice(kind: ChargeKind): boolean {
   }
 }
 
-/** 乘系数回整数：四舍五入、不穿到负数。 */
+/** 乘系数回整数：向下取整、不穿到负数。
+ *  原版的神明修正用位移：小财神 `amount >> 1`、小穷神 `amount + (amount >> 1)`（= floor(1.5×)）——
+ *  都是向下取整；物价指数缩放（P0-1 起为整数）也用它。 */
 export function scale(amount: number, by: number): number {
   if (by === 1) return amount;
-  return Math.max(0, Math.round(amount * by));
+  return Math.max(0, Math.floor(amount * by));
 }
 
 /** 修正的作用域。 */

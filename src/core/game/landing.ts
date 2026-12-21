@@ -6,7 +6,7 @@ import { Auction } from './auction';
 import { Charge } from './charge';
 import type { BoardDef, TileKind } from './board';
 import { FACILITY_MAX_LEVEL, facilityUpgradable } from './board';
-import { upgradeDeny, upgradeFacilityDeny } from './economy';
+import { tollExemptReason, upgradeDeny, upgradeFacilityDeny } from './economy';
 import type { LandView } from './economy';
 import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
@@ -131,6 +131,8 @@ export const settlePropertyLanding: SysFn = (w) => {
     // 收费按**运行时设施**的类别查参数（现建的用棋盘默认那一条），等级只乘金额
     const kind = ledger.facilityOf(landing.land);
     if (kind === undefined) return;
+    // 原版 02 §3.4：大型用地收费与过路费共用同一张免收表（查封 / 地主死神 / 地主被关…）
+    if (tollExemptReason(view) !== undefined) return;
     const proto = protoOf(w.res(ActiveBoard).def.facilityFee(landing.land, kind));
     const ownerEntity = ledger.holder(view.owner);
     if (proto && ownerEntity !== undefined) {

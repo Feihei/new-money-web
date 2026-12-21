@@ -1,6 +1,8 @@
 /** 经济核心的纯函数层（economy.rs）：只吃数字与快照，不碰世界、不发消息。 */
 import type { Rng } from '../rng';
 import type { BoardDef, LandType } from './board';
+import type { God } from './gods';
+import type { DetentionPlace } from './player';
 import type { GameRules } from './rules';
 import type { StockDef } from './stock';
 
@@ -16,6 +18,62 @@ export interface LandView {
   status: LandStatus | null;
   /** 业主此刻不在牌桌上（与抵押、查封同一类事实）。 */
   ownerDetained: boolean;
+  /** 业主被关在哪／是否出远门（免收判定第 5–7 条；`ownerDetained` 的老夹具可不填）。 */
+  ownerDetention?: DetentionPlace | null;
+  /** 业主附身的神（免收判定第 3 条：死神附身 → 免收）；`null` = 没神。 */
+  ownerGod?: God | null;
+}
+
+/**
+ * 过路费免收判定（原版 02 §3.4 的九条，按原版顺序）。
+ * 命中第一条即免收；`undefined` = 照付。
+ */
+export type TollExemptReason =
+  | 'Sealed' // 1 房屋查封
+  | 'Ally' // 2 地与地主同盟
+  | 'OwnerDeath' // 3 地主附身死神
+  | 'Lodging' // 4 地主住宿中
+  | 'Away' // 5 地主出国（消失）
+  | 'Jail' // 6 地主坐牢
+  | 'Hospital' // 7 地主住院
+  | 'Hibernation' // 8 地主冬眠
+  | 'Sleepwalk'; // 9 地主梦游
+
+/** 原版 02 §3.4 的判定顺序；改顺序先改这里。 */
+export const TOLL_EXEMPT_ORDER: readonly TollExemptReason[] = [
+  'Sealed',
+  'Ally',
+  'OwnerDeath',
+  'Lodging',
+  'Away',
+  'Jail',
+  'Hospital',
+  'Hibernation',
+  'Sleepwalk',
+];
+
+export interface TollContext {
+  /** 付款人玩家号（与 `ownerAlly` 比对出第 2 条「同盟」）。 */
+  payer?: number;
+  /** 地主的同盟对象玩家号；`null`/缺省 = 没有同盟。 */
+  ownerAlly?: number | null;
+}
+
+/**
+ * 过路费（与大型用地收费）的免收判定：按 `TOLL_EXEMPT_ORDER` 的顺序逐条问，命中第一条即返回。
+ * 住宿 / 冬眠 / 梦游 本作还没有对应状态（冬眠卡、梦游卡在 P1-6），表里在位、判据恒假。
+ */
+export function tollExemptReason(land: LandView, ctx: TollContext = {}): TollExemptReason | undefined {
+  if (land.status === 'Sealed') return 'Sealed';
+  if (ctx.payer !== undefined && ctx.ownerAlly !== undefined && ctx.ownerAlly !== null && ctx.payer === ctx.ownerAlly) {
+    return 'Ally';
+  }
+  if (land.ownerGod === 'Death') return 'OwnerDeath';
+  const place = land.ownerDetention ?? (land.ownerDetained ? 'Jail' : null);
+  if (place === 'Away') return 'Away';
+  if (place === 'Jail') return 'Jail';
+  if (place === 'Hospital') return 'Hospital';
+  return undefined;
 }
 
 export function canBuy(land: LandView, price: number, cash: number): boolean {
@@ -52,6 +110,9 @@ function plotRent(def: BoardDef, land: LandView, rules: GameRules): number {
 /**
  * 这一块地自己踩上去要收的钱：同街、同业主、还收得动的住宅地各算一份加起来。
  * 商业地只看自己那一份（设施收费不走租金表）。
+ *
+ * 免收判定走 `tollExemptReason`（原版 02 §3.4 九条）；原地主被关着 / 查封 / 附身死神都归零。
+ * 同盟分账（原版 §3.3 的 allyRatio）留待 P2-12 同盟落地。
  */
 export function calculateRent(
   def: BoardDef,
@@ -62,8 +123,7 @@ export function calculateRent(
   const owner = land.owner;
   if (owner === null) return 0;
   if (land.mortgaged) return 0;
-  if (land.ownerDetained) return 0;
-  if (land.status === 'Sealed') return 0;
+  if (tollExemptReason(land) !== undefined) return 0;
   const group = land.group;
   if (group === undefined) return plotRent(def, land, rules);
   if (def.land(land.id)?.landType === 'commercial') return plotRent(def, land, rules);
@@ -71,8 +131,8 @@ export function calculateRent(
   for (const o of all) {
     if (o.group !== group) continue;
     if (o.owner !== owner) continue;
-    if (o.mortgaged || o.ownerDetained) continue;
-    if (o.status === 'Sealed') continue;
+    if (o.mortgaged) continue;
+    if (tollExemptReason(o) !== undefined) continue;
     const t: LandType | undefined = def.land(o.id)?.landType;
     if (t === 'commercial') continue;
     sum += plotRent(def, o, rules);
