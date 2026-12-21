@@ -365,6 +365,9 @@ export function installCore(app: App): void {
   app.addSystems(
     OnEnter(TurnPhase, 'DayEnd'),
     chain(
+      // 原版每日顺序（02 §1、03 §4.1）：先算物价指数，再做股票日更新 ——
+      // 所以 PI 里的股票市值读的是昨天收盘价
+      sys('update_price_index', updatePriceIndexSystem),
       sys('market_tick', marketTickOnDayEndSystem),
       // 停摆计龄必须排在行情 tick 之后：先推行情再减天数，否则「停 1 天」当天就成 0
       sys('age_suspensions', ageSuspensionsSystem),
@@ -374,7 +377,6 @@ export function installCore(app: App): void {
       sys('lottery_draw', drawLotterySystem),
       sys('month_end_interest', applyMonthEndInterestSystem),
       sys('jackpot_interest', accrueJackpotInterestSystem),
-      sys('update_price_index', updatePriceIndexSystem),
       // 一晚过完，新的一天从下一位（一轮的开头）的 `TurnStart` 开始
       sys('finish_day_end', finishDayEndSystem),
     ),

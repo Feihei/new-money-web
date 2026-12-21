@@ -187,10 +187,15 @@ export function netWorth(
   return cash + deposit - loan + estate + stockValue;
 }
 
-/** 物价指数 = 现资产总和 ÷ 初始总和（分母非正时 1.0，分子为负按 0）。 */
-export function priceIndex(total: number, initial: number): number {
-  if (initial <= 0) return 1;
-  return Math.fround(Math.max(total, 0) / initial);
+/**
+ * 物价指数候选值（原版 02 §1）：`trunc( trunc(Σ存活玩家总资产 / 存活人数) / 每人开局资金 )`。
+ *
+ * 原版**只升不降**：调用方取 `max(旧值, 候选值)`，新游戏初值为 1。
+ * 人数或开局资金非正（本作不会出现，只作除零兜底）时返回 1；总资产为负按 0。
+ */
+export function priceIndex(total: number, alive: number, fund: number): number {
+  if (alive <= 0 || fund <= 0) return 1;
+  return Math.trunc(Math.trunc(Math.max(total, 0) / alive) / fund);
 }
 
 export function calcMaxLoan(

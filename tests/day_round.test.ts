@@ -111,10 +111,10 @@ describe('一天 = 一轮（P0-0）', () => {
     toWaitRoll(g);
     const first = g.order.current()!;
     expect(w.res(MarketClock).tick).toBe(0);
-    // 把一个假指数钉上去：它被重算回真实值（无地产时 40000/40000 = 1）就说明 update_price_index 跑了
-    g.session.priceIndex = 99;
+    // 把指数钉成 0（低于最小值 1）：日结只升不降，候选 1 > 0 才会写回 —— 写回了就说明 update_price_index 跑了
+    g.session.priceIndex = 0;
     completeTurn(g);
-    expect(g.session.priceIndex).toBe(99);
+    expect(g.session.priceIndex).toBe(0);
     completeTurn(g);
     expect(g.session.priceIndex).toBe(1);
     expect(w.res(MarketClock).tick).toBe(1);

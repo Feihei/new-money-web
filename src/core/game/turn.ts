@@ -4,7 +4,6 @@ import type { RunCond, SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { ActiveBoard } from './active';
 import { AtmAccess } from './bank';
-import { priceIndex } from './economy';
 import { agePossession, drainCards } from './gods';
 import { Inventory } from './items';
 import { offerOwnLand, PendingDecision } from './landing';
@@ -269,11 +268,13 @@ export const finishDayEndSystem: SysFn = (w) => {
   setPhase(w, 'TurnStart');
 };
 
-/** 每天（每轮结束）重算物价指数（分子按上一回合的指数折价地产）。 */
+/** 每天（每轮结束）重算物价指数（原版 02 §1）：候选值 = trunc(trunc(Σ存活总资产 / 存活人数) / 每人开局资金)，
+ *  **只升不降**（初值 1）。资产口径见 02 §7.1：地产按原价不乘 PI，特别融资不扣。 */
 export const updatePriceIndexSystem: SysFn = (w) => {
   const ledger = w.res(Ledger);
   const session = w.res(GameSession);
-  session.priceIndex = priceIndex(ledger.totalAssets(), ledger.initialAssets());
+  const candidate = ledger.priceIndexCandidate();
+  if (candidate > session.priceIndex) session.priceIndex = candidate;
 };
 
 export const advanceBeatClockSystem: SysFn = (w) => {

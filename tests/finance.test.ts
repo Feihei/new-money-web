@@ -506,7 +506,7 @@ describe('证券交易', () => {
 
     expect(ledger.deposit(p0, 5_000)).toBe(true);
     expect(ledger.totalAssets()).toBe(40_000);
-    expect(ledger.indexFor(ledger.totalAssets())).toBe(1);
+    expect(ledger.priceIndexCandidate()).toBe(1);
     expect(ledger.withdraw(p0, 5_000)).toBe(true);
     expect(ledger.totalAssets()).toBe(40_000);
 

@@ -607,14 +607,26 @@ export class Ledger {
       .amount;
   }
 
-  /** 全场现资产（物价指数的分子）：现金 + 存款 − 负债 + 地产折价 + 股票市值。 */
+  /** 全场现资产（物价指数的分子）：存活玩家总资产之和。 */
   totalAssets(): number {
     let total = 0;
     for (const [player] of this.solvent()) total += this.assetsOf(player);
     return total;
   }
 
-  /** 一个人此刻的现资产；与物价指数的分子同一条式子（HUD 的「总资产」读它）。 */
+  /** 存活玩家数（原版 `who_plays != 0` 的槽位数）：物价指数除的就是它。 */
+  aliveCount(): number {
+    return this.solvent().length;
+  }
+
+  /** 物价指数候选值（不写回世界）：`trunc(trunc(Σ总资产 / 存活人数) / 每人开局资金)`。
+   *  「只升不降」由调用方（日结的 `updatePriceIndexSystem`）取 `max(旧值, 候选值)`。 */
+  priceIndexCandidate(): number {
+    return priceIndex(this.totalAssets(), this.aliveCount(), this.rules.startCash);
+  }
+
+  /** 一个人此刻的现资产（原版 02 §7.1）：现金 + 存款 − 贷款 − 抵押本金 + 地产原价 + 股票市值。
+   *  地产按**原始价格**（地价 + 等级 × 每级费），**不乘物价指数**；特别融资不扣（原版缺陷 #13 照搬）。 */
   assetsOf(player: Entity): number {
     const pid = this.idOf(player);
     if (pid === undefined) return 0;
@@ -623,7 +635,7 @@ export class Ledger {
     for (const l of this.views()) {
       if (l.owner === pid) nominal += estateValue(def, l);
     }
-    const estate = Math.round(nominal * this.index);
+    const estate = nominal;
     let stocks = 0;
     for (const [id, n] of this.holdingsOf(player)) {
       stocks += Math.trunc(Math.fround(this.stockPrice(id) * Math.fround(n)));
@@ -915,11 +927,6 @@ export class Ledger {
     return cost;
   }
 
-  /** 初始资产总和：开局人数 × 起始现金。 */
-  initialAssets(): number {
-    return this.world.q1(PlayerTag).length * this.rules.startCash;
-  }
-
   /** 点券与现金分账（本切片只用开局点数与将来卡牌消费）。 */
   points(player: Entity): number {
     return this.world.get(player, Points)?.points ?? 0;
@@ -943,10 +950,5 @@ export class Ledger {
     points.points -= amount;
     this.world.send(Msg.PointsChanged, { player, delta: -amount, balance: points.points });
     return true;
-  }
-
-  /** 测试与将来重算之间的桥：直接按给定指数返回一个比值。 */
-  indexFor(total: number): number {
-    return priceIndex(total, this.initialAssets());
   }
 }

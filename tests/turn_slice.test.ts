@@ -135,18 +135,22 @@ function autoplay(g: Game, targetTurns: number): void {
         }
       }
     }
-    // 物价指数是一条递推：新值 = 用**上一回合**的指数给地产折价后的总资产 ÷ 初始。
-    // 更新完再拿新指数重算是 `f(new)`，只有全场没有地产时才碰巧等于存下来的那个数 ——
-    // 所以要在更新发生的那一帧用旧指数验一次，而不是事后再比一次。
+    // 物价指数（原版 02 §1）：候选 = trunc(trunc(Σ存活总资产 / 存活人数) / 每人开局资金)，只升不降。
+    // 它在 DayEnd 链最前面算（先于股票日更新）；pending 已是 DayEnd 说明下一帧就跑那一链，
+    // 此刻按当前世界算出预期，再走一步核对。
+    const dayEndNext = w.state(TurnPhase).pending === 'DayEnd';
     const before = g.session.priceIndex;
+    const ledger = w.res(Ledger);
+    const candidate = dayEndNext
+      ? priceIndex(ledger.totalAssets(), ledger.aliveCount(), g.rules.startCash)
+      : undefined;
     step(g);
-    if (g.session.priceIndex !== before) {
-      const now = g.session.priceIndex;
-      const ledger = w.res(Ledger);
-      g.session.priceIndex = before;
-      const expected = priceIndex(ledger.totalAssets(), ledger.initialAssets());
-      g.session.priceIndex = now;
-      expect(now, '物价指数的更新没有按上一回合的指数折价地产').toBe(expected);
+    if (dayEndNext) {
+      expect(g.session.priceIndex, '物价指数 = 平均总资产 ÷ 每人开局资金，只升不降').toBe(
+        Math.max(before, candidate!),
+      );
+    } else {
+      expect(g.session.priceIndex, '物价指数只在 DayEnd 变').toBe(before);
     }
   }
   expect(g.session.turnCount, 'autoplay 没有跑够回合').toBeGreaterThanOrEqual(targetTurns);
@@ -216,11 +220,14 @@ describe('经济纯函数', () => {
     expect(canUpgrade(mk(0, 0), 0, 800, 100, rules)).toBe(false);
   });
 
-  it('price_index：中性买单不改变指数，负资产按 0', () => {
-    expect(priceIndex(40_000, 40_000)).toBe(1);
-    expect(priceIndex(30_000, 40_000)).toBeCloseTo(0.75, 6);
-    expect(priceIndex(-5, 40_000)).toBe(0);
-    expect(priceIndex(10, 0)).toBe(1);
+  it('price_index：平均总资产 ÷ 每人开局资金，两次向零取整，负资产按 0', () => {
+    expect(priceIndex(40_000, 2, 20_000)).toBe(1);
+    expect(priceIndex(80_000, 2, 20_000)).toBe(2);
+    expect(priceIndex(79_999, 2, 20_000)).toBe(1);
+    expect(priceIndex(30_000, 2, 20_000)).toBe(0);
+    expect(priceIndex(-5, 2, 20_000)).toBe(0);
+    expect(priceIndex(10, 0, 20_000)).toBe(1);
+    expect(priceIndex(10, 2, 0)).toBe(1);
     const b = loadBoard('prototype');
     const view = { id: 0, group: 'brown', owner: 0, level: 2, mortgaged: false, status: null, ownerDetained: false };
     expect(estateValue(b, view)).toBe(1500 + 800 * 2);
