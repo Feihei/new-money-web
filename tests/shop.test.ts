@@ -8,6 +8,14 @@ import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet, ItemCards } from '../src/core/game/cards';
 import { Hand } from '../src/core/game/hand';
+import {
+  Inventory,
+  ITEM_LABEL,
+  ItemSupply,
+  receiveTool,
+  SHOP_TOOL_KINDS,
+  type ItemKind,
+} from '../src/core/game/items';
 import { PendingDecision } from '../src/core/game/landing';
 import { Msg, type TradeSide } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
@@ -81,6 +89,7 @@ function makeGame(): Game {
     Msg.PointsChanged,
     Msg.CardGained,
     Msg.ShopOpDone,
+    Msg.ShopToolOpDone,
     Msg.ChairmanTook,
   ]) {
     ev.track(t);
@@ -113,6 +122,29 @@ function atWaitRoll(g: Game): Entity {
 function op(g: Game, player: Entity, card: string, side: TradeSide): void {
   g.app.world.send(Msg.ShopOpRequested, { player, side, card });
   step(g);
+}
+
+function opTool(g: Game, player: Entity, item: ItemKind, side: TradeSide): void {
+  g.app.world.send(Msg.ShopToolOpRequested, { player, side, item });
+  step(g);
+}
+
+/** 让 freebie 子流的下一次 `pickFreebie(0, 1)` 得到指定分支。 */
+function setFreebieBit(w: World, value: 0 | 1): void {
+  const rng = w.res(Rng);
+  const probe = new Rng(7n);
+  for (let pos = 0; pos < 64; pos++) {
+    const at = probe.positions();
+    at.freebie = pos;
+    probe.setPositions(at);
+    if (probe.pickFreebie(0, 1) === value) {
+      const now = rng.positions();
+      now.freebie = pos;
+      rng.setPositions(now);
+      return;
+    }
+  }
+  throw new Error('找不到对应分支的 freebie 位次');
 }
 
 describe('货架重抽', () => {
@@ -150,6 +182,20 @@ describe('回收价', () => {
       [45, 40],
       [5, 4],
       [30, 27],
+    ] as const) {
+      expect(buyback(cost, 90)).toBe(want);
+    }
+  });
+
+  it('道具 9 折精确样例：15→13、25→22、30→27、80→72、100→90、150→135、250→225', () => {
+    for (const [cost, want] of [
+      [15, 13],
+      [25, 22],
+      [30, 27],
+      [80, 72],
+      [100, 90],
+      [150, 135],
+      [250, 225],
     ] as const) {
       expect(buyback(cost, 90)).toBe(want);
     }
@@ -263,5 +309,158 @@ describe('百货柜台', () => {
     expect(w.res(ShopStock).slots.length).toBe(2);
     expect(w.get(p0, Points)!.points).toBe(0);
     expect(g.ev.of(Msg.ChairmanTook).length).toBe(1);
+  });
+
+  it('店主赠品走 50/50：随机到道具就给道具，货架也不扣卡', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    w.get(p0, StockHoldings)!.set('stock_004', 10);
+    const inv = w.get(p0, Inventory)!;
+    const beforeTotal = inv.entries().reduce((s, [, n]) => s + n, 0);
+    const supplyBefore = w.res(ItemSupply).entries().reduce((s, [, n]) => s + n, 0);
+    setFreebieBit(w, 1);
+    forceLanding(g, p0, SHOP_TILE);
+
+    const took = g.ev.of(Msg.ChairmanTook);
+    expect(took.length).toBe(1);
+    expect(Object.values(ITEM_LABEL)).toContain(took[0]!.item);
+    expect(inv.entries().reduce((s, [, n]) => s + n, 0)).toBe(beforeTotal + 1);
+    expect(w.res(ItemSupply).entries().reduce((s, [, n]) => s + n, 0)).toBe(supplyBefore - 1);
+    expect(w.res(ShopStock).slots.length).toBe(3);
+    expect(w.get(p0, Hand)!.len()).toBe(0);
+  });
+
+  it('道具池抽空时，店主赠品退回随机卡分支', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    w.get(p0, StockHoldings)!.set('stock_004', 10);
+    const supply = w.res(ItemSupply);
+    for (const kind of SHOP_TOOL_KINDS) supply.take(kind, supply.remaining(kind));
+    setFreebieBit(w, 1);
+    forceLanding(g, p0, SHOP_TILE);
+
+    expect(w.res(ShopStock).tools).toEqual([]);
+    expect(w.get(p0, Hand)!.len()).toBe(1);
+    expect(w.res(ShopStock).slots.length).toBe(2);
+    const took = g.ev.of(Msg.ChairmanTook);
+    expect(took.length).toBe(1);
+    expect(Object.values(ITEM_LABEL)).not.toContain(took[0]!.item);
+  });
+});
+
+describe('道具货架与买卖', () => {
+  it('进店货架依次列 ID 1..8 中供应池非空者；9..13 永不上架', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    forceLanding(g, p0, SHOP_TILE);
+    expect(w.res(ShopStock).tools).toEqual([...SHOP_TOOL_KINDS]);
+    for (const hidden of ['RobotWorker', 'TimeMachine', 'Teleporter', 'Bulldozer', 'Nuke'] as const) {
+      expect(w.res(ShopStock).tools).not.toContain(hidden);
+    }
+
+    const g2 = makeGame();
+    const w2 = g2.app.world;
+    const p2 = atWaitRoll(g2);
+    w2.res(ItemSupply).take('Motorbike', 10);
+    forceLanding(g2, p2, SHOP_TILE);
+    expect(w2.res(ShopStock).tools).toEqual(
+      SHOP_TOOL_KINDS.filter((kind) => kind !== 'Motorbike'),
+    );
+  });
+
+  it('买道具：扣点券、入库、扣池、移出本次货架；同次不能买第二个', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    w.get(p0, Points)!.points = 500;
+    forceLanding(g, p0, SHOP_TILE);
+    const inv = w.get(p0, Inventory)!;
+    const supply = w.res(ItemSupply);
+    const poolBefore = supply.remaining('Car');
+
+    opTool(g, p0, 'Car', 'Buy');
+    expect(w.get(p0, Points)!.points).toBe(350);
+    expect(inv.count('Car')).toBe(1);
+    expect(supply.remaining('Car')).toBe(poolBefore - 1);
+    expect(w.res(ShopStock).stocksTool('Car')).toBe(false);
+    expect(g.ev.of(Msg.ShopToolOpDone)).toEqual([
+      { player: p0, side: 'Buy', item: 'Car', points: 150 },
+    ]);
+
+    opTool(g, p0, 'Car', 'Buy');
+    expect(w.get(p0, Points)!.points).toBe(350);
+    expect(inv.count('Car')).toBe(1);
+    expect(g.ev.of(Msg.ShopToolOpDone).length).toBe(1);
+  });
+
+  it('持有已满 9 个或点券不足都拒买，货架与库存不动', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    w.get(p0, Points)!.points = 500;
+    const inv = w.get(p0, Inventory)!;
+    inv.gain('RobotDoll', 9);
+    forceLanding(g, p0, SHOP_TILE);
+
+    opTool(g, p0, 'RobotDoll', 'Buy');
+    expect(inv.count('RobotDoll')).toBe(9);
+    expect(w.get(p0, Points)!.points).toBe(500);
+    expect(w.res(ShopStock).stocksTool('RobotDoll')).toBe(true);
+    expect(g.ev.of(Msg.ShopToolOpDone)).toEqual([]);
+
+    w.get(p0, Points)!.points = 0;
+    opTool(g, p0, 'Car', 'Buy');
+    expect(inv.count('Car')).toBe(0);
+    expect(w.res(ShopStock).stocksTool('Car')).toBe(true);
+    expect(g.ev.of(Msg.ShopToolOpDone)).toEqual([]);
+  });
+
+  it('卖 1..8 道具：九折得点券、库存 -1、回供应池；本次货架不补回', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    w.get(p0, Points)!.points = 500;
+    forceLanding(g, p0, SHOP_TILE);
+    const inv = w.get(p0, Inventory)!;
+    const supply = w.res(ItemSupply);
+    opTool(g, p0, 'Car', 'Buy');
+    const poolAfterBuy = supply.remaining('Car');
+
+    opTool(g, p0, 'Car', 'Sell');
+    expect(inv.count('Car')).toBe(0);
+    expect(w.get(p0, Points)!.points).toBe(500 - 150 + 135);
+    expect(supply.remaining('Car')).toBe(poolAfterBuy + 1);
+    expect(w.res(ShopStock).stocksTool('Car')).toBe(false);
+    expect(g.ev.of(Msg.ShopToolOpDone).at(-1)).toEqual({
+      player: p0,
+      side: 'Sell',
+      item: 'Car',
+      points: 135,
+    });
+  });
+
+  it('9..13 不上架但可以卖：按九折给点券、直接消失不回池', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const p0 = atWaitRoll(g);
+    const inv = w.get(p0, Inventory)!;
+    w.get(p0, Points)!.points = 0;
+    expect(receiveTool(w, p0, 'Nuke')).toBe(true);
+    const supplyBefore = w.res(ItemSupply).entries();
+    forceLanding(g, p0, SHOP_TILE);
+
+    opTool(g, p0, 'Nuke', 'Sell');
+    expect(inv.count('Nuke')).toBe(0);
+    expect(w.get(p0, Points)!.points).toBe(225);
+    expect(w.res(ItemSupply).entries()).toEqual(supplyBefore);
+    expect(g.ev.of(Msg.ShopToolOpDone)).toEqual([
+      { player: p0, side: 'Sell', item: 'Nuke', points: 225 },
+    ]);
+
+    opTool(g, p0, 'Nuke', 'Sell');
+    expect(w.get(p0, Points)!.points).toBe(225);
   });
 });

@@ -16,7 +16,7 @@ import { briefOf, CardSet, ItemCards, type CardBrief, type CardEffect, type Card
 import { Charge, Corrections, scale, stage, type ChargeKind } from './charge';
 import { recordCompanyEntry } from './company_ledger';
 import { gainCard, Hand } from './hand';
-import { Inventory } from './items';
+import { Inventory, returnToolToPool } from './items';
 import { areaOfLands, footLandOf, RentLedger } from './land';
 import { forceStockLimit } from './market';
 import { Msg, type CardAim, type PassiveMove } from './msgs';
@@ -797,6 +797,7 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
         const kind = found[1].kind;
         if (kind !== 'Roadblock' && kind !== 'Mine' && kind !== 'TimeBomb') return;
         w.cmd.despawn(found[0]);
+        returnToolToPool(w, kind);
         job.effected = true;
         return;
       }
@@ -804,6 +805,7 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
         const bomb = carriedBomb(w, job.aim.player);
         if (bomb === undefined) return;
         w.cmd.despawn(bomb);
+        returnToolToPool(w, 'TimeBomb');
         job.effected = true;
         return;
       }

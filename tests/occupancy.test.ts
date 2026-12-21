@@ -173,10 +173,17 @@ describe('道具栏', () => {
     expect(inv.entries()).toEqual([]);
   });
 
-  it('开局送一个路障；四种道具都有名有价', () => {
+  it('开局送六种基础道具（各 1 个）；13 种道具都有名有价', () => {
     const start = Inventory.starting();
     expect(start.count('Roadblock')).toBe(1);
-    expect(start.entries()).toEqual([['Roadblock', 1]]);
+    expect(start.entries()).toEqual([
+      ['RobotDoll', 1],
+      ['Roadblock', 1],
+      ['Mine', 1],
+      ['TimeBomb', 1],
+      ['RemoteDice', 1],
+      ['RobotWorker', 1],
+    ]);
     for (const kind of ITEM_KINDS) expect(ITEM_LABEL[kind].length).toBeGreaterThan(0);
   });
 });
@@ -209,6 +216,7 @@ describe('放置物口径', () => {
     waitRoll(g);
     const p0 = g.order.current()!;
     pose(g, p0, 0);
+    w.get(p0, Inventory)!.clearAll();
     give(g, p0, 'Mine', 2);
 
     w.send(Msg.PlaceItemRequested, { player: p0, item: 'Mine', tile: 3 });
@@ -293,6 +301,7 @@ describe('地雷与恶犬', () => {
     const p0 = g.order.current()!;
     pose(g, p0, 0);
     w.set(p0, new Mount('Bike'));
+    w.get(p0, Inventory)!.clearAll();
     give(g, p0, 'RemoteDice');
     give(g, p0, 'Mine');
 
@@ -451,6 +460,7 @@ describe('遥控骰子与乌龟', () => {
     waitRoll(g);
     const p0 = g.order.current()!;
     pose(g, p0, 0);
+    w.get(p0, Inventory)!.clearAll();
     give(g, p0, 'RemoteDice');
     w.set(p0, new MoveCap(3));
 
@@ -470,6 +480,7 @@ describe('遥控骰子与乌龟', () => {
     waitRoll(g);
     const p0 = g.order.current()!;
     pose(g, p0, 0);
+    w.get(p0, Inventory)!.clearAll();
 
     remote(g, p0, 3);
     expect(g.ev.of(Msg.DiceRolled)).toEqual([]);

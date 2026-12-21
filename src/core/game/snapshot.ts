@@ -25,7 +25,7 @@ import { Decks, type CardKind, type DeckOrder, type DeckState } from './deck';
 import type { LandStatus } from './economy';
 import { Possession, type God } from './gods';
 import { Hand } from './hand';
-import { Inventory, type ItemKind } from './items';
+import { Inventory, ItemSupply, type ItemKind } from './items';
 import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { PendingDecision } from './landing';
 import { Jackpot } from './lottery';
@@ -272,6 +272,8 @@ export interface GameSnapshot {
   couponBoxes: [number, number][];
   jackpot: { pot: number; lastDraw: number | null };
   companyLedgers: CompanyLedgerSnapshot[];
+  /** P1-7：有限供应池（ID 1..8）剩余量；旧档缺省按各 10。 */
+  toolSupply?: [ItemKind, number][];
   rng: RngPositions;
   marketClock: number;
 }
@@ -379,6 +381,7 @@ export function captureSnapshot(w: World): GameSnapshot {
     couponBoxes: w.res(CouponBoxes).entries().map(([tile, at]) => [tile, at]),
     jackpot: { pot: jackpot.pot, lastDraw: jackpot.lastDraw },
     companyLedgers: captureCompanyLedgers(w),
+    toolSupply: w.res(ItemSupply).entries(),
     rng: { ...w.res(Rng).positions() },
     marketClock: w.res(MarketClock).tick,
   };

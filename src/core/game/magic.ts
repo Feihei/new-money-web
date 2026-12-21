@@ -15,7 +15,7 @@ import { Auction, canOpen, type Gavel } from './auction';
 import { ItemCards } from './cards';
 import { Possession } from './gods';
 import { gainCard, Hand } from './hand';
-import { ITEM_PRICE, Inventory } from './items';
+import { ITEM_PRICE, Inventory, returnToolToPool } from './items';
 import { Landing } from './landing';
 import { Msg } from './msgs';
 import { TurnOrder } from './order';
@@ -433,7 +433,10 @@ export function castStep(w: World, spell: MagicSpell, target: Entity, gavel: Gav
       if (rows.length === 0) return false;
       // 按研究所标价全额 —— 变卖不是折扣柜台，女巫不抽成
       let earned = 0;
-      for (const [kind, count] of rows) earned += ITEM_PRICE[kind] * count;
+      for (const [kind, count] of rows) {
+        earned += ITEM_PRICE[kind] * count;
+        returnToolToPool(w, kind, count);
+      }
       if (earned > 0) ledger.awardPoints(target, earned);
       return true;
     }

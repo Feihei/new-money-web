@@ -17,7 +17,14 @@ import { Rng } from '../rng';
 import { ActiveBoard } from './active';
 import { detain } from './afflict';
 import type { BoardDef } from './board';
-import { Inventory, ITEM_KINDS, itemOccupancy, type ItemKind } from './items';
+import {
+  Inventory,
+  itemOccupancy,
+  pickRandomPoolTool,
+  receiveRandomTool,
+  returnToolToPool,
+  type ItemKind,
+} from './items';
 import type { God } from './gods';
 import { landsAroundTile } from './land';
 import { Msg } from './msgs';
@@ -207,18 +214,17 @@ export const settleLandingOccupancySystem: SysFn = (w, rt) => {
     const villain = w.get(arrival.player, Villain);
     if (villain) {
       if (villain.kind === 'Thief') {
-        const item = ITEM_KINDS[w.res(Rng).pickLoot(0, ITEM_KINDS.length - 1)]!;
+        const item = pickRandomPoolTool(w, w.res(Rng), 'loot');
         w.cmd.despawn(found[0]);
-        w.send(Msg.ItemThieved, { thief: arrival.player, item, tile: arrival.to });
+        if (item !== undefined) w.send(Msg.ItemThieved, { thief: arrival.player, item, tile: arrival.to });
       }
       continue;
     }
     const inventory = w.get(arrival.player, Inventory);
     if (!inventory) continue;
-    const item = ITEM_KINDS[w.res(Rng).pickLoot(0, ITEM_KINDS.length - 1)]!;
+    const item = receiveRandomTool(w, arrival.player, w.res(Rng), 'loot');
     w.cmd.despawn(found[0]);
-    inventory.gain(item, 1);
-    w.send(Msg.ChestOpened, { player: arrival.player, tile: arrival.to, item });
+    if (item !== undefined) w.send(Msg.ChestOpened, { player: arrival.player, tile: arrival.to, item });
   }
 };
 
@@ -241,7 +247,10 @@ export class WalkHalt {
 function loseMount(w: World, player: Entity): void {
   const mount = w.get(player, Mount);
   if (!mount || mount.value === 'Foot') return;
+  // 05 §5.4：毁车时机车/汽车报废还池（不回库存）
+  const destroyed = mount.value === 'Bike' ? 'Motorbike' : 'Car';
   mount.value = 'Foot';
+  returnToolToPool(w, destroyed);
   w.send(Msg.MountChanged, { player, mount: 'Foot' });
 }
 

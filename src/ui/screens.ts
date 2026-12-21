@@ -166,6 +166,8 @@ export interface ShopView {
   buybackPercent: number;
   stock: ShopRow[];
   held: ShopRow[];
+  toolStock: ShopRow[];
+  toolHeld: ShopRow[];
 }
 
 export interface MarketRow {
@@ -465,6 +467,7 @@ export interface HudCallbacks {
   /** 银行保险的董事长从某位储户的存款里挪一笔（P10d②）。 */
   onFinancing(ofPlayer: number, amount: number): void;
   onShopOp(card: string, side: TradeSide): void;
+  onShopToolOp(item: ItemKind, side: TradeSide): void;
   onMortgage(land: number, op: 'Take' | 'Redeem'): void;
   onBail(target: number): void;
   onBuyTicket(number: number): void;
@@ -1592,7 +1595,13 @@ export function createHud(cb: HudCallbacks): {
       rows.appendChild(row('回收价', `${shop.buybackPercent}%`));
       cardEl.appendChild(rows);
 
-      const section = (title: string, list: ShopRow[], side: TradeSide, empty: string): void => {
+      const section = (
+        title: string,
+        list: ShopRow[],
+        side: TradeSide,
+        empty: string,
+        onOp: (id: string, side: TradeSide) => void,
+      ): void => {
         cardEl.appendChild(el('div', 'modal-sub', title));
         if (list.length === 0) {
           cardEl.appendChild(el('div', 'modal-sub', empty));
@@ -1608,15 +1617,21 @@ export function createHud(cb: HudCallbacks): {
           const btn = el('button', 'btn small', side === 'Buy' ? '买' : '卖');
           btn.disabled = it.why !== null;
           if (it.why) btn.title = it.why;
-          btn.addEventListener('click', () => cb.onShopOp(it.id, side));
+          btn.addEventListener('click', () => onOp(it.id, side));
           box.append(info, btn);
           wrap.appendChild(box);
         }
         cardEl.appendChild(wrap);
       };
 
-      section('这一趟的货架', shop.stock, 'Buy', '货架被买空了');
-      section('手里可以卖的', shop.held, 'Sell', '手里没有能卖的卡');
+      section('卡片货架', shop.stock, 'Buy', '货架被买空了', cb.onShopOp);
+      section('手里可以卖的卡', shop.held, 'Sell', '手里没有能卖的卡', cb.onShopOp);
+      section('道具货架', shop.toolStock, 'Buy', '道具货架被买空了', (id, side) =>
+        cb.onShopToolOp(id as ItemKind, side),
+      );
+      section('手里可以卖的道具', shop.toolHeld, 'Sell', '手里没有能卖的道具', (id, side) =>
+        cb.onShopToolOp(id as ItemKind, side),
+      );
 
       const actions = el('div', 'modal-actions');
       const done = el('button', 'btn primary', '离开');

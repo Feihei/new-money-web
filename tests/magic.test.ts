@@ -17,7 +17,7 @@ import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet, ItemCards } from '../src/core/game/cards';
 import { Possession } from '../src/core/game/gods';
 import { Hand } from '../src/core/game/hand';
-import { Inventory } from '../src/core/game/items';
+import { Inventory, ITEM_PRICE } from '../src/core/game/items';
 import { BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
 import {
   castStep,
@@ -539,7 +539,7 @@ describe('法术', () => {
     const bag = w.get(actor, Inventory)!;
     bag.gain('Mine', 2);
     const before = w.get(actor, Points)!.points;
-    const expected = bag.entries().reduce((s, [k, n]) => s + (k === 'Mine' ? 40 : 30) * n, 0);
+    const expected = bag.entries().reduce((s, [k, n]) => s + ITEM_PRICE[k] * n, 0);
     openMagic(g, actor, 'Walker');
     pick(g, actor, 'SellItems');
     expect(bag.isEmpty()).toBe(true);

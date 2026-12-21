@@ -695,6 +695,21 @@ export interface ShopOpDone {
   points: number;
 }
 
+/** 道具页的一笔买卖意图：只认道具种类，价钱由规则层查表。 */
+export interface ShopToolOpRequested {
+  player: Entity;
+  side: TradeSide;
+  item: ItemKind;
+}
+
+/** 已经办成的道具页交易。`points` 口径同卡面：买入＝表价，卖出＝九折回收价。 */
+export interface ShopToolOpDone {
+  player: Entity;
+  side: TradeSide;
+  item: ItemKind;
+  points: number;
+}
+
 /** 百货格绑的那只股的董事长进店白拿了一件（点券分文不动）。 */
 export interface ChairmanTook {
   player: Entity;
@@ -916,6 +931,8 @@ export const Msg = {  TurnStarted: defineMessage<TurnStarted>('TurnStarted'),
   StockVisited: defineMessage<StockVisited>('StockVisited'),
   ShopOpRequested: defineMessage<ShopOpRequested>('ShopOpRequested'),
   ShopOpDone: defineMessage<ShopOpDone>('ShopOpDone'),
+  ShopToolOpRequested: defineMessage<ShopToolOpRequested>('ShopToolOpRequested'),
+  ShopToolOpDone: defineMessage<ShopToolOpDone>('ShopToolOpDone'),
   ChairmanTook: defineMessage<ChairmanTook>('ChairmanTook'),
   NewsFired: defineMessage<NewsFired>('NewsFired'),
   VillainHired: defineMessage<VillainHired>('VillainHired'),

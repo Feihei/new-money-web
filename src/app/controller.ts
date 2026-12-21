@@ -20,7 +20,7 @@ import { CompanyLedgers, BUILD_STOCK, FINANCE_STOCK, chairmanOf } from '../core/
 import { estateValue, mortgageCashout, stockTrend, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
 import { GOD_LABEL, GOD_EXIT_LABEL, Possession, acquireDeniedWord, banishable, heldGod, nearestGod } from '../core/game/gods';
-import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
+import { Inventory, ITEM_DEFS, ITEM_LABEL, itemDef, ItemSupply, type ItemKind } from '../core/game/items';
 import { heldAt, PendingDecision } from '../core/game/landing';
 import {
   buyAllowed,
@@ -76,7 +76,7 @@ import { GameRules } from '../core/game/rules';
 import { resumeGame } from '../core/game/resume';
 import { Ledger } from '../core/game/settle';
 import { canSave, captureSnapshot, SAVE_DENY_LABEL } from '../core/game/snapshot';
-import { buyback, SHOP_DENY_LABEL, shopOpAllowed, ShopStock } from '../core/game/shop';
+import { buyback, SHOP_DENY_LABEL, SHOP_TOOL_DENY_LABEL, shopOpAllowed, ShopStock, shopToolOpAllowed } from '../core/game/shop';
 import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
 import { MarketClock, PriceHistory, StockId, StockSet, StockState } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
@@ -142,13 +142,8 @@ const BOARD_OPTIONS: BoardOption[] = [
   { id: 'fogport', label: '雾港', note: '48 格 · 8 条街 · 斜街自由转折 · 虚构港城' },
 ];
 
-/** 道具浮层里那一句说明（与规则层同一份口径，只是换了人话）。 */
-const ITEM_DESC: Record<ItemKind, string> = {
-  Roadblock: '谁走到就停，拦下一次后消失——包括你自己。掷骰前放，放在前方 6 格内。',
-  Mine: '踩到的人住院 3 天、载具报废；自己踩也炸。',
-  TimeBomb: '拾取后累计走满 38 步爆炸：当格建筑降 1 级，当格所有人住院 5 天。',
-  RemoteDice: '掷骰前用一颗，指定本回合走 1..6 格（乌龟仍会夹到 1 格）。',
-};
+/** 道具浮层里那一句说明（直接读道具表，与商店同一份文案）。 */
+const ITEM_DESC = Object.fromEntries(ITEM_DEFS.map((d) => [d.kind, d.desc])) as Record<ItemKind, string>;
 
 const PHASE_HINT: Record<TurnPhaseName, string> = {
   Boot: '',
@@ -689,6 +684,7 @@ export class GameController {
       onBankOp: (op, amount) => this.bankOp(op, amount),
       onFinancing: (ofPlayer, amount) => this.finance(ofPlayer, amount),
       onShopOp: (card, side) => this.shopOp(card, side),
+      onShopToolOp: (item, side) => this.shopToolOp(item, side),
       onMortgage: (land, op) => this.mortgage(land, op),
       onBail: (target) => this.bail(target),
       onBuyTicket: (number) => this.buyTicket(number),
@@ -878,6 +874,12 @@ export class GameController {
     const world = this.world;
     if (!world || this.human === undefined) return;
     world.send(Msg.ShopOpRequested, { player: this.human, side, card });
+  }
+
+  private shopToolOp(item: ItemKind, side: TradeSide): void {
+    const world = this.world;
+    if (!world || this.human === undefined) return;
+    world.send(Msg.ShopToolOpRequested, { player: this.human, side, item });
   }
 
   private bail(target: Entity): void {
@@ -1356,6 +1358,8 @@ export class GameController {
     const shelf = world.res(ShopStock);
     const ledger = world.res(Ledger);
     const hand = world.get(asked, Hand);
+    const inventory = world.get(asked, Inventory);
+    const supply = world.res(ItemSupply);
     const points = ledger.points(asked);
     const rowOf = (id: string, side: TradeSide): ShopRow | null => {
       const def = set.find(id);
@@ -1369,6 +1373,7 @@ export class GameController {
         shelf.stocks(id),
         hand?.holds(id) ?? false,
         points,
+        (hand?.len() ?? 0) >= rules.handLimit,
       );
       return {
         id,
@@ -1376,6 +1381,26 @@ export class GameController {
         desc: def.desc,
         price,
         why: deny === undefined ? null : SHOP_DENY_LABEL[deny],
+      };
+    };
+    const toolRow = (kind: ItemKind, side: TradeSide): ShopRow => {
+      const def = itemDef(kind);
+      const price = side === 'Buy' ? def.price : buyback(def.price, rules.shopBuyback);
+      const inStock = shelf.stocksTool(kind) && supply.canTake(kind);
+      const deny = shopToolOpAllowed(
+        side,
+        true,
+        def.price,
+        inStock,
+        inventory?.count(kind) ?? 0,
+        points,
+      );
+      return {
+        id: kind,
+        title: def.label,
+        desc: def.desc,
+        price,
+        why: deny === undefined ? null : SHOP_TOOL_DENY_LABEL[deny],
       };
     };
     return {
@@ -1387,6 +1412,8 @@ export class GameController {
       held: (hand?.cards ?? [])
         .map((id) => rowOf(id, 'Sell'))
         .filter((row): row is ShopRow => row !== null),
+      toolStock: shelf.tools.map((kind) => toolRow(kind, 'Buy')),
+      toolHeld: (inventory?.entries() ?? []).map(([kind]) => toolRow(kind, 'Sell')),
     };
   }
 
@@ -1601,6 +1628,8 @@ export class GameController {
         } else {
           for (let steps = 1; steps <= 6; steps++) buttons.push({ label: `${steps} 点`, why: null, steps });
         }
+      } else if (placeDenied(kind, count, true, false, false) === 'NotPlaceable') {
+        buttons.push({ label: '用', why: '这个道具暂时只能在商店变卖' });
       } else if (!ready) {
         buttons.push({ label: '放', why: PLACE_DENY_LABEL.NotNow });
       } else {
@@ -1625,8 +1654,8 @@ export class GameController {
 
     const note =
       rows.length === 0
-        ? '身上没有道具：开局送一个路障，宝箱里能开出更多'
-        : '放在你前方 6 格内；一格只能放一件';
+        ? '身上没有道具：开局送一套基础道具，宝箱与商店还能补货'
+        : '掷骰前可用；可放置的道具放在你前方 6 格内，一格只能放一件';
     return { rows, note };
   }
 
@@ -2114,6 +2143,11 @@ export class GameController {
     add(Msg.ShopOpDone, (m: { player: Entity; side: TradeSide; card: { title: string }; points: number }) =>
       this.pushLog(
         `${this.nameOf(m.player)} ${m.side === 'Buy' ? '买下' : '卖出'}「${m.card.title}」${m.points} 点券`,
+      ),
+    );
+    add(Msg.ShopToolOpDone, (m: { player: Entity; side: TradeSide; item: ItemKind; points: number }) =>
+      this.pushLog(
+        `${this.nameOf(m.player)} ${m.side === 'Buy' ? '买下' : '卖出'}「${ITEM_LABEL[m.item]}」${m.points} 点券`,
       ),
     );
     add(Msg.ChairmanTook, (m: { player: Entity; stock: string; item: string }) =>

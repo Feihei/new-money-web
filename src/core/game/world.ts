@@ -67,7 +67,8 @@ import { defaultSetup, BankBalance, spawnPlayers, type GameSetup } from './playe
 import { GameRules } from './rules';
 import { GameSession } from './session';
 import { Ledger } from './settle';
-import { chairmanFreebieSystem, settleShopLanding, shopOpSystem, ShopStock } from './shop';
+import { Inventory, ItemSupply } from './items';
+import { chairmanFreebieSystem, settleShopLanding, shopOpSystem, shopToolOpSystem, ShopStock } from './shop';
 import { expireLandStatusSystem } from './status';
 import { MarketClock, PriceHistory, StockId, StockPrice, StockSet, StockState } from './stock';
 import { PassiveGate, passiveAnswerSystem } from './passive';
@@ -186,6 +187,16 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
   world.setRes(new MarketClock());
   world.setRes(new AtmAccess());
   world.setRes(new CouponBoxes());
+  // 道具供应池：开局配送从池里扣（05 §2.1：每名玩家各领 6 件基础道具）
+  const supply = new ItemSupply();
+  world.setRes(supply);
+  for (const p of players) {
+    const inv = world.get(p, Inventory);
+    if (!inv) continue;
+    for (const [kind, n] of inv.entries()) {
+      for (let i = 0; i < n; i++) supply.take(kind);
+    }
+  }
   world.setRes(new ShopStock());
   world.setRes(new Jackpot());
   world.setRes(new ArcadeDeal());
@@ -315,6 +326,7 @@ export function installCore(app: App): void {
     // 融资必须排在 bank_op 之后：储备透支是取款写下的，兜底要读到取款之后的储备
     sys('bank_financing', bankFinancingSystem).runIf(notPaused),
     sys('shop_op', shopOpSystem).runIf(notPaused),
+    sys('shop_tool_op', shopToolOpSystem).runIf(notPaused),
     sys('bail_op', bailOpSystem).runIf(notPaused),
     // 保释成交当帧的出场行为（扫存款/偷点券）
     sys('on_hired', onHiredSystem).runIf(notPaused),

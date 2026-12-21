@@ -277,8 +277,17 @@ export function itemUse(item: ItemKind): ItemUse {
       return { kind: 'Roadblock' };
     case 'Mine':
       return { kind: 'Mine', days: MINE_HOSPITAL_DAYS };
+    case 'RobotDoll':
     case 'TimeBomb':
+    case 'Motorbike':
+    case 'Car':
+    case 'Missile':
     case 'RemoteDice':
+    case 'RobotWorker':
+    case 'TimeMachine':
+    case 'Teleporter':
+    case 'Bulldozer':
+    case 'Nuke':
       return { kind: 'NotYet' };
     default: {
       const never: never = item;

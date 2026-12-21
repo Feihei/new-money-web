@@ -45,7 +45,7 @@ import {
   type DetentionPlace,
   type VillainKind,
 } from './player';
-import { Inventory } from './items';
+import { Inventory, receiveTool } from './items';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 import { detain } from './afflict';
@@ -234,7 +234,8 @@ export const thiefDeliverSystem: SysFn = (w, rt) => {
     }
     const inventory = w.get(hire.employer, Inventory);
     if (!inventory) continue;
-    inventory.gain(done.item, 1);
+    // 05 §2.2：雇主走 receive_tool（已持有 9 个或池空则领不到）
+    receiveTool(w, hire.employer, done.item);
   }
 };
 

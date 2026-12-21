@@ -4,6 +4,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, TileIndex } from '../ids';
 import type { BoardDef } from './board';
+import { returnToolToPool } from './items';
 import { Msg } from './msgs';
 import { BOMB_STEPS, Occupancy, triggerOf, WalkHalt, type HaltCause } from './occupancy';
 import { setPhase } from './phase';
@@ -115,6 +116,7 @@ export const walkStepSystem: SysFn = (w) => {
             // 走到这里就是「被它拦下」的那一下，拦完就散。
             // 小偷例外：他不被挡，顺手把路障搬走（消息给雇主收货）。
             w.cmd.despawn(oe);
+            returnToolToPool(w, 'Roadblock');
             if (thief) w.send(Msg.ItemThieved, { thief: e, item: 'Roadblock', tile });
             break;
           case 'Chest':
@@ -141,6 +143,7 @@ export const walkStepSystem: SysFn = (w) => {
           occ.at = { kind: 'Carried', by: e, stepsLeft: occ.at.stepsLeft - 1 };
         } else {
           w.cmd.despawn(oe);
+          returnToolToPool(w, 'TimeBomb');
           exploded = true;
         }
       }
@@ -161,6 +164,7 @@ export const walkStepSystem: SysFn = (w) => {
       // 地雷：走进去就炸、消耗。小偷先下手拆走它，脚步不停（P12）。
       if (mine !== undefined) {
         w.cmd.despawn(mine);
+        returnToolToPool(w, 'Mine');
         if (thief) {
           w.send(Msg.ItemThieved, { thief: e, item: 'Mine', tile });
           mine = undefined;

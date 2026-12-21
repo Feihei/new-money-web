@@ -21,7 +21,7 @@ import { CouponBoxes } from './coupon';
 import { Decks } from './deck';
 import { Possession } from './gods';
 import { Hand } from './hand';
-import { Inventory } from './items';
+import { Inventory, ItemSupply } from './items';
 import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { Landing, PendingDecision } from './landing';
 import { Jackpot } from './lottery';
@@ -187,6 +187,7 @@ export function restoreSnapshot(w: World, snap: GameSnapshot): void {
   restoreLands(w, snap);
   restoreStocks(w, snap);
   restoreDecks(w, snap);
+  w.res(ItemSupply).restore(snap.toolSupply);
   restoreOccupancy(w, snap, seat);
 
   const order = w.res(TurnOrder);
