@@ -211,7 +211,12 @@ const AIM_TEXT: Record<CardDef['target'], string> = {
   player: '对一名对手',
   anybody: '对一个人',
   land: '对一块地',
-  unowned_land: '对一块无主地',
+  foot_land: '对脚下地块',
+  foot_pair: '对另一块同类地',
+  monster: '对一块他人有建筑的地',
+  demolish: '对一块地或路面道具',
+  steal: '对一名玩家并点选卡/道具',
+  stock: '对一支股票',
 };
 
 const SAMPLE_CARDS = [
@@ -1401,14 +1406,16 @@ export class GameController {
     const alive = players.filter((p) => !world.has(p, Bankrupt));
     const others = alive.filter((p) => p !== human);
 
-    const owned: { land: number; label: string }[] = [];
-    const parcels: { land: number; label: string }[] = [];
+    const allLands: { land: number; label: string }[] = [];
     for (const l of board.lands) {
       const owner = ledger.ownerOf(l.id);
-      if (owner !== undefined) owned.push({ land: l.id, label: `${this.nameOf(owner)}的${l.name}` });
-      const price = ledger.buyPrice(human, l.id);
-      if (price !== undefined) parcels.push({ land: l.id, label: `${l.name} ${money(price)}` });
+      const label = owner !== undefined ? `${this.nameOf(owner)}的${l.name}` : l.name;
+      allLands.push({ land: l.id, label });
     }
+    const footLand = (() => {
+      const pos = world.get(human, TokenPosition);
+      return pos ? board.landForTile(pos.tile) : undefined;
+    })();
 
     const whyOf = (card: string, aim: CardAim): string | null => {
       const deny = playDeny(world, human, card, aim);
@@ -1467,13 +1474,85 @@ export class GameController {
           for (const p of alive) push(`→ ${this.nameOf(p)}`, { kind: 'Player', player: p });
           if (buttons.length === 0) gray('用', '现在没有可行动的人');
         } else if (def.target === 'land') {
-          for (const pick of owned) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
-          if (buttons.length === 0) gray('用', '还没有人有地');
-        } else if (def.target === 'unowned_land') {
-          for (const pick of parcels) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
-          // 「买不下来」有两个来源：钱不够，与身上那位衰神／死神让整族事办不成。
-          // 对附身的人念「没有买得起的无主地」是句假话 —— 地是无主的、钱也够
-          if (buttons.length === 0) gray('用', deniedWord ?? '没有买得起的无主地');
+          for (const pick of allLands) push(`→ ${pick.label}`, { kind: 'Land', land: pick.land });
+        } else if (def.target === 'foot_land') {
+          if (!footLand) {
+            gray('用', '脚下不是地块');
+          } else {
+            const isRebuild = def.effects.some((e) => e.action === 'rebuild');
+            const view = ledger.view(footLand.id);
+            if (isRebuild && view && footLand.landType === 'commercial') {
+              for (const kind of BUILDING_KINDS) {
+                push(`改为${FACILITY_LABEL[kind]}`, { kind: 'Land', land: footLand.id, building: kind });
+              }
+            } else {
+              push('用', null);
+            }
+          }
+        } else if (def.target === 'foot_pair') {
+          if (!footLand) {
+            gray('用', '脚下不是地块');
+          } else {
+            const commercial = footLand.landType === 'commercial';
+            for (const l of board.lands) {
+              if (l.id === footLand.id) continue;
+              if ((l.landType === 'commercial') !== commercial) continue;
+              const owner = ledger.ownerOf(l.id);
+              const label = owner !== undefined ? `${this.nameOf(owner)}的${l.name}` : l.name;
+              push(`→ ${label}`, { kind: 'Land', land: l.id });
+            }
+            if (buttons.length === 0) gray('用', '没有另一块同类地');
+          }
+        } else if (def.target === 'monster') {
+          const me = ledger.idOf(human);
+          for (const l of board.lands) {
+            const view = ledger.view(l.id);
+            if (!view || view.owner === me || !ledger.hasBuilding(l.id)) continue;
+            const owner = ledger.ownerOf(l.id);
+            const label = owner !== undefined ? `${this.nameOf(owner)}的${l.name}` : l.name;
+            push(`→ ${label}`, { kind: 'Land', land: l.id });
+          }
+          if (buttons.length === 0) gray('用', '没有别人有建筑的地');
+        } else if (def.target === 'demolish') {
+          const me = ledger.idOf(human);
+          for (const l of board.lands) {
+            const view = ledger.view(l.id);
+            if (!view || view.owner === me || !ledger.hasBuilding(l.id)) continue;
+            push(`→ ${l.name}`, { kind: 'Land', land: l.id });
+          }
+          for (const [, occ] of world.q1(Occupancy)) {
+            if (occ.at.kind !== 'OnTile') continue;
+            if (occ.kind !== 'Roadblock' && occ.kind !== 'Mine' && occ.kind !== 'TimeBomb') continue;
+            push(`→ 拆${OCCUPANCY_LABEL[occ.kind]} ${occ.at.tile}`, { kind: 'Tile', tile: occ.at.tile });
+          }
+          if (buttons.length === 0) gray('用', '没有可拆的目标');
+        } else if (def.target === 'steal') {
+          for (const p of others) {
+            const targetHand = world.get(p, Hand);
+            for (const cardId of targetHand?.cards ?? []) {
+              const cardDef = set.find(cardId);
+              if (!cardDef) continue;
+              push(`→ ${this.nameOf(p)} 的 ${cardDef.title}`, {
+                kind: 'Player',
+                player: p,
+                steal: { card: cardId },
+              });
+            }
+            const inv = world.get(p, Inventory);
+            for (const [kind, n] of inv?.entries() ?? []) {
+              push(`→ ${this.nameOf(p)} 的 ${ITEM_LABEL[kind]}×${n}`, {
+                kind: 'Player',
+                player: p,
+                steal: { item: kind },
+              });
+            }
+          }
+          if (buttons.length === 0) gray('用', '别人手里没有可抢的');
+        } else if (def.target === 'stock') {
+          const stockSet = world.res(StockSet);
+          for (const stock of stockSet.stocks) {
+            push(`→ ${stock.name} ${money(ledger.stockPrice(stock.id))}`, { kind: 'Stock', stock: stock.id });
+          }
         } else {
           const never: never = def.target;
           throw new Error(`unknown card target ${String(never)}`);

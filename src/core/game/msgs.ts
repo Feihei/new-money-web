@@ -311,8 +311,24 @@ export interface CardDrawn {
 
 // ===== 手牌（P3a）=====
 
-/** 请求里带来的目标：`null` = 这张卡不带目标（打给自己或不需要选）。 */
-export type CardAim = { kind: 'Player'; player: Entity } | { kind: 'Land'; land: number } | null;
+/** 抢夺时点选的战利品：一张卡或一个道具（二选一）。 */
+export type StealPick = { card: string } | { item: ItemKind };
+
+/**
+ * 请求里带来的目标：`null` = 这张卡不带目标（打给自己、脚下地块或不需要选）。
+ * - `Player`：另一名玩家（抢夺时带 `steal` 点选，可带 `building`? no）
+ * - `Land`：地块（改建/天使设施选型时带 `building` 指定新设施类型）
+ * - `Tile`：路面格（拆除卡拆路障/地雷/炸弹）
+ * - `Bomb`：拆某位玩家身上的定时炸弹
+ * - `Stock`：红卡/黑卡指定股票
+ */
+export type CardAim =
+  | { kind: 'Player'; player: Entity; steal?: StealPick }
+  | { kind: 'Land'; land: number; building?: BuildingKind }
+  | { kind: 'Tile'; tile: number }
+  | { kind: 'Bomb'; player: Entity }
+  | { kind: 'Stock'; stock: string }
+  | null;
 
 /** 打出一张道具卡：主语只认当前回合玩家，窗口与证券下单同一条。 */
 export interface PlayCardRequested {

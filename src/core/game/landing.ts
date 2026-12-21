@@ -12,7 +12,7 @@ import { applyGodLanding, GodLanding } from './gods';
 import { Msg, type Decision } from './msgs';
 import { TurnOrder } from './order';
 import { setPhase } from './phase';
-import { Detention, Mount, TokenPosition, Villain, Walker, type DetentionPlace } from './player';
+import { Detention, Mount, Sleepwalk, TokenPosition, Villain, Walker, type DetentionPlace } from './player';
 import { GameRules } from './rules';
 import { assess, protoOf, sidesOf, type FeePrototype } from './service';
 import { Ledger } from './settle';
@@ -110,8 +110,11 @@ export const settlePropertyLanding: SysFn = (w) => {
   const selfId = ledger.idOf(landing.player);
   if (!view || selfId === undefined) return;
   const pending = w.res(PendingDecision);
+  const sleepwalking = w.has(landing.player, Sleepwalk);
 
   if (view.owner === null) {
+    // 梦游中不能买地
+    if (sleepwalking) return;
     // 衰神／死神在：置产必败，连报价都不弹 —— 弹一张按下去必然失败的模态，
     // 玩家会以为是自己按错了，而不是身上那位神不让买（与 `Books::acquire_denied` 同一句）
     if (ledger.deniedGod(landing.player) !== undefined) return;
@@ -123,7 +126,8 @@ export const settlePropertyLanding: SysFn = (w) => {
     return;
   }
   if (view.owner === selfId) {
-    offerOwnLand(w, ledger, landing.player, landing.land, view, true);
+    // 梦游中不能加盖／建设施
+    if (!sleepwalking) offerOwnLand(w, ledger, landing.player, landing.land, view, true);
     return;
   }
   const defLand = w.res(ActiveBoard).def.land(landing.land);
@@ -133,8 +137,8 @@ export const settlePropertyLanding: SysFn = (w) => {
     // 收费按**运行时设施**的类别查参数（现建的用棋盘默认那一条），等级只乘金额
     const kind = ledger.facilityOf(landing.land);
     if (kind === undefined) return;
-    // 原版 02 §3.4：大型用地收费与过路费共用同一张免收表（查封 / 地主死神 / 地主被关…）
-    if (tollExemptReason(view) !== undefined) return;
+    // 原版 02 §3.4：大型用地收费与过路费共用同一张免收表（查封 / 同盟 / 地主死神 / 地主被关…）
+    if (tollExemptReason(view, { payer: selfId, ownerAlly: view.ownerAlly ?? null }) !== undefined) return;
     const proto = protoOf(w.res(ActiveBoard).def.facilityFee(landing.land, kind));
     const ownerEntity = ledger.holder(view.owner);
     if (proto && ownerEntity !== undefined) {
@@ -146,7 +150,7 @@ export const settlePropertyLanding: SysFn = (w) => {
   }
   const ownerEntity = ledger.holder(view.owner);
   if (ownerEntity === undefined) return;
-  const rent = ledger.rentOf(landing.land);
+  const rent = ledger.rentOf(landing.land, landing.player);
   if (rent <= 0) return;
   // 间谍：这块地**有人交过费**才算探到；收款人从结算那一刻就换成雇主，不做两段账
   const landEntity = ledger.landEntity(landing.land);

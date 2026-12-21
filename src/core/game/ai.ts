@@ -335,6 +335,18 @@ export function cardUse(effect: CardEffect): CardUse {
     case 'suspend':
     case 'damage':
     case 'bank_reject':
+    case 'exchange_land':
+    case 'exchange_building':
+    case 'rebuild':
+    case 'angel':
+    case 'demon':
+    case 'monster':
+    case 'demolish':
+    case 'steal':
+    case 'hibernate':
+    case 'sleepwalk':
+    case 'stock_limit':
+    case 'ally':
       return { kind: 'NotYet' };
     default: {
       const never: never = effect;

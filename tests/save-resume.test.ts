@@ -162,6 +162,7 @@ describe('P15b 读档装配', () => {
       mortgage: 800,
       rentTimes: 2,
       facility: 'hotel',
+      plotKind: 0,
       status: { kind: 'PriceHike', daysLeft: 4 },
     });
 

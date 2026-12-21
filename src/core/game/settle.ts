@@ -10,15 +10,18 @@ import { strike, type LandDamage } from './damage';
 import { bankCounterActive, bankCounterAdd, bankCounterDays, canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanDueDay, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
-import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner } from './land';
+import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind } from './land';
 import type { LandArea } from './cards';
 import { Msg, type CashCause } from './msgs';
 import {
+  Ally,
   BankBalance,
   Bankrupt,
   Detention,
+  Hibernation,
   PlayerTag,
   Points,
+  Sleepwalk,
   StockHoldings,
   Wallet,
   type DetentionPlace,
@@ -104,6 +107,7 @@ export class Ledger {
     const detention = holder === undefined ? undefined : this.world.get(holder, Detention);
     const detained = holder !== undefined && this.world.has(holder, Detention);
     const cell = this.world.get(e, LandStatusCell);
+    const allyEntity = holder === undefined ? undefined : this.world.get(holder, Ally)?.ally;
     return {
       id: tag.id,
       group: def?.group,
@@ -114,6 +118,9 @@ export class Ledger {
       ownerDetained: detained,
       ownerDetention: detention?.place ?? null,
       ownerGod: holder === undefined ? null : (heldGod(this.world, holder) ?? null),
+      ownerHibernating: holder !== undefined && this.world.has(holder, Hibernation),
+      ownerSleepwalking: holder !== undefined && this.world.has(holder, Sleepwalk),
+      ownerAlly: allyEntity === undefined ? null : (this.idOf(allyEntity) ?? null),
     };
   }
 
@@ -227,10 +234,14 @@ export class Ledger {
     return stage(new Charge(kind, player, null, base), this.index, this.corrections).amount;
   }
 
-  rentOf(land: number): number {
+  rentOf(land: number, payer?: Entity): number {
     const view = this.view(land);
     if (!view) return 0;
-    return calculateRent(this.active.def, view, this.views(), this.rules);
+    const pid = payer === undefined ? undefined : this.idOf(payer);
+    return calculateRent(this.active.def, view, this.views(), this.rules, {
+      payer: pid,
+      ownerAlly: view.ownerAlly ?? null,
+    });
   }
 
   /** 买下来实付多少；`undefined` = 买不了（无主才卖、钱要够、身上的神不拦）。 */
@@ -254,6 +265,223 @@ export class Ledger {
     const owner = this.world.get(e, Owner);
     if (owner) owner.id = pid;
     return price;
+  }
+
+  /**
+   * 购地卡（ID3）：只能买**脚下**有主的他人地。
+   * 价 = (地价 + 等级 × 每级费) × 物价；钱进原地主的**存款**，建筑随地。
+   * 返回 `undefined` = 买不成（无主 / 自己的 / 钱不够 / 身上有拦置产的神），卡不消耗。
+   */
+  buyPriceFrom(player: Entity, land: number): number | undefined {
+    const god = heldGod(this.world, player);
+    if (god !== undefined && deniesAcquire(god)) return undefined;
+    const view = this.view(land);
+    const pid = this.idOf(player);
+    if (!view || pid === undefined) return undefined;
+    if (view.owner === null || view.owner === pid) return undefined;
+    const price = this.quoted({ kind: 'BuyLand', land }, player, estateValue(this.active.def, view));
+    return this.balance(player) >= price ? price : undefined;
+  }
+
+  buyFrom(player: Entity, land: number): number | undefined {
+    const price = this.buyPriceFrom(player, land);
+    if (price === undefined) return undefined;
+    const pid = this.idOf(player);
+    const view = this.view(land);
+    const e = this.landEntity(land);
+    if (pid === undefined || !view || view.owner === null || e === undefined) return undefined;
+    const seller = this.holder(view.owner);
+    if (!this.tryDebit(player, price, 'BuyLand')) return undefined;
+    const owner = this.world.get(e, Owner);
+    if (owner) owner.id = pid;
+    if (seller) {
+      const bank = this.world.get(seller, BankBalance);
+      if (bank) bank.deposit += price;
+      this.world.res(GameSession).bankVault += price;
+    }
+    return price;
+  }
+
+  /** 这块地上有没有建筑（设施存在，或小地块等级 > 0）。 */
+  hasBuilding(land: number): boolean {
+    if (this.facilityOf(land) !== undefined) return true;
+    return (this.view(land)?.level ?? 0) > 0;
+  }
+
+  private setFacility(entity: Entity, kind: BuildingKind | undefined): void {
+    const held = this.world.get(entity, Facility);
+    if (kind === undefined) {
+      if (held) this.world.remove(entity, Facility);
+    } else if (held) {
+      held.kind = kind;
+    } else {
+      this.world.set(entity, new Facility(kind));
+    }
+  }
+
+  /** 换地卡（ID4）：交换地主，建筑与等级留原地。 */
+  exchangeOwners(a: number, b: number): boolean {
+    const ea = this.landEntity(a);
+    const eb = this.landEntity(b);
+    if (ea === undefined || eb === undefined || a === b) return false;
+    const oa = this.world.get(ea, Owner);
+    const ob = this.world.get(eb, Owner);
+    if (!oa || !ob) return false;
+    const tmp = oa.id;
+    oa.id = ob.id;
+    ob.id = tmp;
+    return true;
+  }
+
+  /** 换屋卡（ID5）：交换建筑类型与等级，地主不变。 */
+  exchangeBuildings(a: number, b: number): boolean {
+    const ea = this.landEntity(a);
+    const eb = this.landEntity(b);
+    if (ea === undefined || eb === undefined || a === b) return false;
+    const la = this.world.get(ea, BuildingLevel);
+    const lb = this.world.get(eb, BuildingLevel);
+    if (!la || !lb) return false;
+    const def = this.active.def;
+    const aCommercial = def.land(a)?.landType === 'commercial';
+    const bCommercial = def.land(b)?.landType === 'commercial';
+    if (aCommercial !== bCommercial) return false;
+    const lv = la.level;
+    la.level = lb.level;
+    lb.level = lv;
+    if (aCommercial) {
+      const ka = this.facilityOf(a);
+      const kb = this.facilityOf(b);
+      this.setFacility(ea, kb);
+      this.setFacility(eb, ka);
+    } else {
+      const pa = this.world.get(ea, PlotKind);
+      const pb = this.world.get(eb, PlotKind);
+      const ka = pa?.kind ?? 0;
+      const kb = pb?.kind ?? 0;
+      if (pa) pa.kind = kb;
+      else this.world.set(ea, new PlotKind(kb));
+      if (pb) pb.kind = ka;
+      else this.world.set(eb, new PlotKind(ka));
+    }
+    return true;
+  }
+
+  /** 改建卡（ID7）：改脚下有建筑地块的类型；小地块 0↔1，设施换 `kind`。 */
+  rebuild(land: number, buildingKind?: BuildingKind): boolean {
+    const e = this.landEntity(land);
+    const defLand = this.active.def.land(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    if (e === undefined || !defLand || !level || level.level === 0) return false;
+    if (defLand.landType === 'commercial') {
+      if (buildingKind === undefined) return false;
+      this.setFacility(e, buildingKind);
+      if (FACILITY_MAX_LEVEL[buildingKind] <= 1 && level.level > 1) level.level = 1;
+      return true;
+    }
+    const plot = this.world.get(e, PlotKind);
+    const next = (plot?.kind ?? 0) === 0 ? 1 : 0;
+    if (plot) plot.kind = next;
+    else this.world.set(e, new PlotKind(next));
+    if (next !== 0 && level.level > 1) level.level = 1;
+    return true;
+  }
+
+  /** 天使卡（ID9）：小地块同路段全部升一级；设施只升目标这一块。 */
+  angel(land: number, buildingKind?: BuildingKind): boolean {
+    const def = this.active.def;
+    const defLand = def.land(land);
+    if (!defLand) return false;
+    const max = this.rules.maxBuildingLevel;
+    if (defLand.landType === 'commercial') {
+      const e = this.landEntity(land);
+      const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+      if (e === undefined || !level) return false;
+      const kind = this.facilityOf(land);
+      if (kind === undefined || level.level === 0) {
+        if (buildingKind === undefined) return false;
+        this.setFacility(e, buildingKind);
+        if (level.level === 0) level.level = 1;
+        return true;
+      }
+      const cap = FACILITY_MAX_LEVEL[kind];
+      if (level.level < cap) level.level += 1;
+      return true;
+    }
+    for (const id of areaOfLands(def, land, 'street')) {
+      if (def.land(id)?.landType === 'commercial') continue;
+      const e = this.landEntity(id);
+      const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+      if (e === undefined || !level || level.level >= max) continue;
+      const plot = this.world.get(e, PlotKind);
+      const kind = plot?.kind ?? 0;
+      if (kind === 0) level.level += 1;
+      else if (level.level === 0) level.level = 1;
+    }
+    return true;
+  }
+
+  /** 恶魔卡（ID10）：小地块同路段全部夷平；设施只拆目标这一块；地主保留。 */
+  demon(land: number): boolean {
+    const def = this.active.def;
+    const defLand = def.land(land);
+    if (!defLand) return false;
+    if (defLand.landType === 'commercial') {
+      const e = this.landEntity(land);
+      const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+      if (e === undefined || !level) return false;
+      level.level = 0;
+      this.setFacility(e, undefined);
+      return true;
+    }
+    for (const id of areaOfLands(def, land, 'street')) {
+      if (def.land(id)?.landType === 'commercial') continue;
+      const e = this.landEntity(id);
+      const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+      if (e === undefined || !level) continue;
+      level.level = 0;
+      const plot = this.world.get(e, PlotKind);
+      if (plot) plot.kind = 0;
+      else this.world.set(e, new PlotKind(0));
+    }
+    return true;
+  }
+
+  /** 怪兽卡（ID11）：单块夷平，地主保留；设施一并拆掉（类型归 0）。 */
+  monster(land: number): boolean {
+    const defLand = this.active.def.land(land);
+    const e = this.landEntity(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    if (!defLand || e === undefined || !level) return false;
+    level.level = 0;
+    if (defLand.landType === 'commercial') {
+      this.setFacility(e, undefined);
+    } else {
+      const plot = this.world.get(e, PlotKind);
+      if (plot) plot.kind = 0;
+      else this.world.set(e, new PlotKind(0));
+    }
+    return true;
+  }
+
+  /** 拆除卡（ID12）：地块降一级；非 0 类型的小地块直接归零，设施降到 0 则拆掉。 */
+  demolish(land: number): boolean {
+    const defLand = this.active.def.land(land);
+    const e = this.landEntity(land);
+    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
+    if (!defLand || e === undefined || !level) return false;
+    if (defLand.landType === 'commercial') {
+      if (level.level > 0) level.level -= 1;
+      if (level.level === 0) this.setFacility(e, undefined);
+      return true;
+    }
+    const plot = this.world.get(e, PlotKind);
+    if (plot && plot.kind !== 0) {
+      plot.kind = 0;
+      level.level = 0;
+      return true;
+    }
+    if (level.level > 0) level.level -= 1;
+    return true;
   }
 
   /**
@@ -755,26 +983,21 @@ export class Ledger {
     this.world.send(Msg.CashChanged, { player, delta, balance: wallet.cash });
   }
 
-  /** 均贫：两人手上现金合在一起平分，奇数余数归发起者；存款与股票不动。 */
+  /** 均贫：两人手上现金合在一起平分，整除余数消失；存款与股票不动。 */
   shareCashPair(caster: Entity, target: Entity): void {
     if (caster === target) return;
     const total = this.balance(caster) + this.balance(target);
-    const half = Math.floor(total / 2);
-    this.setCash(caster, total - half);
+    const half = Math.trunc(total / 2);
+    this.setCash(caster, half);
     this.setCash(target, half);
   }
 
-  /** 均富：名单里的玩家们把手上现金合在一起平分，余数按名单顺序一人一元。 */
+  /** 均富：名单里的玩家们把手上现金合在一起平分，整除余数消失。 */
   shareCashAll(players: readonly Entity[]): void {
     if (players.length === 0) return;
     const total = players.reduce((sum, p) => sum + this.balance(p), 0);
-    const base = Math.floor(total / players.length);
-    let rest = total - base * players.length;
-    for (const p of players) {
-      const extra = rest > 0 ? 1 : 0;
-      if (rest > 0) rest -= 1;
-      this.setCash(p, base + extra);
-    }
+    const each = Math.trunc(total / players.length);
+    for (const p of players) this.setCash(p, each);
   }
 
   /** 存款：现金 → 余额；非法额或现金不足 → `false`，两边都不动。 */

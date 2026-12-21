@@ -167,6 +167,55 @@ export class MoveCap {
   constructor(public turnsLeft: number) {}
 }
 
+/**
+ * 冬眠/梦游/同盟的回合计数（原版状态字节同族）：
+ * `value` 非零即在生效；`-1` 是最后一天（本回合仍生效，下个自己回合开始清除）。
+ */
+export class Hibernation {
+  constructor(public value: number) {}
+
+  active(): boolean {
+    return this.value !== 0;
+  }
+}
+
+export class Sleepwalk {
+  constructor(public value: number) {}
+
+  active(): boolean {
+    return this.value !== 0;
+  }
+}
+
+/** 同盟：`ally` 是盟友实体；`value` 是剩余计数（同冬眠/梦游的 -1 末日标记）。 */
+export class Ally {
+  constructor(
+    public ally: Entity,
+    public value: number,
+  ) {}
+
+  active(): boolean {
+    return this.value !== 0;
+  }
+}
+
+/** 解除某人的同盟（双向：对方若也指向他，一并摘掉）。 */
+export function endAlly(w: World, player: Entity): void {
+  const held = w.get(player, Ally);
+  if (!held) return;
+  w.remove(player, Ally);
+  const other = w.get(held.ally, Ally);
+  if (other && other.ally === player) w.remove(held.ally, Ally);
+}
+
+/** 互设同盟（先解双方旧盟）。 */
+export function setAlly(w: World, a: Entity, b: Entity, turns: number): void {
+  endAlly(w, a);
+  endAlly(w, b);
+  w.set(a, new Ally(b, turns));
+  w.set(b, new Ally(a, turns));
+}
+
 export class Bankrupt {}
 
 /** 这一期的彩票号（一人可持多号、同号一人一张，按号排好序）。 */

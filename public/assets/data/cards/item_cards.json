@@ -1,57 +1,47 @@
 [
   {
-    "id": "item_frame",
+    "id": "item_share",
     "type": "item",
-    "title": "陷害卡",
-    "desc": "指定一名对手，把他关进监狱 5 天",
-    "cost_points": 30,
+    "title": "均富卡",
+    "desc": "不用指定目标：全场在场玩家把手上的现金合在一起平分（整除余数消失；存款与股票不动）",
+    "cost_points": 200,
+    "effects": [{ "action": "share_cash", "scope": "all" }]
+  },
+  {
+    "id": "item_split",
+    "type": "item",
+    "title": "均贫卡",
+    "desc": "指定一名对手，把你们两人手上的现金合在一起平分（整除余数消失；存款与股票不动）",
+    "cost_points": 200,
     "target": "player",
-    "effects": [{ "action": "detain", "place": "jail", "turns": 5 }]
-  },
-  {
-    "id": "item_insulate",
-    "type": "item",
-    "title": "免罪卡",
-    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 挡掉那一次「把人关起来」的事（坐牢／住院／出国），一张抵一次。停留、转向、乌龟、女巫的法术与踩到联合航空那一下都不吃它",
-    "cost_points": 20,
-    "passive": "forgive",
-    "effects": []
-  },
-  {
-    "id": "item_hike",
-    "type": "item",
-    "title": "涨价卡",
-    "desc": "指定一条街，五天内过路费加倍",
-    "cost_points": 40,
-    "target": "land",
-    "effects": [{ "action": "land_status", "status": "price_hike", "days": 5, "area": "street" }]
-  },
-  {
-    "id": "item_seal",
-    "type": "item",
-    "title": "查封卡",
-    "desc": "指定一条街，五天内不收租、也不能加盖（抵掉那条街上的涨价）",
-    "cost_points": 35,
-    "target": "land",
-    "effects": [{ "action": "land_status", "status": "sealed", "days": 5, "area": "street" }]
-  },
-  {
-    "id": "item_free",
-    "type": "item",
-    "title": "免费卡",
-    "desc": "不能主动使用，只能被动触发：一笔超过 2000（跟着物价一起涨）的过路费或罚款落到头上那一刻问你一次 —— 用掉就整笔免付，不用就照付而卡留在手里。手里两张也是同一问，答「用」只消耗一张。",
-    "cost_points": 45,
-    "passive": "free_pass",
-    "effects": []
+    "effects": [{ "action": "share_cash", "scope": "pair" }]
   },
   {
     "id": "item_grab",
     "type": "item",
     "title": "购地卡",
-    "desc": "挑一块还没有主人的地，按市价当场买下来 —— 不必走到那一格",
-    "cost_points": 30,
-    "target": "unowned_land",
+    "desc": "买下你脚下那块有主的他人地块：按地价加建筑等级作价，钱进原地主的存款，建筑随地",
+    "cost_points": 35,
+    "target": "foot_land",
     "effects": [{ "action": "buy_land" }]
+  },
+  {
+    "id": "item_exchange_land",
+    "type": "item",
+    "title": "换地卡",
+    "desc": "选一块与脚下同类的另一块地：交换两块地的地主，建筑与等级留在原地不动",
+    "cost_points": 25,
+    "target": "foot_pair",
+    "effects": [{ "action": "exchange_land" }]
+  },
+  {
+    "id": "item_exchange_house",
+    "type": "item",
+    "title": "换屋卡",
+    "desc": "选一块与脚下同类的另一块地：交换两块地的建筑类型与等级，地主不变",
+    "cost_points": 20,
+    "target": "foot_pair",
+    "effects": [{ "action": "exchange_building" }]
   },
   {
     "id": "item_turn",
@@ -63,6 +53,69 @@
     "effects": [{ "action": "reverse" }]
   },
   {
+    "id": "item_rebuild",
+    "type": "item",
+    "title": "改建卡",
+    "desc": "改建你脚下有建筑的地块：小地块在普通房屋与连锁店之间切换；设施改建成另一类",
+    "cost_points": 15,
+    "target": "foot_land",
+    "effects": [{ "action": "rebuild" }]
+  },
+  {
+    "id": "item_auction",
+    "type": "item",
+    "title": "拍卖卡",
+    "desc": "把你脚下的地块强制上架拍卖（不检查地主，无主地也能拍）——谁拍下来，那笔钱归你；流拍则地主清空、建筑保留",
+    "cost_points": 20,
+    "target": "foot_land",
+    "effects": [{ "action": "auction" }]
+  },
+  {
+    "id": "item_angel",
+    "type": "item",
+    "title": "天使卡",
+    "desc": "指定一块地：小地块同路段全部升一级；设施只升这一块",
+    "cost_points": 160,
+    "target": "land",
+    "effects": [{ "action": "angel" }]
+  },
+  {
+    "id": "item_demon",
+    "type": "item",
+    "title": "恶魔卡",
+    "desc": "指定一块地：小地块同路段全部夷平；设施只拆这一块（地主保留）",
+    "cost_points": 180,
+    "target": "land",
+    "effects": [{ "action": "demon" }]
+  },
+  {
+    "id": "item_monster",
+    "type": "item",
+    "title": "怪兽卡",
+    "desc": "指定一块不是自己的、有建筑的地：把这一块夷平（地主保留）",
+    "cost_points": 60,
+    "target": "monster",
+    "effects": [{ "action": "monster" }]
+  },
+  {
+    "id": "item_demolish",
+    "type": "item",
+    "title": "拆除卡",
+    "desc": "拆一块不是自己的、有建筑的地（降一级）——或拆掉路面上的路障/地雷/定时炸弹",
+    "cost_points": 15,
+    "target": "demolish",
+    "effects": [{ "action": "demolish" }]
+  },
+  {
+    "id": "item_steal",
+    "type": "item",
+    "title": "抢夺卡",
+    "desc": "指定另一名玩家，抢走他一张卡或一个道具（窗口里取消不消耗）",
+    "cost_points": 25,
+    "target": "steal",
+    "effects": [{ "action": "steal" }]
+  },
+  {
     "id": "item_stay",
     "type": "item",
     "title": "停留卡",
@@ -72,6 +125,138 @@
     "effects": [{ "action": "stay", "turns": 1 }]
   },
   {
+    "id": "item_hibernate",
+    "type": "item",
+    "title": "冬眠卡",
+    "desc": "除自己外所有在场且未被关着的玩家冬眠 5 回合（跳过其回合；冬眠中收不到过路费）",
+    "cost_points": 100,
+    "effects": [{ "action": "hibernate", "turns": 5 }]
+  },
+  {
+    "id": "item_sleepwalk",
+    "type": "item",
+    "title": "梦游卡",
+    "desc": "指定另一名玩家梦游 5 回合：自动掷骰移动、不能买地加盖，也收不到过路费（收回交通工具）",
+    "cost_points": 25,
+    "target": "player",
+    "effects": [{ "action": "sleepwalk", "turns": 5 }]
+  },
+  {
+    "id": "item_frame",
+    "type": "item",
+    "title": "陷害卡",
+    "desc": "指定一名对手，把他关进监狱 5 天",
+    "cost_points": 20,
+    "target": "player",
+    "effects": [{ "action": "detain", "place": "jail", "turns": 5 }]
+  },
+  {
+    "id": "item_revenge",
+    "type": "item",
+    "title": "复仇卡",
+    "desc": "不能主动打出去：被梦游或陷害时自动反打，把同样的惩罚还给施害者（免罪挡掉或已被嫁祸时不触发）",
+    "cost_points": 20,
+    "passive": "revenge",
+    "effects": []
+  },
+  {
+    "id": "item_shift",
+    "type": "item",
+    "title": "嫁祸卡",
+    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 把那一次「坐牢／住院／出国」或那一笔超过 2000（随物价水涨）的过路费与罚款，转给你点名的另一个人。免不掉的事也转不出去（不可免者不可转），而同一件事最多转一次：接住的那个人不能再往下转，但他的免罪与免费照样吃",
+    "cost_points": 40,
+    "passive": "shift",
+    "effects": []
+  },
+  {
+    "id": "item_free",
+    "type": "item",
+    "title": "免费卡",
+    "desc": "不能主动使用，只能被动触发：一笔超过 2000（跟着物价一起涨）的过路费或罚款落到头上那一刻问你一次 —— 用掉就整笔免付，不用就照付而卡留在手里。手里两张也是同一问，答「用」只消耗一张。",
+    "cost_points": 25,
+    "passive": "free_pass",
+    "effects": []
+  },
+  {
+    "id": "item_insulate",
+    "type": "item",
+    "title": "免罪卡",
+    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 挡掉那一次「把人关起来」的事（坐牢／住院／出国）或梦游，一张抵一次。停留、转向、乌龟与女巫的法术都不吃它",
+    "cost_points": 25,
+    "passive": "forgive",
+    "effects": []
+  },
+  {
+    "id": "item_banish",
+    "type": "item",
+    "title": "送神符",
+    "desc": "送走自己身上那位坏神（只能送自己的），身上带着的定时炸弹也一并送走",
+    "cost_points": 10,
+    "effects": [{ "action": "banish_god" }]
+  },
+  {
+    "id": "item_summon",
+    "type": "item",
+    "title": "请神符",
+    "desc": "把路上离自己最近的那位神请上身 —— 前后都算、好坏由不得你挑（请来的那位照做他上身那一刻该做的事）",
+    "cost_points": 20,
+    "effects": [{ "action": "summon_god" }]
+  },
+  {
+    "id": "item_red",
+    "type": "item",
+    "title": "红卡",
+    "desc": "指定一支股票：当日涨停并再连续约 2 天强制涨停",
+    "cost_points": 50,
+    "target": "stock",
+    "effects": [{ "action": "stock_limit", "direction": "up", "days": 3 }]
+  },
+  {
+    "id": "item_black",
+    "type": "item",
+    "title": "黑卡",
+    "desc": "指定一支股票：当日跌停并再连续约 2 天强制跌停",
+    "cost_points": 30,
+    "target": "stock",
+    "effects": [{ "action": "stock_limit", "direction": "down", "days": 3 }]
+  },
+  {
+    "id": "item_tax",
+    "type": "item",
+    "title": "查税卡",
+    "desc": "指定一名对手，按他手上现金的 20% 征收所得税",
+    "cost_points": 35,
+    "target": "player",
+    "effects": [{ "action": "levy", "basis": "cash", "percent": 20 }]
+  },
+  {
+    "id": "item_hike",
+    "type": "item",
+    "title": "涨价卡",
+    "desc": "指定一块地：同街小地块五天内过路费加倍（设施仅目标一块）",
+    "cost_points": 35,
+    "target": "land",
+    "effects": [{ "action": "land_status", "status": "price_hike", "days": 5, "area": "street" }]
+  },
+  {
+    "id": "item_seal",
+    "type": "item",
+    "title": "查封卡",
+    "desc": "指定一块地：同街小地块五天内不收租、也不能加盖（设施仅目标一块）",
+    "cost_points": 35,
+    "target": "land",
+    "effects": [{ "action": "land_status", "status": "sealed", "days": 5, "area": "street" }]
+  },
+  {
+    "id": "item_ally",
+    "type": "item",
+    "title": "同盟卡",
+    "desc": "指定另一名玩家：双方互设同盟 7 回合，彼此踩到对方的地免收过路费（同时解除双方原有同盟）",
+    "cost_points": 40,
+    "target": "player",
+    "effects": [{ "action": "ally", "turns": 7 }]
+  },
+  {
     "id": "item_turtle",
     "type": "item",
     "title": "乌龟卡",
@@ -79,65 +264,5 @@
     "cost_points": 70,
     "target": "anybody",
     "effects": [{ "action": "move_cap", "turns": 3 }]
-  },
-  {
-    "id": "item_summon",
-    "type": "item",
-    "title": "请神符",
-    "desc": "把路上离自己最近的那位神请上身 —— 前后都算、好坏由不得你挑（请来的那位照做他上身那一刻该做的事）",
-    "cost_points": 50,
-    "effects": [{ "action": "summon_god" }]
-  },
-  {
-    "id": "item_banish",
-    "type": "item",
-    "title": "送神符",
-    "desc": "送走自己身上那位神（只能送自己的），身上带着的定时炸弹也一并送走",
-    "cost_points": 50,
-    "effects": [{ "action": "banish_god" }]
-  },
-  {
-    "id": "item_auction",
-    "type": "item",
-    "title": "拍卖卡",
-    "desc": "把别人手里的一块地强制上架：起拍是它此刻的身价（连上面的楼一起），全场轮流喊价而你在旁边看着 —— 谁拍下来，那笔钱归你",
-    "cost_points": 40,
-    "target": "land",
-    "effects": [{ "action": "auction" }]
-  },
-  {
-    "id": "item_tax",
-    "type": "item",
-    "title": "查税卡",
-    "desc": "指定一名对手，按他手上现金的 5% 征收所得税",
-    "cost_points": 30,
-    "target": "player",
-    "effects": [{ "action": "levy", "basis": "cash", "percent": 5 }]
-  },
-  {
-    "id": "item_split",
-    "type": "item",
-    "title": "均贫卡",
-    "desc": "指定一名对手，把你们两人手上的现金合在一起平分（奇数余数归出牌人；存款与股票不动）",
-    "cost_points": 200,
-    "target": "player",
-    "effects": [{ "action": "share_cash", "scope": "pair" }]
-  },
-  {
-    "id": "item_share",
-    "type": "item",
-    "title": "均富卡",
-    "desc": "不用指定目标：全场在场玩家把手上的现金合在一起平分（余数按行动顺序一人一元；存款与股票不动）",
-    "cost_points": 200,
-    "effects": [{ "action": "share_cash", "scope": "all" }]
-  },
-  {
-    "id": "item_shift",
-    "type": "item",
-    "title": "嫁祸卡",
-    "desc": "不能主动打出去：事件落到你头上那一刻才问你 —— 把那一次「坐牢／住院／出国」或那一笔超过 2000（随物价水涨）的过路费与罚款，转给你点名的另一个人。免不掉的事也转不出去（不可免者不可转），而同一件事最多转一次：接住的那个人不能再往下转，但他的免罪与免费照样吃",
-    "cost_points": 45,
-    "passive": "shift",
-    "effects": []
   }
 ]

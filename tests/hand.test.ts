@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../src/core/ecs/app';
 import type { MessageType } from '../src/core/ecs/messages';
 import type { Entity, World } from '../src/core/ecs/world';
+import { ActiveBoard } from '../src/core/game/active';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
+import { Owner } from '../src/core/game/land';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet } from '../src/core/game/cards';
 import { Auction } from '../src/core/game/auction';
@@ -121,6 +123,12 @@ function handOf(g: Game, p: Entity): Hand {
 
 function cashOf(g: Game, p: Entity): number {
   return g.app.world.res(Ledger).balance(p);
+}
+
+/** 把某人摆到绑定某块地的格子上（脚下地块类卡片读它）。 */
+function standOn(g: Game, p: Entity, land: number): void {
+  const tile = g.board.tilesBoundToLand(land)[0]!;
+  g.app.world.get(p, TokenPosition)!.tile = tile;
 }
 
 describe('手牌容器', () => {
@@ -259,7 +267,7 @@ describe('真效果', () => {
     expect(w.get(p1, MoveCap)!.turnsLeft).toBe(5);
   });
 
-  it('查税卡：指定对手按手上现金的 5% 缴所得税，卡被扣下', () => {
+  it('查税卡：指定对手按手上现金的 20% 缴所得税，卡被扣下', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
@@ -269,12 +277,12 @@ describe('真效果', () => {
     expect(handOf(g, p0).holds('item_tax')).toBe(true);
 
     play(g, p0, 'item_tax', { kind: 'Player', player: p1 });
-    expect(cashOf(g, p1)).toBe(9_500);
+    expect(cashOf(g, p1)).toBe(8_000);
     expect(cashOf(g, p0)).toBe(10_000);
     expect(handOf(g, p0).holds('item_tax')).toBe(false);
   });
 
-  it('均贫卡：与指定对手平分手上现金，余数归出牌人，存款不动', () => {
+  it('均贫卡：与指定对手平分手上现金，余数消失，存款不动', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
@@ -284,65 +292,81 @@ describe('真效果', () => {
     expect(cashOf(g, p0)).toBe(10_000);
     expect(handOf(g, p0).holds('item_split')).toBe(true);
 
-    ledger.credit(p1, 5_001); // 10000 + 5001 = 15001，总和 25001
+    ledger.credit(p1, 5_001); // 10000 + 5001 = 15001，总和 25001 → 每人 12500
     const before0 = ledger.bankOf(p0).deposit;
     const before1 = ledger.bankOf(p1).deposit;
     play(g, p0, 'item_split', { kind: 'Player', player: p1 });
 
-    expect(cashOf(g, p0)).toBe(12_501);
+    expect(cashOf(g, p0)).toBe(12_500);
     expect(cashOf(g, p1)).toBe(12_500);
     expect(ledger.bankOf(p0).deposit).toBe(before0);
     expect(ledger.bankOf(p1).deposit).toBe(before1);
     expect(handOf(g, p0).holds('item_split')).toBe(false);
   });
 
-  it('均富卡：不用指定目标，全场平分手上现金，余数按行动顺序', () => {
+  it('均富卡：不用指定目标，全场平分手上现金，余数消失', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
     const ledger = w.res(Ledger);
     gainCard(w, p0, 'item_share');
-    ledger.tryDebit(p0, 6_001); // p0 3999、p1 10000，总和 13999
+    ledger.tryDebit(p0, 6_001); // p0 3999、p1 10000，总和 13999 → 每人 6999
 
     const before0 = ledger.bankOf(p0).deposit;
     const before1 = ledger.bankOf(p1).deposit;
     play(g, p0, 'item_share', null);
 
-    expect(cashOf(g, p0)).toBe(7_000);
+    expect(cashOf(g, p0)).toBe(6_999);
     expect(cashOf(g, p1)).toBe(6_999);
     expect(ledger.bankOf(p0).deposit).toBe(before0);
     expect(ledger.bankOf(p1).deposit).toBe(before1);
     expect(handOf(g, p0).holds('item_share')).toBe(false);
   });
 
-  it('购地卡：不必走到那一格，按市价买下无主地', () => {
-    const g = makeGame();
-    const w = g.app.world;
-    const { p0 } = atWaitRoll(g);
-    gainCard(w, p0, 'item_grab');
-
-    play(g, p0, 'item_grab', { kind: 'Land', land: 0 });
-
-    expect(w.res(Ledger).view(0)?.owner).toBe(w.res(Ledger).idOf(p0));
-    expect(cashOf(g, p0)).toBe(10_000 - 1_500);
-    expect(g.ev.of(Msg.LandBought)).toEqual([{ player: p0, land: 0, price: 1_500 }]);
-    expect(g.ev.of(Msg.CardPlayed).map((m) => [m.player, m.victim])).toEqual([[p0, p0]]);
-    expect(handOf(g, p0).holds('item_grab')).toBe(false);
-  });
-
-  it('购地卡挑一块已经有主的地：办不成，卡留在手里、钱不动', () => {
+  it('购地卡：买下脚下那块他人地，钱进原地主存款', () => {
     const g = makeGame();
     const w = g.app.world;
     const { p0, p1 } = atWaitRoll(g);
-    expect(w.res(Ledger).buy(p1, 0)).toBe(1_500);
+    const ledger = w.res(Ledger);
+    expect(ledger.buy(p1, 0)).toBe(1_500);
+    standOn(g, p0, 0);
     gainCard(w, p0, 'item_grab');
+    const sellerDeposit = ledger.bankOf(p1).deposit;
 
-    play(g, p0, 'item_grab', { kind: 'Land', land: 0 });
+    play(g, p0, 'item_grab', null);
 
-    expect(playDeny(w, p0, 'item_grab', { kind: 'Land', land: 0 })).toBe('BadAim');
+    expect(ledger.view(0)?.owner).toBe(ledger.idOf(p0));
+    expect(cashOf(g, p0)).toBe(10_000 - 1_500);
+    expect(cashOf(g, p1)).toBe(8_500);
+    expect(ledger.bankOf(p1).deposit).toBe(sellerDeposit + 1_500);
+    expect(g.ev.of(Msg.LandBought)).toEqual([{ player: p0, land: 0, price: 1_500 }]);
+    expect(g.ev.of(Msg.CardPlayed).map((m) => [m.player, m.victim])).toEqual([[p0, p1]]);
+    expect(handOf(g, p0).holds('item_grab')).toBe(false);
+  });
+
+  it('购地卡不合法：无主地没有地主可买、自己的地不买、不在脚下的地不行', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const { p0, p1 } = atWaitRoll(g);
+    const ledger = w.res(Ledger);
+    standOn(g, p0, 0);
+    gainCard(w, p0, 'item_grab');
+    step(g);
+
+    // 无主地：找不到承受的地主 → NoVictim，卡留在手里
+    expect(playDeny(w, p0, 'item_grab', null)).toBe('NoVictim');
+    play(g, p0, 'item_grab', null);
+    expect(handOf(g, p0).holds('item_grab')).toBe(true);
+
+    // 自己的地：BadAim
+    w.get(w.res(ActiveBoard).lands.get(0)!, Owner)!.id = ledger.idOf(p0)!;
+    expect(playDeny(w, p0, 'item_grab', null)).toBe('BadAim');
+
+    // 指定另一块地而不是脚下：BadAim
+    expect(playDeny(w, p0, 'item_grab', { kind: 'Land', land: 1 })).toBe('BadAim');
     expect(handOf(g, p0).holds('item_grab')).toBe(true);
     expect(cashOf(g, p0)).toBe(10_000);
-    expect(g.ev.of(Msg.LandBought)).toEqual([]);
+    expect(cashOf(g, p1)).toBe(10_000);
   });
 });
 
@@ -366,10 +390,11 @@ describe('两张「打不出去」的卡', () => {
     const { p0, p1 } = atWaitRoll(g);
     step(g); // 让 TurnStart → WaitRoll 的切换落地（`play` 是自己再推一帧）
     expect(w.res(Ledger).buy(p1, 0)).toBe(1_500);
+    standOn(g, p0, 0);
     gainCard(w, p0, 'item_auction');
 
-    expect(playDeny(w, p0, 'item_auction', { kind: 'Land', land: 0 })).toBeUndefined();
-    play(g, p0, 'item_auction', { kind: 'Land', land: 0 });
+    expect(playDeny(w, p0, 'item_auction', null)).toBeUndefined();
+    play(g, p0, 'item_auction', null);
 
     expect(handOf(g, p0).holds('item_auction')).toBe(false);
     expect(w.res(Auction).lot?.land).toBe(0);

@@ -1,7 +1,9 @@
 /** 地块组件（land.rs）：归属、等级、抵押与设施。 */
 import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
 import type { BoardDef, BuildingKind } from './board';
 import type { LandArea } from './cards';
+import { TokenPosition } from './player';
 
 export class LandTag {
   constructor(readonly id: number) {}
@@ -16,6 +18,14 @@ export class BuildingLevel {
   constructor(public level: number) {}
 }
 
+/**
+ * 小地块的建筑类型（原版 `+0x18`）：0 = 可升到 5 级的普通房屋，1 = 只有 1 级的连锁店。
+ * 设施地的类型由 `Facility.kind` 表示，不读这一格。
+ */
+export class PlotKind {
+  constructor(public kind: number = 0) {}
+}
+
 /** 抵押本金（0 = 没押）。 */
 export class Mortgaged {
   constructor(public proceeds: number = 0) {}
@@ -26,7 +36,7 @@ export class Mortgaged {
 }
 
 export class Facility {
-  constructor(readonly kind: BuildingKind) {}
+  constructor(public kind: BuildingKind) {}
 }
 
 /** 收过几次租金（审计用）。 */
@@ -90,7 +100,15 @@ export function landsAroundTile(def: BoardDef, tile: number, span: number): numb
   return out;
 }
 
-export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {  const lands = new Map<number, Entity>();
+/** 玩家此刻脚下那一格绑定的地块号；没站在地块上 → `undefined`。 */
+export function footLandOf(w: World, player: Entity): number | undefined {
+  const tile = w.get(player, TokenPosition)?.tile;
+  if (tile === undefined) return undefined;
+  return w.res(ActiveBoard).def.landForTile(tile)?.id;
+}
+
+export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {
+  const lands = new Map<number, Entity>();
   for (const l of board.lands) {
     const comps: object[] = [
       new LandTag(l.id),
@@ -100,6 +118,7 @@ export function spawnLands(world: World, board: BoardDef): Map<number, Entity> {
       new RentLedger(),
     ];
     if (l.buildingKind) comps.push(new Facility(l.buildingKind));
+    else comps.push(new PlotKind(0));
     lands.set(l.id, world.spawn(...comps));
   }
   return lands;

@@ -103,6 +103,71 @@ export interface CardShareCash {
   scope: 'pair' | 'all';
 }
 
+/** 换地卡（ID4）：交换脚下地块与另一块同类地的地主，建筑留原地。 */
+export interface CardExchangeLand {
+  action: 'exchange_land';
+}
+
+/** 换屋卡（ID5）：交换两块同类地的建筑类型与等级，地主不变。 */
+export interface CardExchangeBuilding {
+  action: 'exchange_building';
+}
+
+/** 改建卡（ID7）：改脚下地块的建筑类型（小地块 0↔1，设施换一类）。 */
+export interface CardRebuild {
+  action: 'rebuild';
+}
+
+/** 天使卡（ID9）：小地块整段升级，设施只升目标一块。 */
+export interface CardAngel {
+  action: 'angel';
+}
+
+/** 恶魔卡（ID10）：小地块整段夷平，设施只拆目标一块，地主保留。 */
+export interface CardDemon {
+  action: 'demon';
+}
+
+/** 怪兽卡（ID11）：单块他人有建筑的地夷平，地主保留。 */
+export interface CardMonster {
+  action: 'monster';
+}
+
+/** 拆除卡（ID12）：他人有建筑的地降一级；或拆掉路面道具／身上的定时炸弹。 */
+export interface CardDemolish {
+  action: 'demolish';
+}
+
+/** 抢夺卡（ID13）：从另一名玩家手里抢一张卡或一个道具。 */
+export interface CardSteal {
+  action: 'steal';
+}
+
+/** 冬眠卡（ID15）：除自己外在场且未被关着的玩家冬眠 `turns` 回合。 */
+export interface CardHibernate {
+  action: 'hibernate';
+  turns: number;
+}
+
+/** 梦游卡（ID16）：目标梦游 `turns` 回合（过免罪/嫁祸门，可触发复仇）。 */
+export interface CardSleepwalk {
+  action: 'sleepwalk';
+  turns: number;
+}
+
+/** 红卡/黑卡（ID24/25）：指定股票强制涨停/跌停 `days` 天并立即生效。 */
+export interface CardStockLimit {
+  action: 'stock_limit';
+  direction: 'up' | 'down';
+  days: number;
+}
+
+/** 同盟卡（ID29）：双方互设同盟 `turns` 回合（互免过路费）。 */
+export interface CardAlly {
+  action: 'ally';
+  turns: number;
+}
+
 /** 穷尽表：新增一条动词必须在这里表态（解析、校验、出牌三处都会红）。 */
 export type CardEffect =
   | CardAddCash
@@ -121,13 +186,41 @@ export type CardEffect =
   | CardSuspend
   | CardBankReject
   | CardDamage
-  | CardShareCash;
+  | CardShareCash
+  | CardExchangeLand
+  | CardExchangeBuilding
+  | CardRebuild
+  | CardAngel
+  | CardDemon
+  | CardMonster
+  | CardDemolish
+  | CardSteal
+  | CardHibernate
+  | CardSleepwalk
+  | CardStockLimit
+  | CardAlly;
 
-/** 卡上的效果打在谁头上：`self` 是不带目标的卡。 */
-export type CardTarget = 'self' | 'player' | 'anybody' | 'land' | 'unowned_land';
+/**
+ * 卡上的效果打在谁头上：
+ * `self` 无目标；`player` 另一名正式玩家；`anybody` 任意玩家（含自己）；
+ * `land` 任意地块；`foot_land` 脚下地块；`foot_pair` 与脚下同类的另一块地；
+ * `monster`/`demolish` 非自己且有建筑的地（拆除还认路面道具）；`steal` 另一名玩家并点选卡/道具；
+ * `stock` 一支股票。
+ */
+export type CardTarget =
+  | 'self'
+  | 'player'
+  | 'anybody'
+  | 'land'
+  | 'foot_land'
+  | 'foot_pair'
+  | 'monster'
+  | 'demolish'
+  | 'steal'
+  | 'stock';
 
 /** 被动卡没有「打出去」这个动作，只在事件落到头上那一刻被问起。 */
-export type CardPassive = 'forgive' | 'free_pass' | 'shift';
+export type CardPassive = 'forgive' | 'free_pass' | 'shift' | 'revenge';
 
 export interface CardDef {
   id: string;
@@ -161,6 +254,7 @@ interface RawEffect {
   what?: string;
   depth?: unknown;
   scope?: string;
+  direction?: string;
 }
 
 interface RawCardDef {
@@ -185,7 +279,12 @@ function targetOf(raw: string | undefined): CardTarget {
     case 'player':
     case 'anybody':
     case 'land':
-    case 'unowned_land':
+    case 'foot_land':
+    case 'foot_pair':
+    case 'monster':
+    case 'demolish':
+    case 'steal':
+    case 'stock':
       return raw;
     default:
       throw new Error(`卡面 target 不认识：${String(raw)}`);
@@ -199,6 +298,7 @@ function passiveOf(raw: string | undefined): CardPassive | null {
     case 'forgive':
     case 'free_pass':
     case 'shift':
+    case 'revenge':
       return raw;
     default:
       throw new Error(`卡面 passive 不认识：${String(raw)}`);
@@ -312,6 +412,33 @@ function effectOfRaw(raw: RawEffect): CardEffect {
         throw new Error(`卡面 share_cash 的 scope 不认识：${String(raw.scope)}`);
       }
       return { action: 'share_cash', scope: raw.scope };
+    case 'exchange_land':
+      return { action: 'exchange_land' };
+    case 'exchange_building':
+      return { action: 'exchange_building' };
+    case 'rebuild':
+      return { action: 'rebuild' };
+    case 'angel':
+      return { action: 'angel' };
+    case 'demon':
+      return { action: 'demon' };
+    case 'monster':
+      return { action: 'monster' };
+    case 'demolish':
+      return { action: 'demolish' };
+    case 'steal':
+      return { action: 'steal' };
+    case 'hibernate':
+      return { action: 'hibernate', turns: raw.turns ?? 5 };
+    case 'sleepwalk':
+      return { action: 'sleepwalk', turns: raw.turns ?? 5 };
+    case 'stock_limit':
+      if (raw.direction !== 'up' && raw.direction !== 'down') {
+        throw new Error(`卡面 stock_limit 的 direction 不认识：${String(raw.direction)}`);
+      }
+      return { action: 'stock_limit', direction: raw.direction, days: raw.days ?? 3 };
+    case 'ally':
+      return { action: 'ally', turns: raw.turns ?? 7 };
     default:
       throw new Error(`卡面动作不认识：${String(raw.action)}`);
   }
@@ -380,9 +507,56 @@ export class CardSet {
             if (c.target !== 'land') errs.push(`卡 ${c.id} 的 land_status 要求 target=land`);
             break;
           case 'buy_land':
-            if (c.target !== 'unowned_land') {
-              errs.push(`卡 ${c.id} 的 buy_land 要求 target=unowned_land`);
+            if (c.target !== 'foot_land') {
+              errs.push(`卡 ${c.id} 的 buy_land 要求 target=foot_land`);
             }
+            break;
+          case 'exchange_land':
+          case 'exchange_building':
+            if (c.target !== 'foot_pair') {
+              errs.push(`卡 ${c.id} 的 ${e.action} 要求 target=foot_pair`);
+            }
+            break;
+          case 'rebuild':
+            if (c.target !== 'foot_land') {
+              errs.push(`卡 ${c.id} 的 rebuild 要求 target=foot_land`);
+            }
+            break;
+          case 'angel':
+          case 'demon':
+            if (c.target !== 'land') {
+              errs.push(`卡 ${c.id} 的 ${e.action} 要求 target=land`);
+            }
+            break;
+          case 'monster':
+            if (c.target !== 'monster') {
+              errs.push(`卡 ${c.id} 的 monster 要求 target=monster`);
+            }
+            break;
+          case 'demolish':
+            if (c.target !== 'demolish') {
+              errs.push(`卡 ${c.id} 的 demolish 要求 target=demolish`);
+            }
+            break;
+          case 'steal':
+            if (c.target !== 'steal') {
+              errs.push(`卡 ${c.id} 的 steal 要求 target=steal`);
+            }
+            break;
+          case 'hibernate':
+          case 'sleepwalk':
+          case 'ally':
+            if (!(e.turns > 0)) errs.push(`卡 ${c.id} 的天数应为正数：${e.turns}`);
+            if (e.action === 'sleepwalk' || e.action === 'ally') {
+              if (c.target !== 'player') errs.push(`卡 ${c.id} 的 ${e.action} 要求 target=player`);
+            }
+            if (e.action === 'hibernate' && c.target !== 'self') {
+              errs.push(`卡 ${c.id} 的 hibernate 要求 target=self`);
+            }
+            break;
+          case 'stock_limit':
+            if (!(e.days > 0)) errs.push(`卡 ${c.id} 的强制涨跌停天数应为正数：${e.days}`);
+            if (c.target !== 'stock') errs.push(`卡 ${c.id} 的 stock_limit 要求 target=stock`);
             break;
           case 'levy':
             if (!(e.percent >= 1 && e.percent <= 100)) {

@@ -558,7 +558,7 @@ describe('证券交易', () => {
 });
 
 describe('均贫与均富', () => {
-  it('均贫：两人现金合并平分，余数归发起人，存款不动', () => {
+  it('均贫：两人现金合并平分，余数消失，存款不动', () => {
     const g = makeGame();
     const w = g.app.world;
     const [p0, p1] = g.players as [Entity, Entity];
@@ -570,13 +570,13 @@ describe('均贫与均富', () => {
 
     ledger.shareCashPair(p0, p1);
 
-    expect(ledger.balance(p0)).toBe(12_501);
+    expect(ledger.balance(p0)).toBe(12_500);
     expect(ledger.balance(p1)).toBe(12_500);
     expect(ledger.bankOf(p0).deposit).toBe(before0);
     expect(ledger.bankOf(p1).deposit).toBe(before1);
   });
 
-  it('均富：全场现金平分，余数按名单序一人一元，总额守恒', () => {
+  it('均富：全场现金平分，余数消失', () => {
     const g = makeGame();
     const w = g.app.world;
     const [p0, p1] = g.players as [Entity, Entity];
@@ -587,7 +587,7 @@ describe('均贫与均富', () => {
 
     ledger.shareCashAll([p0, p1, extra]);
 
-    expect([ledger.balance(p0), ledger.balance(p1), ledger.balance(extra)]).toEqual([1_002, 1_001, 1_001]);
+    expect([ledger.balance(p0), ledger.balance(p1), ledger.balance(extra)]).toEqual([1_001, 1_001, 1_001]);
     expect(ledger.bankOf(p0).deposit).toBe(10_000);
     expect(ledger.bankOf(p1).deposit).toBe(10_000);
   });

@@ -15,12 +15,25 @@ import { Auction, type Gavel } from './auction';
 import { briefOf, CardSet, ItemCards, type CardBrief, type CardEffect, type CardPassive } from './cards';
 import { Charge, Corrections, scale, stage, type ChargeKind } from './charge';
 import { recordCompanyEntry } from './company_ledger';
-import { Hand } from './hand';
-import { areaOfLands, RentLedger } from './land';
+import { gainCard, Hand } from './hand';
+import { Inventory } from './items';
+import { areaOfLands, footLandOf, RentLedger } from './land';
+import { forceStockLimit } from './market';
 import { Msg, type CardAim, type PassiveMove } from './msgs';
 import { PendingDecision } from './pending';
 import { phase, setPhase } from './phase';
-import { Detention, Heading, MoveCap, StaySentence, TokenPosition, type DetentionPlace } from './player';
+import {
+  Detention,
+  Heading,
+  Hibernation,
+  MoveCap,
+  Mount,
+  setAlly,
+  Sleepwalk,
+  StaySentence,
+  TokenPosition,
+  type DetentionPlace,
+} from './player';
 import type { NewsDef } from './news';
 import { GameRules } from './rules';
 import { GameSession } from './session';
@@ -29,7 +42,7 @@ import { setLandStatus } from './status';
 import type { LandStatus } from './economy';
 import { detain } from './afflict';
 import { attach, banishable, detach, doomDays, heldGod, nearestGod, resistingGod } from './gods';
-import { carriedBomb } from './occupancy';
+import { carriedBomb, occupancyOnTile } from './occupancy';
 import { Rng } from '../rng';
 import { Decks } from './deck';
 import { MAGIC_DAYS, MAGIC_SPELL_LABEL, castStep, finishWitch, stepsOf, type MagicSpell } from './magic';
@@ -96,6 +109,7 @@ export const PASSIVE_CARD_LABEL: Record<CardPassive, string> = {
   forgive: '免罪卡',
   free_pass: '免费卡',
   shift: '嫁祸卡',
+  revenge: '复仇卡',
 };
 
 /**
@@ -232,7 +246,7 @@ export type Step =
 
 /** 门上正挂着的那一件：一件事、一笔账，或一道落到头上的法术（日式「事」）。 */
 export type Affair =
-  | { kind: 'Event'; row: PassiveEvent; victim: Entity; place: DetentionPlace; turns: number }
+  | { kind: 'Event'; row: PassiveEvent; victim: Entity; place: DetentionPlace | null; turns: number }
   | { kind: 'Bill'; charge: Charge }
   /**
    * 女巫的坐牢/住院/停留/转向：它们照旧过门（免罪卡挡坐牢/住院、嫁祸可转），
@@ -448,6 +462,12 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
           return { kind: 'Bill', charge: new Charge({ kind: 'Bonus' }, null, victim, e.amount) };
         case 'detain':
           return { kind: 'Event', row: tripOf(e.place), victim, place: e.place, turns: e.turns };
+        case 'sleepwalk': {
+          // 目标正在冬眠 → 这一张什么也不做（卡照样消耗）
+          const hib = w.get(victim, Hibernation);
+          if (hib && hib.active()) return null;
+          return { kind: 'Event', row: 'Sleepwalk', victim, place: null, turns: e.turns };
+        }
         case 'levy': {
           // 基数从世界里**现读**（现金或名下地价），再乘百分比；税额不随物价二次缩放
           const basis =
@@ -468,6 +488,17 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
         case 'summon_god':
         case 'banish_god':
         case 'share_cash':
+        case 'exchange_land':
+        case 'exchange_building':
+        case 'rebuild':
+        case 'angel':
+        case 'demon':
+        case 'monster':
+        case 'demolish':
+        case 'steal':
+        case 'hibernate':
+        case 'stock_limit':
+        case 'ally':
           return null;
         default: {
           const never: never = e;
@@ -503,7 +534,7 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
     case 'Bill':
       return { kind: 'Bill', charge: step.charge };
     case 'Trip':
-      return { kind: 'Event', row: step.row, victim, place: step.place, turns: step.turns };
+      return { kind: 'Event', row: step.row, victim, place: step.place, turns: step.turns }; // place 非空
     default: {
       const never: never = step;
       throw new Error(`unknown step ${String(never)}`);
@@ -557,6 +588,42 @@ export function applyGroundEffect(
   }
 }
 
+/** 出牌人：卡面效果的主动方是开槌人（命运/新闻没有开槌人，才退回承受者）。 */
+function actorOf(job: Job): Entity {
+  return job.gavel.kind === 'Card' ? job.gavel.founder : job.victim;
+}
+
+/** 梦游中的人被收回交通工具（机车/汽车 → 步行）。 */
+function takeVehicle(w: World, player: Entity): void {
+  const mount = w.get(player, Mount);
+  if (!mount || mount.value === 'Foot') return;
+  mount.value = 'Foot';
+  w.send(Msg.MountChanged, { player, mount: 'Foot' });
+}
+
+/** 给某人安上梦游：承受者就是使用者时少算一天（原版 4 / 5 的口径）。 */
+function applySleepwalk(w: World, bearer: Entity, baseTurns: number, caster?: Entity): void {
+  const turns = caster !== undefined && bearer === caster ? Math.max(1, baseTurns - 1) : baseTurns;
+  const days = doomDays(heldGod(w, bearer), turns);
+  w.set(bearer, new Sleepwalk(days));
+  takeVehicle(w, bearer);
+}
+
+/** 被陷害/梦游的原目标若手里有复仇卡且没被免罪/嫁祸挡掉，自动反打。 */
+function tryRevenge(w: World, job: Job, attacked: Entity, row: PassiveEvent): boolean {
+  if (job.shifted) return false;
+  if (job.gavel.kind !== 'Card') return false;
+  const founder = job.gavel.founder;
+  if (founder === attacked) return false;
+  if (attacked !== job.victim) return false;
+  const id = holdsPassive(w, attacked, 'revenge');
+  if (id === undefined) return false;
+  const brief = spendPassive(w, attacked, id);
+  if (!brief) return false;
+  w.send(Msg.PassiveUsed, { player: attacked, card: brief, event: row, movedTo: null, saved: 0 });
+  return true;
+}
+
 /** 不用问人的那几步（地块、处境、置产）在这里直接落到世界上。 */
 function applyOne(w: World, effect: CardEffect, job: Job): void {
   const ledger = w.res(Ledger);
@@ -592,10 +659,13 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       return;
     }
     case 'buy_land': {
-      if (job.aim?.kind !== 'Land') return;
-      const price = ledger.buy(job.victim, job.aim.land);
+      const actor = actorOf(job);
+      const land = job.aim?.kind === 'Land' ? job.aim.land : footLandOf(w, actor);
+      if (land === undefined) return;
+      const price = ledger.buyFrom(actor, land);
       if (price === undefined) return;
-      w.send(Msg.LandBought, { player: job.victim, land: job.aim.land, price });
+      job.effected = true;
+      w.send(Msg.LandBought, { player: actor, land, price });
       return;
     }
     case 'land_status': {
@@ -671,11 +741,122 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       if (bomb !== undefined) w.cmd.despawn(bomb);
       return;
     }
-    case 'auction':
-      if (job.aim?.kind !== 'Land') return;
+    case 'auction': {
+      const actor = actorOf(job);
+      const land = job.aim?.kind === 'Land' ? job.aim.land : footLandOf(w, actor);
+      if (land === undefined) return;
       // 只许愿，不建场：起拍价、名单与次序都由拍卖台在它自己的那一帧算（同一处实现）。
-      applyGroundEffect(w, effect, job.aim.land, job.gavel);
+      applyGroundEffect(w, effect, land, job.gavel);
       return;
+    }
+    case 'exchange_land':
+    case 'exchange_building': {
+      if (job.aim?.kind !== 'Land') return;
+      const actor = actorOf(job);
+      const foot = footLandOf(w, actor);
+      if (foot === undefined || foot === job.aim.land) return;
+      const done =
+        effect.action === 'exchange_land'
+          ? ledger.exchangeOwners(foot, job.aim.land)
+          : ledger.exchangeBuildings(foot, job.aim.land);
+      if (done) job.effected = true;
+      return;
+    }
+    case 'rebuild': {
+      const actor = actorOf(job);
+      const foot = job.aim?.kind === 'Land' ? job.aim.land : footLandOf(w, actor);
+      if (foot === undefined) return;
+      const building = job.aim?.kind === 'Land' ? job.aim.building : undefined;
+      if (ledger.rebuild(foot, building)) job.effected = true;
+      return;
+    }
+    case 'angel': {
+      if (job.aim?.kind !== 'Land') return;
+      if (ledger.angel(job.aim.land, job.aim.building)) job.effected = true;
+      return;
+    }
+    case 'demon': {
+      if (job.aim?.kind !== 'Land') return;
+      if (ledger.demon(job.aim.land)) job.effected = true;
+      return;
+    }
+    case 'monster': {
+      if (job.aim?.kind !== 'Land') return;
+      if (ledger.monster(job.aim.land)) job.effected = true;
+      return;
+    }
+    case 'demolish': {
+      if (job.aim === null) return;
+      if (job.aim.kind === 'Land') {
+        if (ledger.demolish(job.aim.land)) job.effected = true;
+        return;
+      }
+      if (job.aim.kind === 'Tile') {
+        const found = occupancyOnTile(w, job.aim.tile);
+        if (!found) return;
+        const kind = found[1].kind;
+        if (kind !== 'Roadblock' && kind !== 'Mine' && kind !== 'TimeBomb') return;
+        w.cmd.despawn(found[0]);
+        job.effected = true;
+        return;
+      }
+      if (job.aim.kind === 'Bomb') {
+        const bomb = carriedBomb(w, job.aim.player);
+        if (bomb === undefined) return;
+        w.cmd.despawn(bomb);
+        job.effected = true;
+        return;
+      }
+      return;
+    }
+    case 'steal': {
+      if (job.aim?.kind !== 'Player' || !job.aim.steal) return;
+      const actor = actorOf(job);
+      const target = job.aim.player;
+      const pick = job.aim.steal;
+      if ('card' in pick) {
+        const targetHand = w.get(target, Hand);
+        if (!targetHand || !targetHand.spend(pick.card)) return;
+        gainCard(w, actor, pick.card);
+      } else {
+        const targetInv = w.get(target, Inventory);
+        const actorInv = w.get(actor, Inventory);
+        if (!targetInv || !actorInv || !targetInv.spend(pick.item, 1)) return;
+        actorInv.gain(pick.item, 1);
+      }
+      job.landedOn = target;
+      job.effected = true;
+      return;
+    }
+    case 'hibernate': {
+      const actor = actorOf(job);
+      for (const [player] of ledger.solvent()) {
+        if (player === actor) continue;
+        if (w.has(player, Detention)) continue;
+        w.remove(player, Sleepwalk);
+        w.set(player, new Hibernation(effect.turns));
+        job.effected = true;
+      }
+      return;
+    }
+    case 'sleepwalk':
+      // 梦游在 `affairOf` 里已经截成「事」过门，走不到这里
+      return;
+    case 'stock_limit': {
+      if (job.aim?.kind !== 'Stock') return;
+      const side = effect.direction === 'up' ? 'Up' : 'Down';
+      if (forceStockLimit(w, job.aim.stock, side, effect.days)) job.effected = true;
+      return;
+    }
+    case 'ally': {
+      const actor = actorOf(job);
+      const target = job.aim?.kind === 'Player' ? job.aim.player : job.victim;
+      if (target === actor) return;
+      setAlly(w, actor, target, effect.turns);
+      job.landedOn = target;
+      job.effected = true;
+      return;
+    }
     default: {
       const never: never = effect;
       throw new Error(`unknown card effect ${String(never)}`);
@@ -766,8 +947,27 @@ function landNow(w: World, job: Job): void {
     return;
   }
   if (aff.kind === 'Event') {
+    // 梦游：不进门后的拘留，改安梦游状态；原目标持复仇卡且未被嫁祸挡掉时反打使用者
+    if (aff.row === 'Sleepwalk') {
+      applySleepwalk(w, aff.victim, aff.turns, job.gavel.kind === 'Card' ? job.gavel.founder : undefined);
+      if (job.gavel.kind === 'Card' && tryRevenge(w, job, aff.victim, 'Sleepwalk')) {
+        applySleepwalk(w, job.gavel.founder, 5);
+      }
+      job.effected = true;
+      job.landedOn = aff.victim;
+      return;
+    }
+    if (aff.place === null) {
+      job.landedOn = aff.victim;
+      return;
+    }
     // 厄运天数过那位神那一格：拘留／停留／乌龟三处共用同一句乘法
     detain(w, aff.victim, aff.place, doomDays(heldGod(w, aff.victim), aff.turns));
+    if (aff.row === 'JailTrip' && aff.place === 'Jail') {
+      if (job.gavel.kind === 'Card' && tryRevenge(w, job, aff.victim, 'JailTrip')) {
+        detain(w, job.gavel.founder, 'Jail', 5);
+      }
+    }
     job.landedOn = aff.victim;
     return;
   }

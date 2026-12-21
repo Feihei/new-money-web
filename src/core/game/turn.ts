@@ -15,12 +15,16 @@ import { isThief, villainRotation } from './villain';
 import { TurnOrder } from './order';
 import { setPhase, TurnPhase, phase } from './phase';
 import {
+  Ally,
   BankBalance,
   Bankrupt,
   Detention,
+  endAlly,
+  Hibernation,
   Mount,
   MoveCap,
   PlayerTag,
+  Sleepwalk,
   StaySentence,
   TokenPosition,
   Walker,
@@ -100,6 +104,12 @@ export const beginTurnSystem: SysFn = (w) => {
   // 衰神每回合丢卡读的是**老完之后还在不在**：期满那一回合不再丢。
   const kept = agePossession(w, player);
   if (kept !== undefined) drainCards(w, player, kept);
+  // 同盟计数：每个自己的回合开始走一格；走到末日后的下一回合解除双方同盟
+  const ally = w.get(player, Ally);
+  if (ally) {
+    if (ally.value === -1) endAlly(w, player);
+    else ally.value = bankCounterTick(ally.value);
+  }
   const pos = w.get(player, TokenPosition);
   const held = w.get(player, Detention);
   if (held) {
@@ -122,6 +132,60 @@ export const beginTurnSystem: SysFn = (w) => {
     }
     w.remove(player, Detention);
     if (pos) w.send(Msg.DetentionLifted, { player, place: held.place, junction: pos.tile });
+  }
+  // 冬眠：本回合直接跳过（计数走格；末日那一回合仍算冬眠）
+  const hibernation = w.get(player, Hibernation);
+  if (hibernation) {
+    if (hibernation.value === -1) {
+      w.remove(player, Hibernation);
+    } else {
+      hibernation.value = bankCounterTick(hibernation.value);
+      if (hibernation.active()) {
+        w.send(Msg.TurnStarted, { player });
+        setPhase(w, 'TurnEnd');
+        return;
+      }
+    }
+  }
+  // 梦游：自动掷一颗骰子移动（不能主动掷骰、不能出牌；不能买地加盖在 landing 里挡）
+  const sleepwalk = w.get(player, Sleepwalk);
+  if (sleepwalk) {
+    if (sleepwalk.value === -1) {
+      w.remove(player, Sleepwalk);
+    } else {
+      sleepwalk.value = bankCounterTick(sleepwalk.value);
+      if (sleepwalk.active()) {
+        const st = rollStateOf(w, player);
+        if (st) {
+          w.send(Msg.TurnStarted, { player });
+          const faces = [w.res(Rng).rollDie(), 0, 0];
+          const rolled = faces[0]!;
+          const cap = w.get(player, MoveCap);
+          const plan = planWalk(
+            w.res(ActiveBoard).def,
+            st.pos.tile,
+            st.heading.value,
+            rolled,
+            cap?.turnsLeft,
+            isThief(w, player) ? undefined : roadblockTiles(w),
+          );
+          w.res(LastRoll).value = { player, steps: plan.rolled };
+          applyPlan(
+            w,
+            { pos: st.pos, queue: st.queue, from: st.pos.tile },
+            plan,
+            { player, dice: 1, faces, tumble: false },
+          );
+          if (cap) {
+            const left = plan.capLeft ?? 0;
+            if (left === 0) w.remove(player, MoveCap);
+            else cap.turnsLeft = left;
+            w.send(Msg.MoveCapped, { player, rolled: plan.rolled, moved: plan.moved, turnsLeft: left });
+          }
+          return;
+        }
+      }
+    }
   }
   w.send(Msg.TurnStarted, { player });
   setPhase(w, 'WaitRoll');

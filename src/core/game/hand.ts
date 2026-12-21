@@ -8,9 +8,15 @@
  */
 import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
+import { ActiveBoard } from './active';
 import { briefOf, type CardDef, ItemCards } from './cards';
 import { canOpen } from './auction';
+import { FACILITY_MAX_LEVEL } from './board';
 import { banishable, heldGod, nearestGod } from './gods';
+import { Inventory } from './items';
+import { footLandOf } from './land';
+import { stockEntityOf } from './market';
+import { carriedBomb, occupancyOnTile } from './occupancy';
 import { PendingDecision } from './pending';
 import { Msg, type CardAim } from './msgs';
 import { TurnOrder } from './order';
@@ -117,6 +123,18 @@ const SUPPORTED = new Set<CardDef['effects'][number]['action']>([
   'levy',
   'share_cash',
   'bank_reject',
+  'exchange_land',
+  'exchange_building',
+  'rebuild',
+  'angel',
+  'demon',
+  'monster',
+  'demolish',
+  'steal',
+  'hibernate',
+  'sleepwalk',
+  'stock_limit',
+  'ally',
 ]);
 
 /** 面板与规则层同读这一句：这张卡的每条效果都接上了吗。 */
@@ -124,31 +142,81 @@ export function effectsSupported(def: CardDef): boolean {
   return def.effects.every((e) => SUPPORTED.has(e.action));
 }
 
+/** 一个合法玩家目标：存在、未破产，`other` 时还要求不是出牌人。 */
+function alivePlayer(ledger: Ledger, target: Entity | undefined, player: Entity, allowSelf: boolean): boolean {
+  if (target === undefined) return false;
+  if (!allowSelf && target === player) return false;
+  return ledger.idOf(target) !== undefined && !ledger.isBankrupt(target);
+}
+
+/** 两块地是不是同类（小地块对小地块、设施对设施）。 */
+function sameCategory(w: World, a: number, b: number): boolean {
+  const def = w.res(ActiveBoard).def;
+  const ca = def.land(a)?.landType === 'commercial';
+  const cb = def.land(b)?.landType === 'commercial';
+  return ca === cb;
+}
+
 /**
- * 目标合不合法。十五格全表、不留 `_`：新增一种 target 必须当场决定它和每种目标怎么配。
+ * 目标合不合法。全表、不留 `_`：新增一种 target 必须当场决定它和每种目标怎么配。
  * `aimIsLegal` 同时喂面板与规则层 —— 两边各写一份判据迟早会分叉。
  */
-export function aimIsLegal(ledger: Ledger, def: CardDef, aim: CardAim, player: Entity): boolean {
+export function aimIsLegal(w: World, def: CardDef, aim: CardAim, player: Entity): boolean {
+  const ledger = w.res(Ledger);
+  const pid = ledger.idOf(player);
   switch (def.target) {
     case 'self':
       return aim === null;
     case 'player':
-      return (
-        aim?.kind === 'Player' &&
-        aim.player !== player &&
-        ledger.idOf(aim.player) !== undefined &&
-        !ledger.isBankrupt(aim.player)
-      );
+      return aim?.kind === 'Player' && alivePlayer(ledger, aim.player, player, false);
     case 'anybody':
-      return (
-        aim?.kind === 'Player' &&
-        ledger.idOf(aim.player) !== undefined &&
-        !ledger.isBankrupt(aim.player)
-      );
+      return aim?.kind === 'Player' && alivePlayer(ledger, aim.player, player, true);
     case 'land':
-      return aim?.kind === 'Land' && ledger.ownerOf(aim.land) !== undefined;
-    case 'unowned_land':
-      return aim?.kind === 'Land' && ledger.buyPrice(player, aim.land) !== undefined;
+      return aim?.kind === 'Land' && ledger.view(aim.land) !== undefined;
+    case 'foot_land': {
+      const foot = footLandOf(w, player);
+      if (foot === undefined || ledger.view(foot) === undefined) return false;
+      if (aim === null) return true;
+      return aim.kind === 'Land' && aim.land === foot;
+    }
+    case 'foot_pair': {
+      if (aim?.kind !== 'Land') return false;
+      const foot = footLandOf(w, player);
+      if (foot === undefined || ledger.view(foot) === undefined) return false;
+      if (aim.land === foot || ledger.view(aim.land) === undefined) return false;
+      return sameCategory(w, foot, aim.land);
+    }
+    case 'monster': {
+      if (aim?.kind !== 'Land') return false;
+      const view = ledger.view(aim.land);
+      if (!view || !ledger.hasBuilding(aim.land)) return false;
+      return view.owner !== pid;
+    }
+    case 'demolish': {
+      if (aim === null) return false;
+      if (aim.kind === 'Land') {
+        const view = ledger.view(aim.land);
+        if (!view || !ledger.hasBuilding(aim.land)) return false;
+        return view.owner !== pid;
+      }
+      if (aim.kind === 'Tile') {
+        const found = occupancyOnTile(w, aim.tile);
+        if (!found) return false;
+        const kind = found[1].kind;
+        return kind === 'Roadblock' || kind === 'Mine' || kind === 'TimeBomb';
+      }
+      if (aim.kind === 'Bomb') return carriedBomb(w, aim.player) !== undefined;
+      return false;
+    }
+    case 'steal': {
+      if (aim?.kind !== 'Player' || !alivePlayer(ledger, aim.player, player, false)) return false;
+      const pick = aim.steal;
+      if (!pick) return false;
+      if ('card' in pick) return w.get(aim.player, Hand)?.holds(pick.card) === true;
+      return w.get(aim.player, Inventory)?.holds(pick.item) === true;
+    }
+    case 'stock':
+      return aim?.kind === 'Stock' && stockEntityOf(w, aim.stock) !== undefined;
     default: {
       const never: never = def.target;
       throw new Error(`unknown card target ${String(never)}`);
@@ -156,22 +224,39 @@ export function aimIsLegal(ledger: Ledger, def: CardDef, aim: CardAim, player: E
   }
 }
 
-/** 这张卡实际打到谁头上；购地卡与自用卡都填出牌人自己。 */
+/** 这张卡实际打到谁头上；购地卡打原地主，无主的自用/地块卡打出牌人自己。 */
 function victimOf(
-  ledger: Ledger,
+  w: World,
   def: CardDef,
   aim: CardAim,
   player: Entity,
 ): Entity | undefined {
+  const ledger = w.res(Ledger);
   switch (def.target) {
     case 'self':
-    case 'unowned_land':
+    case 'stock':
       return player;
     case 'player':
     case 'anybody':
+    case 'steal':
       return aim?.kind === 'Player' ? aim.player : undefined;
     case 'land':
-      return aim?.kind === 'Land' ? ledger.ownerOf(aim.land) : undefined;
+    case 'monster':
+    case 'foot_pair':
+      if (aim?.kind !== 'Land') return player;
+      return ledger.ownerOf(aim.land) ?? player;
+    case 'demolish': {
+      if (aim?.kind === 'Land') return ledger.ownerOf(aim.land) ?? player;
+      if (aim?.kind === 'Bomb') return aim.player;
+      return player;
+    }
+    case 'foot_land': {
+      const foot = footLandOf(w, player);
+      if (foot === undefined) return undefined;
+      const owner = ledger.ownerOf(foot);
+      if (def.effects.some((e) => e.action === 'buy_land')) return owner;
+      return owner ?? player;
+    }
     default: {
       const never: never = def.target;
       throw new Error(`unknown card target ${String(never)}`);
@@ -190,6 +275,7 @@ function unmetPrecondition(
   player: Entity,
   aim: CardAim,
 ): PlayDeny | undefined {
+  const ledger = w.res(Ledger);
   for (const effect of def.effects) {
     switch (effect.action) {
       case 'summon_god':
@@ -203,9 +289,36 @@ function unmetPrecondition(
       }
       case 'auction': {
         // 出牌前先问一次「这块地会不会上不了拍」：与规则层同一道闸门，卡不白扣。
-        if (aim?.kind !== 'Land') return 'BadAim';
-        const denied = canOpen(w.res(Ledger), aim.land, { kind: 'Card', founder: player });
+        const land = aim?.kind === 'Land' ? aim.land : footLandOf(w, player);
+        if (land === undefined) return 'BadAim';
+        const denied = canOpen(ledger, land, { kind: 'Card', founder: player });
         if (denied !== undefined) return 'AuctionDenied';
+        break;
+      }
+      case 'buy_land': {
+        const foot = footLandOf(w, player);
+        if (foot === undefined || ledger.buyPriceFrom(player, foot) === undefined) return 'BadAim';
+        break;
+      }
+      case 'rebuild': {
+        const foot = footLandOf(w, player);
+        const view = foot === undefined ? undefined : ledger.view(foot);
+        if (!view || view.level === 0) return 'BadAim';
+        const defLand = w.res(ActiveBoard).def.land(foot!);
+        if (defLand?.landType === 'commercial') {
+          const kind = aim?.kind === 'Land' ? aim.building : undefined;
+          if (kind === undefined || FACILITY_MAX_LEVEL[kind] === undefined) return 'BadAim';
+        }
+        break;
+      }
+      case 'angel': {
+        if (aim?.kind !== 'Land') return 'BadAim';
+        const view = ledger.view(aim.land);
+        if (!view) return 'BadAim';
+        const defLand = w.res(ActiveBoard).def.land(aim.land);
+        if (defLand?.landType === 'commercial' && view.level === 0) {
+          if (aim.building === undefined || FACILITY_MAX_LEVEL[aim.building] === undefined) return 'BadAim';
+        }
         break;
       }
       default:
@@ -224,10 +337,9 @@ export function playDeny(w: World, player: Entity, card: string, aim: CardAim): 
   if (def.passive !== null) return 'Passive';
   const hand = w.get(player, Hand);
   if (!hand || !hand.holds(card)) return 'NoCard';
-  const ledger = w.res(Ledger);
-  if (!aimIsLegal(ledger, def, aim, player)) return 'BadAim';
+  if (!aimIsLegal(w, def, aim, player)) return 'BadAim';
   if (!effectsSupported(def)) return 'Unsupported';
-  if (victimOf(ledger, def, aim, player) === undefined) return 'NoVictim';
+  if (victimOf(w, def, aim, player) === undefined) return 'NoVictim';
   return unmetPrecondition(w, def, player, aim);
 }
 
@@ -242,7 +354,7 @@ export const playCardSystem: SysFn = (w, rt) => {
     if (!def) continue;
     const hand = w.get(r.player, Hand);
     if (!hand) continue;
-    const victim = victimOf(w.res(Ledger), def, r.aim, r.player);
+    const victim = victimOf(w, def, r.aim, r.player);
     if (victim === undefined) continue;
     hand.spend(r.card);
     const steps: Step[] = def.effects.map((effect) => ({ kind: 'Effect', effect }));

@@ -23,6 +23,12 @@ export interface LandView {
   ownerDetention?: DetentionPlace | null;
   /** 业主附身的神（免收判定第 3 条：死神附身 → 免收）；`null` = 没神。 */
   ownerGod?: God | null;
+  /** 业主冬眠中（免收判定第 8 条）。 */
+  ownerHibernating?: boolean;
+  /** 业主梦游中（免收判定第 9 条）。 */
+  ownerSleepwalking?: boolean;
+  /** 业主的同盟对象玩家号（免收判定第 2 条）；`null`/缺省 = 没有同盟。 */
+  ownerAlly?: number | null;
 }
 
 /**
@@ -62,7 +68,7 @@ export interface TollContext {
 
 /**
  * 过路费（与大型用地收费）的免收判定：按 `TOLL_EXEMPT_ORDER` 的顺序逐条问，命中第一条即返回。
- * 住宿 / 冬眠 / 梦游 本作还没有对应状态（冬眠卡、梦游卡在 P1-6），表里在位、判据恒假。
+ * 住宿（原版 +0x32）在本作与出国共用 `Away` 拘留；冬眠/梦游读 `LandView` 上的状态位。
  */
 export function tollExemptReason(land: LandView, ctx: TollContext = {}): TollExemptReason | undefined {
   if (land.status === 'Sealed') return 'Sealed';
@@ -74,6 +80,8 @@ export function tollExemptReason(land: LandView, ctx: TollContext = {}): TollExe
   if (place === 'Away') return 'Away';
   if (place === 'Jail') return 'Jail';
   if (place === 'Hospital') return 'Hospital';
+  if (land.ownerHibernating === true) return 'Hibernation';
+  if (land.ownerSleepwalking === true) return 'Sleepwalk';
   return undefined;
 }
 
@@ -120,11 +128,12 @@ export function calculateRent(
   land: LandView,
   all: readonly LandView[],
   rules: GameRules,
+  ctx: TollContext = {},
 ): number {
   const owner = land.owner;
   if (owner === null) return 0;
   if (land.mortgaged) return 0;
-  if (tollExemptReason(land) !== undefined) return 0;
+  if (tollExemptReason(land, ctx) !== undefined) return 0;
   const group = land.group;
   if (group === undefined) return plotRent(def, land, rules);
   if (def.land(land.id)?.landType === 'commercial') return plotRent(def, land, rules);
@@ -133,7 +142,7 @@ export function calculateRent(
     if (o.group !== group) continue;
     if (o.owner !== owner) continue;
     if (o.mortgaged) continue;
-    if (tollExemptReason(o) !== undefined) continue;
+    if (tollExemptReason(o, { payer: ctx.payer, ownerAlly: o.ownerAlly }) !== undefined) continue;
     const t: LandType | undefined = def.land(o.id)?.landType;
     if (t === 'commercial') continue;
     sum += plotRent(def, o, rules);

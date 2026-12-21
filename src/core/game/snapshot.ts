@@ -26,7 +26,7 @@ import type { LandStatus } from './economy';
 import { Possession, type God } from './gods';
 import { Hand } from './hand';
 import { Inventory, type ItemKind } from './items';
-import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, RentLedger } from './land';
+import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { PendingDecision } from './landing';
 import { Jackpot } from './lottery';
 import { Occupancy } from './occupancy';
@@ -34,16 +34,19 @@ import { TurnOrder } from './order';
 import { PassiveGate } from './passive';
 import { phase, type TurnPhaseName } from './phase';
 import {
+  Ally,
   BankBalance,
   Bankrupt,
   Detention,
   Gender,
   Heading,
+  Hibernation,
   Hired,
   Insured,
   LotteryTickets,
   Mount,
   MoveCap,
+  Sleepwalk,
   PlayerColor,
   PlayerName,
   PlayerTag,
@@ -172,6 +175,11 @@ export interface PlayerSnapshot {
   detention: DetentionSnapshot | null;
   stayTurnsLeft: number | null;
   moveCapTurnsLeft: number | null;
+  /** P1-6：冬眠/梦游的计数（-1 = 末日，null = 没有）；旧档缺省按 null。 */
+  hibernationTurns?: number | null;
+  sleepwalkTurns?: number | null;
+  /** P1-6：同盟对象与天数；旧档缺省按 null。 */
+  ally?: { ally: SeatRef; turns: number } | null;
   insured: InsuredSnapshot | null;
   bankrupt: boolean;
   possession: PossessionSnapshot | null;
@@ -196,6 +204,8 @@ export interface LandSnapshot {
   mortgage: number;
   rentTimes: number;
   facility: BuildingKind | null;
+  /** 小地块建筑类型（0/1）；P1-6 加的，旧档缺省按 0。 */
+  plotKind?: number | null;
   status: { kind: LandStatus; daysLeft: number } | null;
 }
 
@@ -420,6 +430,11 @@ function capturePlayers(w: World): PlayerSnapshot[] {
       detention: detentionSnapshot(w.get(e, Detention)),
       stayTurnsLeft: w.get(e, StaySentence)?.turnsLeft ?? null,
       moveCapTurnsLeft: w.get(e, MoveCap)?.turnsLeft ?? null,
+      hibernationTurns: w.get(e, Hibernation)?.value ?? null,
+      sleepwalkTurns: w.get(e, Sleepwalk)?.value ?? null,
+      ally: w.get(e, Ally)
+        ? { ally: seatOf(w, w.get(e, Ally)!.ally), turns: w.get(e, Ally)!.value }
+        : null,
       insured: insuredSnapshot(w.get(e, Insured)),
       bankrupt: w.has(e, Bankrupt),
       possession: possessionSnapshot(w.get(e, Possession)),
@@ -460,6 +475,7 @@ function captureLands(w: World): LandSnapshot[] {
     const rent = must(w.get(e, RentLedger), 'RentLedger', e);
     const facility = w.get(e, Facility);
     const status = w.get(e, LandStatusCell);
+    const plot = w.get(e, PlotKind);
     out.push({
       id: tag.id,
       owner: owner.id,
@@ -467,6 +483,7 @@ function captureLands(w: World): LandSnapshot[] {
       mortgage: mortgage.proceeds,
       rentTimes: rent.times,
       facility: facility?.kind ?? null,
+      plotKind: plot?.kind ?? null,
       status: status ? { kind: status.status, daysLeft: status.daysLeft } : null,
     });
   }

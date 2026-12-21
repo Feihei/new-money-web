@@ -268,8 +268,9 @@ function playAt(g: Game, card: string, victim: Entity): void {
 function playGrab(g: Game, land: number): void {
   const w = g.app.world;
   const p0 = g.order.current()!;
+  pose(g, p0, g.board.tilesBoundToLand(land)[0]!);
   gainCard(w, p0, 'item_grab');
-  w.send(Msg.PlayCardRequested, { player: p0, card: 'item_grab', aim: { kind: 'Land', land } });
+  w.send(Msg.PlayCardRequested, { player: p0, card: 'item_grab', aim: null });
   step(g, 3);
 }
 
@@ -944,10 +945,12 @@ describe('不是钱的那几处（P6b②）', () => {
   });
 
   it('衰神与死神让买地、加盖都办不成（不是 0 元成交）', () => {
-    // 对照物：没有神时购地卡买得下来
+    // 对照物：没有神时购地卡买得下来（脚下是别人的地）
     {
       const g = makeGame();
-      const { w, p0 } = pair(g);
+      const { w, p0, p1 } = pair(g);
+      const landE = w.res(ActiveBoard).lands.get(0)!;
+      w.get(landE, Owner)!.id = ledgerOf(g).idOf(p1)!;
       playGrab(g, 0);
       expect(w.get(p0, Hand)!.holds('item_grab')).toBe(false);
       expect(w.res(Ledger).view(0)?.owner).toBe(w.res(Ledger).idOf(p0));
@@ -956,13 +959,16 @@ describe('不是钱的那几处（P6b②）', () => {
 
     for (const god of ['BigDoom', 'SmallDoom', 'Death'] as const) {
       const g = makeGame();
-      const { w, p0 } = pair(g);
+      const { w, p0, p1 } = pair(g);
+      const landE = w.res(ActiveBoard).lands.get(0)!;
+      const p1Id = ledgerOf(g).idOf(p1)!;
+      w.get(landE, Owner)!.id = p1Id;
       w.set(p0, new Possession(god));
 
-      expect(ledgerOf(g).buyPrice(p0, 0), `${GOD_LABEL[god]} 不该报得出购地价`).toBeUndefined();
+      expect(ledgerOf(g).buyPriceFrom(p0, 0), `${GOD_LABEL[god]} 不该报得出购地价`).toBeUndefined();
       playGrab(g, 0);
       expect(w.get(p0, Hand)!.holds('item_grab'), `${GOD_LABEL[god]}：卡该留在手里`).toBe(true);
-      expect(w.res(Ledger).view(0)?.owner, GOD_LABEL[god]).toBeNull();
+      expect(w.res(Ledger).view(0)?.owner, GOD_LABEL[god]).toBe(p1Id);
       expect(cashOf(g, p0), GOD_LABEL[god]).toBe(10_000);
 
       ownBoth(g, p0);

@@ -22,7 +22,7 @@ import { Decks } from './deck';
 import { Possession } from './gods';
 import { Hand } from './hand';
 import { Inventory } from './items';
-import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, RentLedger } from './land';
+import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { Landing, PendingDecision } from './landing';
 import { Jackpot } from './lottery';
 import { MagicRitual } from './magic';
@@ -32,11 +32,13 @@ import { TurnOrder } from './order';
 import { PassiveGate } from './passive';
 import { TurnPhase } from './phase';
 import {
+  Ally,
   BankBalance,
   Bankrupt,
   Detention,
   Gender,
   Heading,
+  Hibernation,
   Hired,
   Insured,
   LotteryTickets,
@@ -46,6 +48,7 @@ import {
   PlayerName,
   PlayerTag,
   Points,
+  Sleepwalk,
   StaySentence,
   StockHoldings,
   TokenPosition,
@@ -171,6 +174,11 @@ export function restoreSnapshot(w: World, snap: GameSnapshot): void {
     if (e === undefined) throw new Error(`存档里有第 ${p.id} 号玩家，当前棋盘没有`);
     restorePlayer(w, e, p);
   }
+  for (const p of snap.players) {
+    if (!p.ally) continue;
+    const self = players.get(p.id);
+    if (self !== undefined) w.set(self, new Ally(seat(p.ally.ally), p.ally.turns));
+  }
   for (const v of snap.villains) {
     const e = villains.get(v.kind);
     if (e === undefined) throw new Error(`存档里有${v.kind}，当前棋盘没有`);
@@ -251,6 +259,10 @@ function restorePlayer(w: World, e: Entity, p: GameSnapshot['players'][number]):
   setDetention(w, e, p.detention);
   setCountdown(w, e, StaySentence, p.stayTurnsLeft);
   setCountdown(w, e, MoveCap, p.moveCapTurnsLeft);
+  if (p.hibernationTurns != null) w.set(e, new Hibernation(p.hibernationTurns));
+  else w.remove(e, Hibernation);
+  if (p.sleepwalkTurns != null) w.set(e, new Sleepwalk(p.sleepwalkTurns));
+  else w.remove(e, Sleepwalk);
   if (p.insured) w.set(e, new Insured(p.insured.insurer, p.insured.daysLeft, p.insured.indemnityPerDay));
   else w.remove(e, Insured);
   if (p.bankrupt) w.set(e, new Bankrupt());
@@ -307,6 +319,8 @@ function restoreLands(w: World, snap: GameSnapshot): void {
     must(w.get(e, RentLedger), 'RentLedger', e).times = l.rentTimes;
     if (l.facility) w.set(e, new Facility(l.facility));
     else w.remove(e, Facility);
+    if (l.plotKind != null) w.set(e, new PlotKind(l.plotKind));
+    else w.remove(e, PlotKind);
     if (l.status) w.set(e, new LandStatusCell(l.status.kind, l.status.daysLeft));
     else w.remove(e, LandStatusCell);
   }

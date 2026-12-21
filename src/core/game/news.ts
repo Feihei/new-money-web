@@ -162,6 +162,14 @@ export class NewsSet {
           case 'bank_reject':
             if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的拒绝往来天数是 0`);
             break;
+          case 'hibernate':
+          case 'sleepwalk':
+          case 'ally':
+            if (!(e.turns > 0)) errs.push(`新闻 ${n.id} 的天数是 0`);
+            break;
+          case 'stock_limit':
+            if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的强制涨跌停天数是 0`);
+            break;
           case 'damage':
           case 'release':
           case 'auction':
@@ -170,6 +178,14 @@ export class NewsSet {
           case 'summon_god':
           case 'banish_god':
           case 'share_cash':
+          case 'exchange_land':
+          case 'exchange_building':
+          case 'rebuild':
+          case 'angel':
+          case 'demon':
+          case 'monster':
+          case 'demolish':
+          case 'steal':
             break;
           default: {
             const never: never = e;
@@ -214,6 +230,10 @@ export function familyOf(effect: CardEffect): Family {
     case 'banish_god':
     case 'share_cash':
     case 'bank_reject':
+    case 'sleepwalk':
+    case 'hibernate':
+    case 'steal':
+    case 'ally':
       return 'People';
     case 'land_status':
     case 'damage':
@@ -225,7 +245,15 @@ export function familyOf(effect: CardEffect): Family {
       // 停摆改的是规矩，不是谁的钱、哪块地
       return 'Institution';
     case 'buy_land':
-      // 买哪块地是玩家按下去那一刻定的，新闻不替人挑
+    case 'exchange_land':
+    case 'exchange_building':
+    case 'rebuild':
+    case 'angel':
+    case 'demon':
+    case 'monster':
+    case 'demolish':
+    case 'stock_limit':
+      // 买/换/改哪块地、哪支股是玩家按下去那一刻定的，新闻不替人挑
       return 'Neither';
     default: {
       const never: never = effect;
@@ -322,6 +350,18 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
     case 'suspend':
     case 'bank_reject':
     case 'share_cash':
+    case 'exchange_land':
+    case 'exchange_building':
+    case 'rebuild':
+    case 'angel':
+    case 'demon':
+    case 'monster':
+    case 'demolish':
+    case 'steal':
+    case 'hibernate':
+    case 'sleepwalk':
+    case 'stock_limit':
+    case 'ally':
       return undefined;
     default: {
       const never: never = effect;
@@ -352,6 +392,18 @@ export function onlyPublic(effect: CardEffect): boolean {
     case 'suspend':
     case 'bank_reject':
     case 'share_cash':
+    case 'exchange_land':
+    case 'exchange_building':
+    case 'rebuild':
+    case 'angel':
+    case 'demon':
+    case 'monster':
+    case 'demolish':
+    case 'steal':
+    case 'hibernate':
+    case 'sleepwalk':
+    case 'stock_limit':
+    case 'ally':
       return false;
     default: {
       const never: never = effect;

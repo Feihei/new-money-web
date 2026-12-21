@@ -314,8 +314,8 @@ describe('AI 座位', () => {
 
     run(g, 30);
 
-    // 买了一张购地卡（30 点）：架上的第二张就是「一回合只买一张」的探针
-    expect(points.points).toBe(470);
+    // 买了一张购地卡（35 点）：架上的第二张就是「一回合只买一张」的探针
+    expect(points.points).toBe(465);
     expect(g.world.res(ShopStock).slots).toEqual(['item_grab', 'item_insulate']);
     expect(g.world.res(PendingDecision).active()).toBeUndefined();
   });

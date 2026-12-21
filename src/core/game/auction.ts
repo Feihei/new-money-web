@@ -16,6 +16,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import type { LandId } from '../ids';
 import { Rng } from '../rng';
+import { Owner } from './land';
 import { Msg } from './msgs';
 import { TurnOrder } from './order';
 import { PendingDecision } from './pending';
@@ -212,11 +213,10 @@ export function canOpen(ledger: Ledger, land: LandId, gavel: Gavel): OpenDeny | 
   if (!view) return 'Unowned';
   if (gavel.kind === 'Public') {
     if (view.owner !== null) return 'Private';
-  } else if (gavel.kind === 'Card' && view.owner === null) {
-    return 'Unowned';
   }
+  // 拍卖卡不检查地主（无主、自己的都能拍；流拍清地主留建筑）；其余来路仍守老规矩
   const by = gavelBy(gavel);
-  if (by !== undefined && ledger.ownerOf(land) === by) return 'OwnLand';
+  if (gavel.kind !== 'Card' && by !== undefined && ledger.ownerOf(land) === by) return 'OwnLand';
   if (view.mortgaged) return 'Mortgaged';
   if (view.status === 'Sealed') return 'Sealed';
   if (bidders(ledger, by).length === 0) return 'NoBidder';
@@ -358,6 +358,7 @@ function settleAuction(w: World, lot: Lot, close: Close): void {
         seller: lot.seller ?? null,
       });
     } else {
+      clearOwnerOnFailedCard(w, lot);
       w.send(Msg.AuctionFailed, {
         land,
         by: by ?? null,
@@ -366,6 +367,7 @@ function settleAuction(w: World, lot: Lot, close: Close): void {
       });
     }
   } else {
+    clearOwnerOnFailedCard(w, lot);
     w.send(Msg.AuctionFailed, {
       land,
       by: by ?? null,
@@ -384,6 +386,16 @@ function settleAuction(w: World, lot: Lot, close: Close): void {
     auction.resume = resumeOf(lot.gavel);
   }
   auction.lot = null;
+}
+
+/** 拍卖卡流拍：地主清空，建筑与等级保留（原版「地主清为 0、建筑保留」）。 */
+function clearOwnerOnFailedCard(w: World, lot: Lot): void {
+  if (lot.gavel.kind !== 'Card') return;
+  const ledger = w.res(Auction).ledger;
+  const entity = ledger.landEntity(lot.land);
+  if (entity === undefined) return;
+  const owner = w.get(entity, Owner);
+  if (owner) owner.id = null;
 }
 
 /**

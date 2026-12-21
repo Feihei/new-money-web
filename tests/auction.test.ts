@@ -26,7 +26,7 @@ import { CardSet } from '../src/core/game/cards';
 import { gainCard } from '../src/core/game/hand';
 import { BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
 import { Msg } from '../src/core/game/msgs';
-import { Detention, Wallet } from '../src/core/game/player';
+import { Detention, TokenPosition, Wallet } from '../src/core/game/player';
 import { TurnPhase, phase, setPhase } from '../src/core/game/phase';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
@@ -114,11 +114,14 @@ function beat(g: Game, player: Entity, what: 'Raise' | 'Withdraw'): void {
 /** 开局打一张拍卖卡，把拍卖台推到「已经开了一场」。 */
 function auctionCard(g: Game, founder: Entity, land: number): Lot {
   atWaitRoll(g);
+  // 拍卖卡只拍脚下地块：把开槌人摆到绑定这块地的格子上
+  const tile = g.board.tilesBoundToLand(land)[0]!;
+  g.app.world.get(founder, TokenPosition)!.tile = tile;
   gainCard(g.app.world, founder, 'item_auction');
   g.app.world.send(Msg.PlayCardRequested, {
     player: founder,
     card: 'item_auction',
-    aim: { kind: 'Land', land },
+    aim: null,
   });
   step(g);
   const lot = auctionOf(g).lot;
@@ -136,8 +139,11 @@ describe('拍卖台：判据', () => {
     const card = { kind: 'Card', founder: p0 } as const;
     expect(canOpen(ledgerOf(g), 0, card)).toBeUndefined();
     expect(canOpen(ledgerOf(g), 1, card)).toBe('Mortgaged');
-    expect(canOpen(ledgerOf(g), 2, card)).toBe('Unowned');
-    expect(canOpen(ledgerOf(g), 0, { kind: 'Card', founder: p1 })).toBe('OwnLand');
+    // 拍卖卡不检查地主：无主地、自己的地都能拍（流拍清地主留建筑）
+    expect(canOpen(ledgerOf(g), 2, card)).toBeUndefined();
+    expect(canOpen(ledgerOf(g), 0, { kind: 'Card', founder: p1 })).toBeUndefined();
+    // 其余来路仍守老规矩
+    expect(canOpen(ledgerOf(g), 2, { kind: 'Liquidation', dead: p0 })).toBeUndefined();
     expect(canOpen(ledgerOf(g), 0, { kind: 'Public' })).toBe('Private');
     expect(canOpen(ledgerOf(g), 3, { kind: 'Public' })).toBeUndefined();
 
@@ -224,14 +230,15 @@ describe('拍卖台：一场', () => {
     beat(g, p2, 'Withdraw');
 
     expect(auctionOf(g).lot).toBeNull();
-    expect(ownerOf(g, 0)).toBe(playerId(g, p1));
+    // 拍卖卡流拍：地主清空，建筑保留
+    expect(ownerOf(g, 0)).toBeNull();
     expect(cashOf(g, p1)).toBe(0);
     expect(cashOf(g, p0)).toBe(10_000);
     const failed = g.app.world.messages.read(Msg.AuctionFailed, 0)[0];
     expect(failed).toHaveLength(1);
   });
 
-  it('一圈人全放弃：流标，地不转手，回合交回掷骰前', () => {
+  it('一圈人全放弃：流标，地不转手且地主清空，回合交回掷骰前', () => {
     const g = makeGame();
     const [p0, p1, p2, p3] = g.players as [Entity, Entity, Entity, Entity];
     own(g, 0, playerId(g, p1));
@@ -242,7 +249,7 @@ describe('拍卖台：一场', () => {
     beat(g, p3, 'Withdraw'); // 名单空了 → 流标
 
     expect(auctionOf(g).lot).toBeNull();
-    expect(ownerOf(g, 0)).toBe(playerId(g, p1));
+    expect(ownerOf(g, 0)).toBeNull();
     expect(cashOf(g, p0)).toBe(10_000);
     const failed = g.app.world.messages.read(Msg.AuctionFailed, 0)[0];
     expect(failed).toHaveLength(1);
@@ -348,9 +355,10 @@ describe('拍卖台：整条队列开不成', () => {
     atWaitRoll(g);
     const p1 = g.players[1]!;
     own(g, 0, playerId(g, p1));
+    own(g, 1, playerId(g, p1), 0, true);
     const auction = auctionOf(g);
-    // 许下时还是别人的地，开槌前转到了开槌人手里 —— 这一刻「自己的地」拍不成
-    auction.requested = { land: 0, gavel: { kind: 'Card', founder: p1 } };
+    // 许下时还没押出去，开槌前押给了银行 —— 抵押中的地拍不成
+    auction.requested = { land: 1, gavel: { kind: 'Card', founder: p1 } };
     setPhase(g.app.world, 'WaitDecision');
 
     auctionHoldSystem(g.app.world, new SystemRuntime(g.app.world));
