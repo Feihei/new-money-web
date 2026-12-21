@@ -12,8 +12,10 @@ import { Auction } from '../src/core/game/auction';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet } from '../src/core/game/cards';
+import { CompanyLedgers } from '../src/core/game/company';
+import { ItemSupply } from '../src/core/game/items';
 import { areaOfLands, BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
-import { haltIsOpen, marketHaltNow } from '../src/core/game/market';
+import { haltIsOpen, marketHaltNow, stockStateOf } from '../src/core/game/market';
 import { Msg } from '../src/core/game/msgs';
 import {
   draw,
@@ -29,10 +31,20 @@ import {
   type NewsDef,
   type NewsScope,
 } from '../src/core/game/news';
-import { Detention, Heading, Mount, StaySentence, TokenPosition, Wallet } from '../src/core/game/player';
+import {
+  BankBalance,
+  Detention,
+  Heading,
+  Mount,
+  StaySentence,
+  StockHoldings,
+  TokenPosition,
+  Wallet,
+} from '../src/core/game/player';
 import { GameRules } from '../src/core/game/rules';
 import { GameSession } from '../src/core/game/session';
 import { Ledger } from '../src/core/game/settle';
+import { StockSet } from '../src/core/game/stock';
 import { ageLandStatuses, landStatusCell } from '../src/core/game/status';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 
@@ -49,7 +61,7 @@ interface Game extends GameHandles {
   board: BoardDef;
 }
 
-function makeGame(seed = 21n): Game {
+function makeGame(seed = 21n, pool: NewsSet = realPool()): Game {
   const board = loadBoard('prototype');
   const app = new App();
   installCore(app);
@@ -57,10 +69,11 @@ function makeGame(seed = 21n): Game {
     board,
     seed,
     rules: GameRules.instant(),
+    stocks: StockSet.fromJson(readJson('stocks/stocks.json')),
     fateCards: CardSet.fromJson(readJson('cards/fate_cards.json')),
     itemCards: CardSet.fromJson(readJson('cards/item_cards.json')),
     holidays: HolidaySet.fromJson(readJson('calendar/holidays.json')),
-    news: realPool(),
+    news: pool,
     epoch: new GameDate(2048, 4, 1),
     setup: {
       players: [
@@ -260,9 +273,9 @@ describe('新闻池：加载期校验', () => {
     expect(errs.some((e) => e.includes('停走回合数是 0'))).toBe(true);
   });
 
-  it('真池子 17 条全部通过校验', () => {
+  it('真池子 36 条全部通过校验', () => {
     expect(realPool().validate()).toEqual([]);
-    expect(realPool().list).toHaveLength(17);
+    expect(realPool().list).toHaveLength(36);
   });
 });
 
@@ -271,8 +284,10 @@ describe('新闻池：抽取', () => {
     const set = realPool();
     expect(findId(set, 'news_001')).toBe(0);
     expect(findId(set, '0')).toBe(0);
+    expect(findId(set, 'news_036')).toBe(35);
+    expect(findId(set, '35')).toBe(35);
     expect(findId(set, 'news_999')).toBeUndefined();
-    expect(findId(set, '17')).toBeUndefined();
+    expect(findId(set, '36')).toBeUndefined();
     expect(findId(set, '')).toBeUndefined();
   });
 
@@ -310,14 +325,14 @@ describe('新闻池：抽取', () => {
 });
 
 describe('新闻：人档', () => {
-  it('财政补贴：全场各进 1500，播报者也不例外', () => {
+  it('所得税：全场各扣现金 5%，播报者也不例外', () => {
     const g = makeGame();
     const [p0, p1] = g.players as [Entity, Entity];
-    fire(g, p0, 'news_001');
-    expect(cash(g, p0)).toBe(11_500);
-    expect(cash(g, p1)).toBe(11_500);
+    fire(g, p0, 'news_012');
+    expect(cash(g, p0)).toBe(9_500);
+    expect(cash(g, p1)).toBe(9_500);
     // 「播」那一处写 lastNews：下一格抽签要躲开这一条
-    expect(g.app.world.res(GameSession).lastNews).toBe(0);
+    expect(g.app.world.res(GameSession).lastNews).toBe(11);
     const fired = lastFired(g);
     expect(fired.news.audience.kind).toBe('People');
     if (fired.news.audience.kind === 'People') {
@@ -326,21 +341,27 @@ describe('新闻：人档', () => {
   });
 
   it('richest 点的是钱不是座位：播报者最富时也挨刀', () => {
-    const g = makeGame();
+    const pool = new NewsSet([
+      def('n_richest', { kind: 'One', pick: 'Richest' }, [{ action: 'deduct_cash', amount: 3000 }]),
+    ]);
+    const g = makeGame(21n, pool);
     const [p0, p1] = g.players as [Entity, Entity];
     g.app.world.get(p0, Wallet)!.cash = 30_000;
     g.app.world.get(p1, Wallet)!.cash = 10_000;
-    fire(g, p0, 'news_002');
+    fire(g, p0, 'n_richest');
     expect(cash(g, p0)).toBe(27_000);
     expect(cash(g, p1)).toBe(10_000);
   });
 
   it('random_other 永不含播报者：只剩他一人时抽不到人', () => {
-    const g = makeGame();
+    const pool = new NewsSet([
+      def('n_other', { kind: 'One', pick: 'RandomOther' }, [{ action: 'deduct_cash', amount: 2000 }]),
+    ]);
+    const g = makeGame(21n, pool);
     // 另三位破产离场 → 场上只剩播报者
     const [p0, p1, p2, p3] = g.players as [Entity, Entity, Entity, Entity];
     for (const p of [p1, p2, p3]) ledgerOf(g).bankrupt(p, 0);
-    fire(g, p0, 'news_003');
+    fire(g, p0, 'n_other');
     expect(cash(g, p0)).toBe(10_000);
     const fired = lastFired(g);
     if (fired.news.audience.kind === 'People') expect(fired.news.audience.players).toEqual([]);
@@ -353,7 +374,7 @@ describe('新闻：人档', () => {
     own(g, 1, ledgerOf(g).idOf(p1)!);
     own(g, 2, ledgerOf(g).idOf(p2)!);
     fire(g, p0, 'news_009');
-    expect(cash(g, p1)).toBe(13_000);
+    expect(cash(g, p1)).toBe(20_000);
     expect(cash(g, p2)).toBe(10_000);
     expect(cash(g, p0)).toBe(10_000);
 
@@ -363,38 +384,91 @@ describe('新闻：人档', () => {
     expect(cash(empty, q0)).toBe(10_000);
   });
 
+  it('补助土地最少者；0 块并列时取回合序第一位', () => {
+    const g = makeGame();
+    const [p0, p1, p2] = g.players as [Entity, Entity, Entity];
+    own(g, 0, ledgerOf(g).idOf(p1)!);
+    own(g, 1, ledgerOf(g).idOf(p1)!);
+    own(g, 2, ledgerOf(g).idOf(p2)!);
+    fire(g, p0, 'news_010');
+    expect(cash(g, p0)).toBe(15_000);
+    expect(cash(g, p1)).toBe(10_000);
+    expect(cash(g, p2)).toBe(10_000);
+  });
+
+  it('表扬股市大户：按持股总股数最多者领奖', () => {
+    const g = makeGame();
+    const [p0, p1, p2] = g.players as [Entity, Entity, Entity];
+    g.app.world.get(p1, StockHoldings)!.set('stock_001', 100);
+    g.app.world.get(p2, StockHoldings)!.set('stock_002', 50);
+    fire(g, p0, 'news_011');
+    expect(cash(g, p1)).toBe(20_000);
+    expect(cash(g, p2)).toBe(10_000);
+  });
+
   it('豪雨只按住步行的人；堵塞只按住开车的人', () => {
     const g = makeGame();
     const [p0, p1] = g.players as [Entity, Entity];
     g.app.world.get(p1, Mount)!.value = 'Car';
 
-    fire(g, p0, 'news_010');
+    fire(g, p0, 'news_017');
     expect(g.app.world.get(p0, StaySentence)?.turnsLeft).toBe(1);
     expect(g.app.world.get(p1, StaySentence)).toBeUndefined();
 
     const g2 = makeGame();
     const [q0, q1] = g2.players as [Entity, Entity];
     g2.app.world.get(q1, Mount)!.value = 'Car';
-    fire(g2, q0, 'news_011');
+    fire(g2, q0, 'news_018');
     expect(g2.app.world.get(q0, StaySentence)).toBeUndefined();
     expect(g2.app.world.get(q1, StaySentence)?.turnsLeft).toBe(1);
   });
 
-  it('医院好消息只放医院里的人，监狱那位不动', () => {
+  it('医院好消息只放医院里的人，监狱那位不动；延长住院只加医院里的人', () => {
     const g = makeGame();
     const [p0, p1, p2] = g.players as [Entity, Entity, Entity];
     g.app.world.set(p1, new Detention('Hospital', { kind: 'Turns', n: 2 }));
     g.app.world.set(p2, new Detention('Jail', { kind: 'Turns', n: 2 }));
-    fire(g, p0, 'news_012');
+    fire(g, p0, 'news_003');
     expect(g.app.world.get(p1, Detention)).toBeUndefined();
     expect(g.app.world.get(p2, Detention)?.place).toBe('Jail');
     const lifted = g.app.world.messages.read(Msg.DetentionLifted, 0)[0];
     expect(lifted.some((m) => m.player === p1)).toBe(true);
+
+    const k = makeGame();
+    const [k0, k1, k2] = k.players as [Entity, Entity, Entity];
+    k.app.world.set(k1, new Detention('Hospital', { kind: 'Turns', n: 2 }));
+    k.app.world.set(k2, new Detention('Jail', { kind: 'Turns', n: 2 }));
+    fire(k, k0, 'news_004');
+    expect(k.app.world.get(k1, Detention)?.term).toEqual({ kind: 'Turns', n: 5 });
+    expect(k.app.world.get(k2, Detention)?.term).toEqual({ kind: 'Turns', n: 2 });
+  });
+
+  it('延长刑期把在狱者刑期加 3 天；无罪开释直接放人', () => {
+    const g = makeGame();
+    const [p0, p1] = g.players as [Entity, Entity];
+    g.app.world.set(p1, new Detention('Jail', { kind: 'Turns', n: 2 }));
+    fire(g, p0, 'news_002');
+    expect(g.app.world.get(p1, Detention)?.term).toEqual({ kind: 'Turns', n: 5 });
+    fire(g, p0, 'news_001');
+    expect(g.app.world.get(p1, Detention)).toBeUndefined();
+  });
+
+  it('储金红利：无贷款者按存款 10% 增加，有贷款者不动', () => {
+    const g = makeGame();
+    const [p0, p1, p2] = g.players as [Entity, Entity, Entity];
+    const b1 = g.app.world.get(p1, BankBalance)!;
+    const b2 = g.app.world.get(p2, BankBalance)!;
+    b1.deposit = 1000;
+    b2.deposit = 1000;
+    b2.loan = 500;
+    fire(g, p0, 'news_024');
+    expect(b1.deposit).toBe(1100);
+    expect(b2.deposit).toBe(1000);
   });
 });
 
 describe('新闻：地档', () => {
-  it('锚点是播报者脚下最近那块地；整街拆平并夺地', () => {
+  it('锚点是播报者脚下最近那块地；强烈地震整街建筑降 1 级且不夺地', () => {
     const g = makeGame();
     const [p0, p1] = g.players as [Entity, Entity];
     standNear(g, p0, 0);
@@ -403,19 +477,37 @@ describe('新闻：地档', () => {
     own(g, 1, pid, 1);
 
     const street = areaOfLands(g.board, 0, 'street');
-    fire(g, p0, 'news_004');
+    fire(g, p0, 'news_019');
 
     const fired = lastFired(g);
     expect(fired.news.audience.kind).toBe('Ground');
     if (fired.news.audience.kind === 'Ground') {
       expect(fired.news.audience.center).toBe(0);
       for (const land of street) expect(fired.news.audience.lands).toContain(land);
-      expect(fired.news.audience.seized).toBeGreaterThan(0);
     }
-    for (const land of street) {
-      expect(ledgerOf(g).view(land)!.owner).toBeNull();
-      expect(ledgerOf(g).view(land)!.level).toBe(0);
-    }
+    expect(ledgerOf(g).view(0)!.level).toBe(1);
+    expect(ledgerOf(g).view(1)!.level).toBe(0);
+    expect(ledgerOf(g).view(0)!.owner).toBe(pid);
+    expect(ledgerOf(g).view(1)!.owner).toBe(pid);
+  });
+
+  it('外星人攻打地球：范围清空夺地，范围内未拘留者丢车住院 3 天', () => {
+    const g = makeGame();
+    const [p0, p1] = g.players as [Entity, Entity];
+    standNear(g, p0, 0);
+    const pid = ledgerOf(g).idOf(p1)!;
+    own(g, 0, pid, 2);
+    standNear(g, p1, 0);
+    g.app.world.set(p1, new Mount('Car'));
+    g.app.world.res(ItemSupply).take('Car', 1);
+    const carBefore = g.app.world.res(ItemSupply).remaining('Car');
+    fire(g, p0, 'news_005');
+    expect(ledgerOf(g).view(0)!.owner).toBeNull();
+    expect(ledgerOf(g).view(0)!.level).toBe(0);
+    expect(g.app.world.get(p1, Mount)!.value).toBe('Foot');
+    expect(g.app.world.get(p1, Detention)?.place).toBe('Hospital');
+    expect(g.app.world.get(p1, Detention)?.term).toEqual({ kind: 'Turns', n: 3 });
+    expect(g.app.world.res(ItemSupply).remaining('Car')).toBe(carBefore + 1);
   });
 
   it('清单含无主那块；征收只拆锚点那一块且不赔钱', () => {
@@ -427,7 +519,7 @@ describe('新闻：地档', () => {
     own(g, 1, null, 1); // 隔壁无主
     const before = cash(g, p1);
 
-    fire(g, p0, 'news_014');
+    fire(g, p0, 'news_020');
     expect(ledgerOf(g).view(0)!.owner).toBeNull();
     expect(ledgerOf(g).view(0)!.level).toBe(0);
     expect(ledgerOf(g).view(1)!.level).toBe(1);
@@ -438,7 +530,7 @@ describe('新闻：地档', () => {
     const g = makeGame();
     const [p0] = g.players as [Entity];
     standNear(g, p0, 0);
-    fire(g, p0, 'news_006');
+    fire(g, p0, 'news_007');
     const street = areaOfLands(g.board, 0, 'street');
     for (const land of street) {
       const cell = landStatusCell(g.app.world, land);
@@ -455,7 +547,7 @@ describe('新闻：地档', () => {
     own(g, 0, ledgerOf(g).idOf(p1)!);
     const base = ledgerOf(g).landValueOf(p1);
     const before = cash(g, p1);
-    fire(g, p0, 'news_007');
+    fire(g, p0, 'news_013');
     expect(before - cash(g, p1)).toBe(Math.floor((base * 5) / 100));
 
     const g2 = makeGame();
@@ -464,7 +556,7 @@ describe('新闻：地档', () => {
     g2.app.world.res(GameSession).priceIndex = 2;
     const base2 = ledgerOf(g2).landValueOf(q1);
     const before2 = cash(g2, q1);
-    fire(g2, q0, 'news_007');
+    fire(g2, q0, 'news_013');
     expect(before2 - cash(g2, q1)).toBe(Math.floor((base2 * 5) / 100));
   });
 
@@ -473,7 +565,7 @@ describe('新闻：地档', () => {
     const [p0, p1] = g.players as [Entity, Entity];
     const beforeCash = cash(g, p1);
     const beforeDeposit = ledgerOf(g).bankOf(p1).deposit;
-    fire(g, p0, 'news_008');
+    fire(g, p0, 'news_012');
     expect(beforeCash - cash(g, p1)).toBe(Math.floor((beforeCash * 5) / 100));
     expect(ledgerOf(g).bankOf(p1).deposit).toBe(beforeDeposit);
   });
@@ -487,7 +579,7 @@ describe('新闻：地档', () => {
     for (const land of street) if (land !== 0) own(g, land, pid, 1);
     own(g, 0, null);
 
-    fire(g, p0, 'news_013');
+    fire(g, p0, 'news_008');
     const fired = lastFired(g);
     if (fired.news.audience.kind === 'Ground') {
       expect(fired.news.audience.lands).toEqual([0]);
@@ -503,38 +595,85 @@ describe('新闻：地档', () => {
 });
 
 describe('新闻：机构档', () => {
-  it('股市停牌 3 天：不接单、到期恢复', () => {
+  it('股市暂停交易 10 天：不接单、到期恢复', () => {
     const g = makeGame();
     const [p0] = g.players as [Entity];
     const session = g.app.world.res(GameSession);
     const holiday = g.app.world.res(HolidaySet);
     let tick = 0;
     while (!haltIsOpen(marketHaltNow(holiday, session, tick))) tick += 1;
-    fire(g, p0, 'news_016');
-    expect(session.suspensions.stockDaysLeft()).toBe(3);
-    expect(marketHaltNow(holiday, session, tick)).toEqual({ kind: 'News', days: 3 });
-    for (let i = 0; i < 3; i++) session.suspensions.age();
+    fire(g, p0, 'news_027');
+    expect(session.suspensions.stockDaysLeft()).toBe(10);
+    expect(marketHaltNow(holiday, session, tick)).toEqual({ kind: 'News', days: 10 });
+    for (let i = 0; i < 10; i++) session.suspensions.age();
     expect(session.suspensions.stockDaysLeft()).toBe(0);
     expect(haltIsOpen(marketHaltNow(holiday, session, tick))).toBe(true);
     const fired = lastFired(g);
     if (fired.news.audience.kind === 'Institution') {
       expect(fired.news.audience.what).toBe('StockMarket');
-      expect(fired.news.audience.days).toBe(3);
+      expect(fired.news.audience.days).toBe(10);
     }
   });
 
-  it('银行停贷 3 天：所有存活玩家各自记暂停放款，更久的那张赢', () => {
+  it('银行停贷 15 天：所有存活玩家各自记暂停放款，更久的那张赢', () => {
     const g = makeGame();
     const [p0, p1] = g.players as [Entity, Entity];
     const ledger = ledgerOf(g);
-    fire(g, p0, 'news_017');
+    fire(g, p0, 'news_023');
     expect(ledger.lendingHalted(p0)).toBe(true);
     expect(ledger.lendingHalted(p1)).toBe(true);
-    expect(ledger.bankOf(p0).bankHaltDays).toBe(3);
-    expect(ledger.bankOf(p1).bankHaltDays).toBe(3);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(15);
+    expect(ledger.bankOf(p1).bankHaltDays).toBe(15);
     ledger.haltLending(p0, 2);
-    expect(ledger.bankOf(p0).bankHaltDays).toBe(3);
-    ledger.haltLending(p0, 5);
-    expect(ledger.bankOf(p0).bankHaltDays).toBe(5);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(15);
+    ledger.haltLending(p0, 20);
+    expect(ledger.bankOf(p0).bankHaltDays).toBe(20);
+  });
+
+  it('股市崩盘：12 支股票全部强制跌停 1 天', () => {
+    const g = makeGame();
+    const [p0] = g.players as [Entity];
+    fire(g, p0, 'news_025');
+    for (let i = 1; i <= 12; i++) {
+      const id = `stock_${String(i).padStart(3, '0')}`;
+      expect(stockStateOf(g.app.world, id)?.forcedDownDays).toBe(1);
+    }
+  });
+
+  it('个股停牌 15 天，再由恢复上市解除', () => {
+    const g = makeGame();
+    const [p0] = g.players as [Entity];
+    fire(g, p0, 'news_028');
+    const suspended = Array.from({ length: 12 }, (_, i) => `stock_${String(i + 1).padStart(3, '0')}`)
+      .filter((id) => (stockStateOf(g.app.world, id)?.suspendDays ?? 0) > 0);
+    expect(suspended).toHaveLength(1);
+    expect(stockStateOf(g.app.world, suspended[0]!)?.suspendDays).toBe(15);
+    fire(g, p0, 'news_029');
+    expect(stockStateOf(g.app.world, suspended[0]!)?.suspendDays).toBe(0);
+  });
+
+  it('取得税按持仓市值的 5% 收，存款不动', () => {
+    const g = makeGame();
+    const [p0, p1] = g.players as [Entity, Entity];
+    g.app.world.get(p1, StockHoldings)!.set('stock_001', 100);
+    const price = ledgerOf(g).stockPrice('stock_001');
+    const beforeCash = cash(g, p1);
+    const beforeDeposit = ledgerOf(g).bankOf(p1).deposit;
+    fire(g, p0, 'news_014');
+    expect(beforeCash - cash(g, p1)).toBe(Math.floor((100 * price * 5) / 100));
+    expect(ledgerOf(g).bankOf(p1).deposit).toBe(beforeDeposit);
+  });
+
+  it('工厂排污罚款：随机一家企业账上 -10000 并强制跌停 3 天', () => {
+    const g = makeGame();
+    const [p0] = g.players as [Entity];
+    fire(g, p0, 'news_031');
+    let hit: string | undefined;
+    for (let i = 1; i <= 12; i++) {
+      const id = `stock_${String(i).padStart(3, '0')}`;
+      if (stockStateOf(g.app.world, id)?.forcedDownDays === 3) hit = id;
+    }
+    expect(hit).toBeDefined();
+    expect(g.app.world.res(CompanyLedgers).find(hit!)?.net()).toBe(-10000);
   });
 });

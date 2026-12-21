@@ -16,13 +16,15 @@ import { briefOf, CardSet, ItemCards, type CardBrief, type CardEffect, type Card
 import { Charge, Corrections, scale, stage, type ChargeKind } from './charge';
 import { recordCompanyEntry } from './company_ledger';
 import { gainCard, Hand } from './hand';
-import { Inventory, returnToolToPool } from './items';
-import { areaOfLands, footLandOf, RentLedger } from './land';
-import { forceStockLimit } from './market';
+import { Inventory, ITEM_PRICE, returnToolToPool } from './items';
+import { areaOfLands, footLandOf, Mortgaged, Owner, RentLedger } from './land';
+import { Jackpot } from './lottery';
+import { forceStockLimit, stockStateOf } from './market';
 import { Msg, type CardAim, type PassiveMove } from './msgs';
 import { PendingDecision } from './pending';
 import { phase, setPhase } from './phase';
 import {
+  BankBalance,
   Detention,
   Heading,
   Hibernation,
@@ -469,9 +471,16 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
           return { kind: 'Event', row: 'Sleepwalk', victim, place: null, turns: e.turns };
         }
         case 'levy': {
-          // 基数从世界里**现读**（现金或名下地价），再乘百分比；税额不随物价二次缩放
+          // 基数从世界里**现读**（现金、名下地价或持仓市值），再乘百分比；税额不随物价二次缩放
+          const ledger = w.res(Ledger);
           const basis =
-            e.basis === 'cash' ? w.res(Ledger).balance(victim) : w.res(Ledger).landValueOf(victim);
+            e.basis === 'cash'
+              ? ledger.balance(victim)
+              : e.basis === 'land_value'
+                ? ledger.landValueOf(victim)
+                : ledger
+                    .holdingsOf(victim)
+                    .reduce((sum, [id, shares]) => sum + shares * ledger.stockPrice(id), 0);
           const amount = Math.floor((basis * e.percent) / 100);
           return { kind: 'Bill', charge: new Charge({ kind: 'Levy' }, victim, null, amount) };
         }
@@ -499,6 +508,24 @@ function affairOf(w: World, step: Step, victim: Entity): Affair | null {
         case 'hibernate':
         case 'stock_limit':
         case 'ally':
+        case 'extend_detention':
+        case 'own_demolish':
+        case 'own_expropriate':
+        case 'add_loan':
+        case 'steal_deposit':
+        case 'take_card':
+        case 'stock_forfeit':
+        case 'sell_stocks':
+        case 'lose_mount':
+        case 'liquidate':
+        case 'savings_dividend':
+        case 'alien_attack':
+        case 'stock_shock':
+        case 'stock_halt':
+        case 'stock_resume':
+        case 'company_jail':
+        case 'company_earnings':
+        case 'company_boost':
           return null;
         default: {
           const never: never = e;
@@ -583,6 +610,21 @@ export function applyGroundEffect(
       auction.requested = { land: center, gavel };
       return { hit: 0, seized: 0 };
     }
+    case 'alien_attack': {
+      const def = w.res(ActiveBoard).def;
+      const lands = areaOfLands(def, center, effect.area);
+      const tally = ledger.damageLands(lands, { kind: 'Clear', seize: true });
+      const tiles = new Set<number>();
+      for (const land of lands) for (const tile of def.tilesBoundToLand(land)) tiles.add(tile);
+      for (const [player] of ledger.solvent()) {
+        if (w.has(player, Detention)) continue;
+        const pos = w.get(player, TokenPosition);
+        if (!pos || !tiles.has(pos.tile)) continue;
+        takeVehicle(w, player);
+        detain(w, player, 'Hospital', 3);
+      }
+      return tally;
+    }
     default:
       throw new Error(`不是地块类动词：${JSON.stringify(effect)}`);
   }
@@ -593,11 +635,14 @@ function actorOf(job: Job): Entity {
   return job.gavel.kind === 'Card' ? job.gavel.founder : job.victim;
 }
 
-/** 梦游中的人被收回交通工具（机车/汽车 → 步行）。 */
+/** 梦游/新闻/命运里被收回交通工具（机车/汽车 → 步行，车辆还回供应池）。 */
 function takeVehicle(w: World, player: Entity): void {
   const mount = w.get(player, Mount);
   if (!mount || mount.value === 'Foot') return;
+  const old = mount.value;
   mount.value = 'Foot';
+  if (old === 'Bike') returnToolToPool(w, 'Motorbike');
+  else if (old === 'Car') returnToolToPool(w, 'Car');
   w.send(Msg.MountChanged, { player, mount: 'Foot' });
 }
 
@@ -673,7 +718,8 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       applyGroundEffect(w, effect, job.aim.land, job.gavel);
       return;
     }
-    case 'damage': {
+    case 'damage':
+    case 'alien_attack': {
       if (job.aim?.kind !== 'Land') return;
       applyGroundEffect(w, effect, job.aim.land, job.gavel);
       return;
@@ -707,6 +753,148 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
         place: held.place,
         junction: pos?.tile ?? 0,
       });
+      return;
+    }
+    case 'extend_detention': {
+      const held = w.get(job.victim, Detention);
+      if (!held || held.place !== effect.place || held.term.kind !== 'Turns') return;
+      w.set(job.victim, new Detention(held.place, { kind: 'Turns', n: held.term.n + effect.turns }));
+      job.effected = true;
+      return;
+    }
+    case 'own_demolish': {
+      for (const land of ledger.ownedLands(job.victim)) {
+        const view = ledger.view(land);
+        if (!view || view.level <= 0) continue;
+        const def = w.res(ActiveBoard).def.land(land);
+        if (!ledger.monster(land)) continue;
+        const comp = view.level * (def?.upgradeCost ?? 0);
+        if (comp > 0) ledger.credit(job.victim, comp);
+        job.effected = true;
+        return;
+      }
+      return;
+    }
+    case 'own_expropriate': {
+      for (const land of ledger.ownedLands(job.victim)) {
+        const view = ledger.view(land);
+        if (!view || view.level !== 0) continue;
+        const e = ledger.landEntity(land);
+        if (e === undefined) continue;
+        const owner = w.get(e, Owner);
+        const mortgage = w.get(e, Mortgaged);
+        if (owner) owner.id = null;
+        if (mortgage) mortgage.proceeds = 0;
+        const comp = w.res(ActiveBoard).def.land(land)?.price ?? 0;
+        if (comp > 0) ledger.credit(job.victim, comp);
+        job.effected = true;
+        return;
+      }
+      return;
+    }
+    case 'add_loan': {
+      const bank = w.get(job.victim, BankBalance);
+      if (!bank) return;
+      bank.loan += scale(effect.amount, w.res(GameSession).priceIndex);
+      job.effected = true;
+      return;
+    }
+    case 'steal_deposit': {
+      const actor = job.victim;
+      const actorBank = w.get(actor, BankBalance);
+      if (!actorBank) return;
+      let moved = 0;
+      for (const [player] of ledger.solvent()) {
+        if (player === actor) continue;
+        const bank = w.get(player, BankBalance);
+        if (!bank || bank.deposit <= 0) continue;
+        const take = Math.floor((bank.deposit * effect.percent) / 100);
+        if (take <= 0) continue;
+        bank.deposit -= take;
+        actorBank.deposit += take;
+        moved += take;
+      }
+      if (moved > 0) job.effected = true;
+      return;
+    }
+    case 'take_card': {
+      const actor = job.victim;
+      for (const [player] of ledger.solvent()) {
+        if (player === actor) continue;
+        const hand = w.get(player, Hand);
+        if (!hand || hand.cards.length === 0) continue;
+        const stolen = hand.cards.shift()!;
+        gainCard(w, actor, stolen);
+        job.effected = true;
+      }
+      return;
+    }
+    case 'stock_forfeit': {
+      for (const [id, shares] of ledger.holdingsOf(job.victim)) {
+        const lose = Math.floor((shares * effect.percent) / 100);
+        if (lose <= 0) continue;
+        ledger.setHoldings(job.victim, id, shares - lose);
+        const state = stockStateOf(w, id);
+        if (state) state.floatPool += lose;
+        const gained = lose * ledger.stockPrice(id);
+        if (gained > 0) {
+          const jackpot = w.res(Jackpot);
+          jackpot.pot += gained;
+          w.send(Msg.JackpotChanged, { delta: gained, balance: jackpot.pot, why: 'Forfeit' });
+        }
+        job.effected = true;
+      }
+      return;
+    }
+    case 'sell_stocks': {
+      for (const [id, shares] of ledger.holdingsOf(job.victim)) {
+        if (shares <= 0) continue;
+        const state = stockStateOf(w, id);
+        if (state) state.floatPool += shares;
+        ledger.setHoldings(job.victim, id, 0);
+        ledger.credit(job.victim, shares * ledger.stockPrice(id));
+        job.effected = true;
+      }
+      return;
+    }
+    case 'lose_mount': {
+      const mount = w.get(job.victim, Mount);
+      if (!mount || mount.value === 'Foot') return;
+      takeVehicle(w, job.victim);
+      job.effected = true;
+      return;
+    }
+    case 'liquidate': {
+      const actor = job.victim;
+      let earned = 0;
+      let any = false;
+      const hand = w.get(actor, Hand);
+      if (hand && hand.cards.length > 0) {
+        const set = w.res(ItemCards).set;
+        for (const id of hand.cards) earned += set.find(id)?.costPoints ?? 0;
+        hand.cards.length = 0;
+        any = true;
+      }
+      const inv = w.get(actor, Inventory);
+      if (inv) {
+        const rows = inv.clearAll();
+        for (const [kind, count] of rows) {
+          earned += ITEM_PRICE[kind] * count;
+          returnToolToPool(w, kind, count);
+        }
+        if (rows.length > 0) any = true;
+      }
+      if (earned > 0) ledger.awardPoints(actor, earned);
+      if (any) job.effected = true;
+      return;
+    }
+    case 'savings_dividend': {
+      const bank = w.get(job.victim, BankBalance);
+      if (!bank || bank.loan !== 0 || bank.deposit <= 0) return;
+      const gain = Math.floor((bank.deposit * effect.percent) / 100);
+      if (gain <= 0) return;
+      bank.deposit += gain;
+      job.effected = true;
       return;
     }
     case 'suspend': {
@@ -859,6 +1047,14 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       job.effected = true;
       return;
     }
+    case 'stock_shock':
+    case 'stock_halt':
+    case 'stock_resume':
+    case 'company_jail':
+    case 'company_earnings':
+    case 'company_boost':
+      // 新闻机构档的全局行情效果在 `news.ts` 的 Institution 分支直接落地
+      return;
     default: {
       const never: never = effect;
       throw new Error(`unknown card effect ${String(never)}`);

@@ -356,6 +356,24 @@ export function cardUse(effect: CardEffect): CardUse {
     case 'sleepwalk':
     case 'stock_limit':
     case 'ally':
+    case 'extend_detention':
+    case 'own_demolish':
+    case 'own_expropriate':
+    case 'add_loan':
+    case 'steal_deposit':
+    case 'take_card':
+    case 'stock_forfeit':
+    case 'sell_stocks':
+    case 'lose_mount':
+    case 'liquidate':
+    case 'savings_dividend':
+    case 'alien_attack':
+    case 'stock_shock':
+    case 'stock_halt':
+    case 'stock_resume':
+    case 'company_jail':
+    case 'company_earnings':
+    case 'company_boost':
       return { kind: 'NotYet' };
     default: {
       const never: never = effect;

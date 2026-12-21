@@ -64,10 +64,10 @@ export interface CardBanishGod {
   action: 'banish_god';
 }
 
-/** 按基数收一笔税：基数是钱（现金）还是地（名下地产现值）。 */
+/** 按基数收一笔税：基数是钱（现金）、地（名下地产现值）还是股票（持仓市值）。 */
 export interface CardLevy {
   action: 'levy';
-  basis: 'cash' | 'land_value';
+  basis: 'cash' | 'land_value' | 'stock_value';
   percent: number;
 }
 
@@ -168,6 +168,109 @@ export interface CardAlly {
   turns: number;
 }
 
+/** 新闻「延长刑期/延长住院」（P1-8）：把关在该处的人天数再加 `turns`。 */
+export interface CardExtendDetention {
+  action: 'extend_detention';
+  place: DetentionPlace;
+  turns: number;
+}
+
+/** 命运「强制拆除房屋」：拆自己一块有建筑的地，按楼价补偿现金。 */
+export interface CardOwnDemolish {
+  action: 'own_demolish';
+}
+
+/** 命运「强制征收土地」：收走自己一块空地，按地价补偿现金。 */
+export interface CardOwnExpropriate {
+  action: 'own_expropriate';
+}
+
+/** 命运「被冒名贷款」：直接背上 `amount` 贷款（不经过额度与存款）。 */
+export interface CardAddLoan {
+  action: 'add_loan';
+  amount: number;
+}
+
+/** 命运「侵入银行电脑」：把其他玩家存款的 `percent`% 转进自己存款。 */
+export interface CardStealDeposit {
+  action: 'steal_deposit';
+  percent: number;
+}
+
+/** 命运「生日」：向其他每位有手牌的玩家收一张卡。 */
+export interface CardTakeCard {
+  action: 'take_card';
+}
+
+/** 命运「违约交割」：持仓的 `percent`% 被卖出，所得进奖池。 */
+export interface CardStockForfeit {
+  action: 'stock_forfeit';
+  percent: number;
+}
+
+/** 命运「变卖所有股票」：全部持仓按市价卖出，钱进现金。 */
+export interface CardSellStocks {
+  action: 'sell_stocks';
+}
+
+/** 命运「机车被偷/汽车撞电线杆」：失去载具回步行；车还回供应池。 */
+export interface CardLoseMount {
+  action: 'lose_mount';
+}
+
+/** 命运「变卖卡片道具」：手牌与道具按原价全额换成点券。 */
+export interface CardLiquidate {
+  action: 'liquidate';
+}
+
+/** 新闻「储金红利」：无贷款且有利息的玩家，存款按 `percent`% 增加。 */
+export interface CardSavingsDividend {
+  action: 'savings_dividend';
+  percent: number;
+}
+
+/** 新闻「外星人攻打地球」：范围内清空夺地，范围内未拘留的人丢车住院 3 天。 */
+export interface CardAlienAttack {
+  action: 'alien_attack';
+  area: LandArea;
+}
+
+/** 新闻「股市崩盘/全面上涨」：全市场立即强制跌停/涨停 `days` 天。 */
+export interface CardStockShock {
+  action: 'stock_shock';
+  direction: 'up' | 'down';
+  days: number;
+}
+
+/** 新闻「个股停牌/恢复上市」：随机一支股票停牌 `days` 天 / 随机解除一支停牌。 */
+export interface CardStockHalt {
+  action: 'stock_halt';
+  days: number;
+}
+
+export interface CardStockResume {
+  action: 'stock_resume';
+}
+
+/** 新闻「企业违法超贷」：随机一位企业经营者坐牢 `days` 天。 */
+export interface CardCompanyJail {
+  action: 'company_jail';
+  days: number;
+}
+
+/** 新闻「企业罚款/海外投资/噪音」：随机一家企业记一笔盈亏并强制涨跌停。 */
+export interface CardCompanyEarnings {
+  action: 'company_earnings';
+  amount: number;
+  direction: 'up' | 'down';
+  days: number;
+}
+
+/** 新闻「企业获利倍增」：当月净利大于 10000 的企业利润翻倍，并按原利润决定涨停天数。 */
+export interface CardCompanyBoost {
+  action: 'company_boost';
+}
+
 /** 穷尽表：新增一条动词必须在这里表态（解析、校验、出牌三处都会红）。 */
 export type CardEffect =
   | CardAddCash
@@ -198,7 +301,25 @@ export type CardEffect =
   | CardHibernate
   | CardSleepwalk
   | CardStockLimit
-  | CardAlly;
+  | CardAlly
+  | CardExtendDetention
+  | CardOwnDemolish
+  | CardOwnExpropriate
+  | CardAddLoan
+  | CardStealDeposit
+  | CardTakeCard
+  | CardStockForfeit
+  | CardSellStocks
+  | CardLoseMount
+  | CardLiquidate
+  | CardSavingsDividend
+  | CardAlienAttack
+  | CardStockShock
+  | CardStockHalt
+  | CardStockResume
+  | CardCompanyJail
+  | CardCompanyEarnings
+  | CardCompanyBoost;
 
 /**
  * 卡上的效果打在谁头上：
@@ -350,15 +471,22 @@ function depthOf(raw: unknown): LandDamage {
   throw new Error(`卡面 damage 的 depth 不认识：${JSON.stringify(raw)}`);
 }
 
-function levyBasisOf(raw: string | undefined): 'cash' | 'land_value' {
+function levyBasisOf(raw: string | undefined): 'cash' | 'land_value' | 'stock_value' {
   switch (raw) {
     case 'cash':
       return 'cash';
     case 'land_value':
       return 'land_value';
+    case 'stock_value':
+      return 'stock_value';
     default:
       throw new Error(`卡面 levy 的 basis 不认识：${String(raw)}`);
   }
+}
+
+function directionOf(raw: string | undefined, label: string): 'up' | 'down' {
+  if (raw === 'up' || raw === 'down') return raw;
+  throw new Error(`${label} 的 direction 不认识：${String(raw)}`);
 }
 
 export function parseEffect(raw: unknown): CardEffect {
@@ -439,6 +567,51 @@ function effectOfRaw(raw: RawEffect): CardEffect {
       return { action: 'stock_limit', direction: raw.direction, days: raw.days ?? 3 };
     case 'ally':
       return { action: 'ally', turns: raw.turns ?? 7 };
+    case 'extend_detention':
+      return { action: 'extend_detention', place: placeOf(raw.place), turns: raw.turns ?? 0 };
+    case 'own_demolish':
+      return { action: 'own_demolish' };
+    case 'own_expropriate':
+      return { action: 'own_expropriate' };
+    case 'add_loan':
+      return { action: 'add_loan', amount: raw.amount ?? 0 };
+    case 'steal_deposit':
+      return { action: 'steal_deposit', percent: raw.percent ?? 0 };
+    case 'take_card':
+      return { action: 'take_card' };
+    case 'stock_forfeit':
+      return { action: 'stock_forfeit', percent: raw.percent ?? 0 };
+    case 'sell_stocks':
+      return { action: 'sell_stocks' };
+    case 'lose_mount':
+      return { action: 'lose_mount' };
+    case 'liquidate':
+      return { action: 'liquidate' };
+    case 'savings_dividend':
+      return { action: 'savings_dividend', percent: raw.percent ?? 0 };
+    case 'alien_attack':
+      return { action: 'alien_attack', area: areaOf(raw.area, 'one') };
+    case 'stock_shock':
+      return {
+        action: 'stock_shock',
+        direction: directionOf(raw.direction, 'stock_shock'),
+        days: raw.days ?? 0,
+      };
+    case 'stock_halt':
+      return { action: 'stock_halt', days: raw.days ?? 0 };
+    case 'stock_resume':
+      return { action: 'stock_resume' };
+    case 'company_jail':
+      return { action: 'company_jail', days: raw.days ?? 0 };
+    case 'company_earnings':
+      return {
+        action: 'company_earnings',
+        amount: raw.amount ?? 0,
+        direction: directionOf(raw.direction, 'company_earnings'),
+        days: raw.days ?? 0,
+      };
+    case 'company_boost':
+      return { action: 'company_boost' };
     default:
       throw new Error(`卡面动作不认识：${String(raw.action)}`);
   }
@@ -562,6 +735,38 @@ export class CardSet {
             if (!(e.percent >= 1 && e.percent <= 100)) {
               errs.push(`卡 ${c.id} 的税率是 ${e.percent}%，要写 1..=100`);
             }
+            break;
+          case 'extend_detention':
+            if (!(e.turns > 0)) errs.push(`卡 ${c.id} 的延长天数应为正数：${e.turns}`);
+            break;
+          case 'add_loan':
+            if (!(e.amount > 0)) errs.push(`卡 ${c.id} 的贷款金额应为正数：${e.amount}`);
+            break;
+          case 'steal_deposit':
+          case 'stock_forfeit':
+          case 'savings_dividend':
+            if (!(e.percent >= 1 && e.percent <= 100)) {
+              errs.push(`卡 ${c.id} 的百分比是 ${e.percent}%，要写 1..=100`);
+            }
+            break;
+          case 'stock_shock':
+          case 'stock_halt':
+          case 'company_jail':
+            if (!(e.days > 0)) errs.push(`卡 ${c.id} 的天数应为正数：${e.days}`);
+            break;
+          case 'company_earnings':
+            if (!(e.days > 0)) errs.push(`卡 ${c.id} 的天数应为正数：${e.days}`);
+            if (!(e.amount !== 0)) errs.push(`卡 ${c.id} 的盈亏金额不能为 0`);
+            break;
+          case 'own_demolish':
+          case 'own_expropriate':
+          case 'take_card':
+          case 'sell_stocks':
+          case 'lose_mount':
+          case 'liquidate':
+          case 'stock_resume':
+          case 'company_boost':
+          case 'alien_attack':
             break;
           case 'bank_reject':
             if (!(e.days > 0)) errs.push(`卡 ${c.id} 的拒绝往来天数应为正数：${e.days}`);

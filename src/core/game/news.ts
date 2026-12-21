@@ -13,20 +13,24 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { Rng } from '../rng';
 import { ActiveBoard } from './active';
+import { detain } from './afflict';
 import { parseEffect, type CardEffect, type LandArea } from './cards';
+import { chairmanOf, CompanyLedgers, recordCompanyEntry } from './company';
 import { areaOfLands } from './land';
 import { Landing } from './landing';
+import { forceStockLimit, stockStateOf, suspendStock } from './market';
 import { Msg, type NewsAudience, type NewsFired } from './msgs';
 import { detentionPlaceOf, Heading, Mount, TokenPosition, type DetentionPlace } from './player';
 import { applyGroundEffect, newJob, submitJob, type Step } from './passive';
 import { GameSession, institutionOf, type Institution } from './session';
 import { Ledger } from './settle';
+import { StockId } from './stock';
 
 /** 一条新闻在池子里的位置。**存下标而不是 id 字符串**：存档里不会因改名失效。 */
 export type NewsId = number;
 
 /** 「这条新闻点名哪一位」。 */
-export type PlayerPick = 'RandomOther' | 'Richest' | 'Landlord';
+export type PlayerPick = 'RandomOther' | 'Richest' | 'Landlord' | 'LeastLand' | 'Stockholder';
 
 /** 「全场里的哪一类人」——`EveryoneIf` 带的那把筛子。答案可以是一个空集。 */
 export type FieldFilter =
@@ -60,6 +64,10 @@ function pickOf(raw: unknown): PlayerPick {
       return 'Richest';
     case 'landlord':
       return 'Landlord';
+    case 'least_land':
+      return 'LeastLand';
+    case 'stockholder':
+      return 'Stockholder';
     default:
       throw new Error(`新闻 one 的点名方式不认识：${String(raw)}`);
   }
@@ -167,6 +175,28 @@ export class NewsSet {
           case 'ally':
             if (!(e.turns > 0)) errs.push(`新闻 ${n.id} 的天数是 0`);
             break;
+          case 'extend_detention':
+            if (!(e.turns > 0)) errs.push(`新闻 ${n.id} 的延长天数是 0`);
+            break;
+          case 'add_loan':
+            if (!(e.amount > 0)) errs.push(`新闻 ${n.id} 的贷款金额非法: ${e.amount}`);
+            break;
+          case 'steal_deposit':
+          case 'stock_forfeit':
+          case 'savings_dividend':
+            if (!(e.percent >= 1 && e.percent <= 100)) {
+              errs.push(`新闻 ${n.id} 的百分比是 ${e.percent}%，要写 1..=100`);
+            }
+            break;
+          case 'stock_shock':
+          case 'stock_halt':
+          case 'company_jail':
+            if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的天数是 0`);
+            break;
+          case 'company_earnings':
+            if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的天数是 0`);
+            if (e.amount === 0) errs.push(`新闻 ${n.id} 的盈亏金额不能为 0`);
+            break;
           case 'stock_limit':
             if (!(e.days > 0)) errs.push(`新闻 ${n.id} 的强制涨跌停天数是 0`);
             break;
@@ -186,6 +216,15 @@ export class NewsSet {
           case 'monster':
           case 'demolish':
           case 'steal':
+          case 'own_demolish':
+          case 'own_expropriate':
+          case 'take_card':
+          case 'sell_stocks':
+          case 'lose_mount':
+          case 'liquidate':
+          case 'alien_attack':
+          case 'stock_resume':
+          case 'company_boost':
             break;
           default: {
             const never: never = e;
@@ -234,10 +273,29 @@ export function familyOf(effect: CardEffect): Family {
     case 'hibernate':
     case 'steal':
     case 'ally':
+    case 'extend_detention':
+    case 'own_demolish':
+    case 'own_expropriate':
+    case 'add_loan':
+    case 'steal_deposit':
+    case 'take_card':
+    case 'stock_forfeit':
+    case 'sell_stocks':
+    case 'lose_mount':
+    case 'liquidate':
+    case 'savings_dividend':
       return 'People';
     case 'land_status':
     case 'damage':
+    case 'alien_attack':
       return 'Ground';
+    case 'stock_shock':
+    case 'stock_halt':
+    case 'stock_resume':
+    case 'company_jail':
+    case 'company_earnings':
+    case 'company_boost':
+      return 'Institution';
     case 'auction':
       // 拍卖那一槌打在**地**上：公有地挂牌，所得归银行
       return 'Ground';
@@ -273,6 +331,15 @@ export function mismatch(scope: NewsScope, effect: CardEffect): string | undefin
       return '它放的那一处与作用域筛的那一处不是同一个地方';
     }
     return '它放的是关在某一处的人，而这一条的作用域没筛那一处';
+  }
+  if (effect.action === 'extend_detention') {
+    if (scope.kind === 'EveryoneIf' && scope.filter.kind === 'Detained' && scope.filter.place === effect.place) {
+      return undefined;
+    }
+    if (scope.kind === 'EveryoneIf' && scope.filter.kind === 'Detained') {
+      return '它延长的那一处与作用域筛的那一处不是同一个地方';
+    }
+    return '它延长的是关在某一处的人，而这一条的作用域没筛那一处';
   }
   if (effect.action === 'suspend') {
     if (scope.kind === 'Institution' && scope.what === effect.what) return undefined;
@@ -312,6 +379,18 @@ export function mismatch(scope: NewsScope, effect: CardEffect): string | undefin
     case 'Institution':
       switch (familyOf(effect)) {
         case 'Institution':
+          if (
+            effect.action === 'stock_shock' ||
+            effect.action === 'stock_halt' ||
+            effect.action === 'stock_resume' ||
+            effect.action === 'company_jail' ||
+            effect.action === 'company_earnings' ||
+            effect.action === 'company_boost'
+          ) {
+            return scope.what === 'StockMarket'
+              ? undefined
+              : '这家机构管的是股市，而作用域点的是另一家机构';
+          }
           return '它停的那一家与作用域点的那一家不是同一家机构';
         case 'People':
           return '它打在一个人的身上，而这一条的作用域是一家机构';
@@ -334,6 +413,7 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
   switch (effect.action) {
     case 'land_status':
     case 'damage':
+    case 'alien_attack':
     case 'auction':
       return effect.area;
     case 'add_cash':
@@ -341,6 +421,7 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
     case 'levy':
     case 'detain':
     case 'release':
+    case 'extend_detention':
     case 'buy_land':
     case 'reverse':
     case 'stay':
@@ -362,6 +443,22 @@ export function verbArea(effect: CardEffect): LandArea | undefined {
     case 'sleepwalk':
     case 'stock_limit':
     case 'ally':
+    case 'own_demolish':
+    case 'own_expropriate':
+    case 'add_loan':
+    case 'steal_deposit':
+    case 'take_card':
+    case 'stock_forfeit':
+    case 'sell_stocks':
+    case 'lose_mount':
+    case 'liquidate':
+    case 'savings_dividend':
+    case 'stock_shock':
+    case 'stock_halt':
+    case 'stock_resume':
+    case 'company_jail':
+    case 'company_earnings':
+    case 'company_boost':
       return undefined;
     default: {
       const never: never = effect;
@@ -377,12 +474,14 @@ export function onlyPublic(effect: CardEffect): boolean {
       return true;
     case 'land_status':
     case 'damage':
+    case 'alien_attack':
       return false;
     case 'add_cash':
     case 'deduct_cash':
     case 'levy':
     case 'detain':
     case 'release':
+    case 'extend_detention':
     case 'buy_land':
     case 'reverse':
     case 'stay':
@@ -404,6 +503,22 @@ export function onlyPublic(effect: CardEffect): boolean {
     case 'sleepwalk':
     case 'stock_limit':
     case 'ally':
+    case 'own_demolish':
+    case 'own_expropriate':
+    case 'add_loan':
+    case 'steal_deposit':
+    case 'take_card':
+    case 'stock_forfeit':
+    case 'sell_stocks':
+    case 'lose_mount':
+    case 'liquidate':
+    case 'savings_dividend':
+    case 'stock_shock':
+    case 'stock_halt':
+    case 'stock_resume':
+    case 'company_jail':
+    case 'company_earnings':
+    case 'company_boost':
       return false;
     default: {
       const never: never = effect;
@@ -468,6 +583,25 @@ function people(w: World, scope: NewsScope, actor: Entity): Entity[] {
             }
           }
           return best === null ? [] : [best[2]];
+        }
+        case 'LeastLand': {
+          let best: [number, Entity] | null = null;
+          for (const p of field) {
+            const count = ledger.landCountOf(p);
+            if (best === null || count < best[0]) best = [count, p];
+          }
+          return best === null ? [] : [best[1]];
+        }
+        case 'Stockholder': {
+          let best: [number, Entity] | null = null;
+          for (const p of field) {
+            const total = ledger
+              .holdingsOf(p)
+              .reduce((sum, [, shares]) => sum + Math.max(0, shares), 0);
+            if (total <= 0) continue;
+            if (best === null || total > best[0]) best = [total, p];
+          }
+          return best === null ? [] : [best[1]];
         }
         default: {
           const never: never = scope.pick;
@@ -620,14 +754,78 @@ export function fireNews(w: World, actor: Entity, id: NewsId): boolean {
     case 'Institution': {
       const what = def.scope.what;
       let days = 0;
+      const stockIds = (): string[] => w.q1(StockId).map(([, id]) => id.value);
       for (const effect of def.effects) {
-        if (effect.action !== 'suspend') continue;
-        if (effect.what === 'Bank') {
-          // 原版 02 §8.2：新闻「银行挤兑停止放款」把所有存活玩家的停贷计数设为 N 天
-          for (const [player] of w.res(Ledger).solvent()) w.res(Ledger).haltLending(player, effect.days);
-          days = Math.max(days, effect.days);
-        } else {
-          days = Math.max(days, session.suspensions.suspendStock(effect.days));
+        switch (effect.action) {
+          case 'suspend': {
+            if (effect.what === 'Bank') {
+              // 原版 02 §8.2：新闻「银行挤兑停止放款」把所有存活玩家的停贷计数设为 N 天
+              for (const [player] of w.res(Ledger).solvent()) w.res(Ledger).haltLending(player, effect.days);
+              days = Math.max(days, effect.days);
+            } else {
+              days = Math.max(days, session.suspensions.suspendStock(effect.days));
+            }
+            break;
+          }
+          case 'stock_shock': {
+            const side = effect.direction === 'up' ? 'Up' : 'Down';
+            for (const stock of stockIds()) forceStockLimit(w, stock, side, effect.days);
+            days = Math.max(days, effect.days);
+            break;
+          }
+          case 'stock_halt': {
+            const ids = stockIds();
+            if (ids.length === 0) break;
+            const pick = ids[w.res(Rng).pickNews(0, ids.length - 1)]!;
+            if (suspendStock(w, pick, effect.days)) days = Math.max(days, effect.days);
+            break;
+          }
+          case 'stock_resume': {
+            const halted = stockIds().filter((id) => (stockStateOf(w, id)?.suspendDays ?? 0) > 0);
+            if (halted.length === 0) break;
+            const pick = halted[w.res(Rng).pickNews(0, halted.length - 1)]!;
+            const state = stockStateOf(w, pick);
+            if (state) state.suspendDays = 0;
+            break;
+          }
+          case 'company_jail': {
+            const ledger = w.res(Ledger);
+            const operators: Entity[] = [];
+            for (const stock of stockIds()) {
+              const chair = chairmanOf(ledger, stock);
+              if (chair !== undefined) operators.push(chair);
+            }
+            if (operators.length === 0) break;
+            const target = operators[w.res(Rng).pickNews(0, operators.length - 1)]!;
+            detain(w, target, 'Jail', effect.days);
+            days = Math.max(days, effect.days);
+            break;
+          }
+          case 'company_earnings': {
+            const ids = stockIds();
+            if (ids.length === 0) break;
+            const stock = ids[w.res(Rng).pickNews(0, ids.length - 1)]!;
+            recordCompanyEntry(w, stock, effect.amount, '新闻');
+            forceStockLimit(w, stock, effect.direction === 'up' ? 'Up' : 'Down', effect.days);
+            days = Math.max(days, effect.days);
+            break;
+          }
+          case 'company_boost': {
+            const pages = w
+              .res(CompanyLedgers)
+              .entries()
+              .map(([stock, page]) => [stock, page.net()] as const)
+              .filter(([, net]) => net > 10000);
+            if (pages.length === 0) break;
+            const [stock, profit] = pages[w.res(Rng).pickNews(0, pages.length - 1)]!;
+            recordCompanyEntry(w, stock, profit, '新闻');
+            const upDays = Math.min(15, Math.max(1, Math.floor(profit / 10000)));
+            forceStockLimit(w, stock, 'Up', upDays);
+            days = Math.max(days, upDays);
+            break;
+          }
+          default:
+            break;
         }
       }
       w.send(Msg.NewsFired, {

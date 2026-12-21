@@ -21,6 +21,7 @@ import { carriedBomb, occupancyOnTile, Occupancy } from '../src/core/game/occupa
 import { phase, setPhase, TurnPhase } from '../src/core/game/phase';
 import {
   Ally,
+  BankBalance,
   Detention,
   Hibernation,
   Heading,
@@ -180,32 +181,35 @@ describe('牌堆', () => {
 });
 
 describe('卡面数据', () => {
-  it('命运池七张、校验干净', () => {
+  it('命运池 37 张、校验干净', () => {
     const set = loadFate();
-    expect(set.cards.length).toBe(7);
+    expect(set.cards.length).toBe(37);
     expect(set.validate()).toEqual([]);
-    expect(set.find('fate_001')!.effects).toEqual([
+    expect(set.find('fate_001')!.effects).toEqual([{ action: 'own_demolish' }]);
+    expect(set.find('fate_034')!.effects).toEqual([
       { action: 'detain', place: 'Jail', turns: 3 },
     ]);
   });
 
-  it('命运所得税按现金 5%，均贫/均富卡面配套且校验干净', () => {
+  it('命运池 37 张按固定顺序循环发牌', () => {
+    const total = loadFate().cards.length;
+    const deck = Deck.dealt('fate', total, new Rng(7n));
+    const rng = new Rng(7n);
+    const first = Array.from({ length: total }, () => deck.draw(rng));
+    expect(first).toEqual(Array.from({ length: total }, (_, i) => i));
+    expect(deck.remaining()).toBe(0);
+    expect(deck.draw(rng)).toBe(0);
+  });
+
+  it('命运卡面配套且校验干净，汽车撞电线杆只丢车', () => {
     const fate = loadFate();
-    expect(fate.find('fate_003')!.effects).toEqual([{ action: 'levy', basis: 'cash', percent: 5 }]);
+    expect(fate.find('fate_012')!.effects).toEqual([{ action: 'lose_mount' }]);
     const items = CardSet.fromJson(readJson('cards/item_cards.json'));
     expect(items.validate()).toEqual([]);
     expect(items.find('item_split')!.effects).toEqual([{ action: 'share_cash', scope: 'pair' }]);
     expect(items.find('item_share')!.effects).toEqual([{ action: 'share_cash', scope: 'all' }]);
     expect(items.find('item_split')!.costPoints).toBe(200);
     expect(items.find('item_share')!.costPoints).toBe(200);
-  });
-
-  it('命运所得税实际扣手上现金的 5%', () => {
-    const g = makeGame(new CardSet([loadFate().find('fate_003')!]));
-    step(g);
-    const p = land(g, FATE_TILE);
-    step(g, 2);
-    expect(g.app.world.get(p, Wallet)!.cash).toBe(9_500);
   });
 
   it('不认识的动词与去处当场报错', () => {
@@ -223,8 +227,8 @@ describe('卡面数据', () => {
 });
 
 describe('命运格落格', () => {
-  it('第一张是入狱：挂拘留、挪到死胡同、开卡面窗口，不动现金', () => {
-    const g = makeGame();
+  it('抽到入狱命运：挂拘留、挪到死胡同、开卡面窗口，不动现金', () => {
+    const g = makeGame(new CardSet([loadFate().find('fate_034')!]));
     const w = g.app.world;
     step(g);
     const p = land(g, FATE_TILE);
@@ -236,11 +240,11 @@ describe('命运格落格', () => {
       { player: p, place: 'Jail', junction: 2, end: { col: 4, row: 0 } },
     ]);
     expect(g.ev.of(Msg.CashChanged)).toEqual([]);
-    expect(g.ev.of(Msg.CardDrawn).map((m) => m.card.id)).toEqual(['fate_001']);
+    expect(g.ev.of(Msg.CardDrawn).map((m) => m.card.id)).toEqual(['fate_034']);
 
     expect(w.res(PendingDecision).active()).toEqual([
       p,
-      { kind: 'Card', card: { id: 'fate_001', title: '命运', desc: '直接入狱！' } },
+      { kind: 'Card', card: { id: 'fate_034', title: '坐牢（一）', desc: '直接入狱 3 天。' } },
     ]);
   });
 
@@ -269,6 +273,57 @@ describe('命运格落格', () => {
     expect(tax.ev.of(Msg.CashChanged)).toEqual([{ player: p1, delta: -5_000, balance: 5_000 }]);
   });
 
+  it('命运：强制拆除自家楼按层补偿，强制征收空地带地价补偿', () => {
+    const board = loadBoard('prototype');
+    for (const [id, level] of [
+      ['fate_001', 2],
+      ['fate_002', 0],
+    ] as const) {
+      const g = makeGame(new CardSet([loadFate().find(id)!]));
+      const w = g.app.world;
+      step(g);
+      const p = g.order.current()!;
+      const e = w.res(ActiveBoard).lands.get(0)!;
+      const ledger = w.res(Ledger);
+      w.get(e, Owner)!.id = ledger.idOf(p)!;
+      w.get(e, BuildingLevel)!.level = level;
+      const def = board.land(0)!;
+      const comp = level > 0 ? level * (def.upgradeCost ?? 0) : (def.price ?? 0);
+      const before = w.get(p, Wallet)!.cash;
+      land(g, FATE_TILE);
+      answer(g);
+      expect(w.get(e, BuildingLevel)!.level).toBe(0);
+      expect(w.get(e, Owner)!.id).toBe(id === 'fate_002' ? null : ledger.idOf(p));
+      expect(w.get(p, Wallet)!.cash).toBe(before + comp);
+    }
+  });
+
+  it('命运：冒名贷款直接背债；侵入银行转走他人 10% 存款进自己存款', () => {
+    const g = makeGame(new CardSet([loadFate().find('fate_003')!]));
+    const w = g.app.world;
+    step(g);
+    const p = g.order.current()!;
+    const bank = w.get(p, BankBalance)!;
+    const loanBefore = bank.loan;
+    land(g, FATE_TILE);
+    answer(g);
+    expect(bank.loan).toBe(loanBefore + 10_000);
+
+    const g2 = makeGame(new CardSet([loadFate().find('fate_005')!]));
+    const w2 = g2.app.world;
+    step(g2);
+    const p0 = g2.order.current()!;
+    const p1 = g2.players.find((x) => x !== p0)!;
+    const b0 = w2.get(p0, BankBalance)!;
+    const b1 = w2.get(p1, BankBalance)!;
+    b0.deposit = 500;
+    b1.deposit = 1000;
+    land(g2, FATE_TILE);
+    answer(g2);
+    expect(b0.deposit).toBe(600);
+    expect(b1.deposit).toBe(900);
+  });
+
   it('扣不起当场破产，卡面照样挂出来', () => {
     const g = makeGame(new CardSet([card('tax', [{ action: 'deduct_cash', amount: 5000 }])]));
     const w = g.app.world;
@@ -294,7 +349,7 @@ describe('命运格落格', () => {
   });
 
   it('两张拘留比长度：短的不覆盖长的，长的覆盖短的', () => {
-    const g = makeGame();
+    const g = makeGame(new CardSet([loadFate().find('fate_034')!]));
     const w = g.app.world;
     step(g);
     const p = g.order.current()!;

@@ -422,7 +422,7 @@ export interface MortgageDone {
 
 // ===== 乐透（P8）=====
 
-export type JackpotWhy = 'Ticket' | 'Interest' | 'PaidOut';
+export type JackpotWhy = 'Ticket' | 'Interest' | 'PaidOut' | 'Forfeit';
 
 /** 站在彩票中心买一注。 */
 export interface BuyTicketRequested {

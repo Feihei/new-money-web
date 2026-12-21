@@ -1,121 +1,254 @@
 [
 	{
 		"id": "news_001",
-		"title": "财政补贴发放",
-		"desc": "每个在场玩家进账 $1500",
-		"scope": "everyone",
-		"effects": [{"action": "add_cash", "amount": 1500}]
+		"title": "囚犯无罪开释",
+		"desc": "所有在狱玩家立刻无罪出狱。",
+		"scope": {"everyone_if": {"detained": "jail"}},
+		"effects": [{"action": "release", "place": "jail"}]
 	},
 	{
 		"id": "news_002",
-		"title": "稽查现金大户",
-		"desc": "手上现金最多的一位付出 $3000",
-		"scope": {"one": "richest"},
-		"effects": [{"action": "deduct_cash", "amount": 3000}]
+		"title": "囚犯延长刑期",
+		"desc": "在狱玩家刑期各延长 3 天。",
+		"scope": {"everyone_if": {"detained": "jail"}},
+		"effects": [{"action": "extend_detention", "place": "jail", "turns": 3}]
 	},
 	{
 		"id": "news_003",
-		"title": "街头劫案",
-		"desc": "随机另一位玩家付出 $2000 —— 挨打的不是踩格的人",
-		"scope": {"one": "random_other"},
-		"effects": [{"action": "deduct_cash", "amount": 2000}]
-	},
-	{
-		"id": "news_004",
-		"title": "外星人攻打地球",
-		"desc": "播报者脚下那一整条街的建筑被夷为平地，土地一并收回",
-		"scope": "around",
-		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": "street"}]
-	},
-	{
-		"id": "news_005",
-		"title": "山洪爆发土地流失",
-		"desc": "播报者脚下这一带（前后各一格）的房屋与土地一起没了",
-		"scope": "around",
-		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": {"nearby": {"span": 1}}}]
-	},
-	{
-		"id": "news_006",
-		"title": "这一带地价调涨",
-		"desc": "播报者脚下那一整条街租金翻倍，5 个回合之后自己失效",
-		"scope": "around",
-		"effects": [{"action": "land_status", "status": "price_hike", "days": 5, "area": "street"}]
-	},
-	{
-		"id": "news_007",
-		"title": "地价税开征",
-		"desc": "每个在场玩家按名下地产现值的 5% 补缴地价税",
-		"scope": "everyone",
-		"effects": [{"action": "levy", "basis": "land_value", "percent": 5}]
-	},
-	{
-		"id": "news_008",
-		"title": "所得税申报",
-		"desc": "每个在场玩家按手上现金的 5% 缴所得税",
-		"scope": "everyone",
-		"effects": [{"action": "levy", "basis": "cash", "percent": 5}]
-	},
-	{
-		"id": "news_009",
-		"title": "表扬第一大地主",
-		"desc": "名下地产最多的一位领走 $3000 奖金；场上还没人买到地时，这一条谁都不点名",
-		"scope": {"one": "landlord"},
-		"effects": [{"action": "add_cash", "amount": 3000}]
-	},
-	{
-		"id": "news_010",
-		"title": "豪雨袭城",
-		"desc": "走路的那几位原地停留 1 回合 —— 开车的不受影响",
-		"scope": {"everyone_if": "on_foot"},
-		"effects": [{"action": "stay", "turns": 1}]
-	},
-	{
-		"id": "news_011",
-		"title": "交通堵塞",
-		"desc": "开车的那几位原地停留 1 回合 —— 走路的反而照常前进",
-		"scope": {"everyone_if": "riding"},
-		"effects": [{"action": "stay", "turns": 1}]
-	},
-	{
-		"id": "news_012",
-		"title": "医院传出好消息",
-		"desc": "所有住院的人立刻出院，从那条分支的接入点继续走",
+		"title": "病患提前出院",
+		"desc": "所有住院玩家立刻出院。",
 		"scope": {"everyone_if": {"detained": "hospital"}},
 		"effects": [{"action": "release", "place": "hospital"}]
 	},
 	{
-		"id": "news_013",
-		"title": "公有土地公开拍卖",
-		"desc": "播报者脚下那一整条街还没有主人的地一块块挂牌竞价，所得归银行——有主的地不在名单上",
-		"scope": "around",
-		"effects": [{"action": "auction", "area": "street"}]
+		"id": "news_004",
+		"title": "延长住院",
+		"desc": "住院玩家各多住 3 天。",
+		"scope": {"everyone_if": {"detained": "hospital"}},
+		"effects": [{"action": "extend_detention", "place": "hospital", "turns": 3}]
 	},
 	{
-		"id": "news_014",
-		"title": "政府强制征收",
-		"desc": "播报者脚下最近那一块地房屋同灭、土地收回，业主拿不到一分补偿",
+		"id": "news_005",
+		"title": "外星人攻打地球",
+		"desc": "播报者脚下这一带的房屋与土地被夷平；范围内未被拘留的人丢车并住院 3 天。",
+		"scope": "around",
+		"effects": [{"action": "alien_attack", "area": {"nearby": {"span": 1}}}]
+	},
+	{
+		"id": "news_006",
+		"title": "外星怪兽摧毁建筑一栋",
+		"desc": "播报者脚下最近的那块地连房屋带地主一起被夷平。",
 		"scope": "around",
 		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": "one"}]
 	},
 	{
+		"id": "news_007",
+		"title": "地段地价上涨",
+		"desc": "播报者脚下那一整条街地价上涨、租金翻倍 5 回合。",
+		"scope": "around",
+		"effects": [{"action": "land_status", "status": "price_hike", "days": 5, "area": "street"}]
+	},
+	{
+		"id": "news_008",
+		"title": "公开拍卖公有土地",
+		"desc": "播报者脚下那一整条街的无主地块挂牌竞价，所得归银行。",
+		"scope": "around",
+		"effects": [{"action": "auction", "area": "street"}]
+	},
+	{
+		"id": "news_009",
+		"title": "表扬第一大地主",
+		"desc": "名下地产最多的一位领走 $10000 奖金；还没人买到地时不点名。",
+		"scope": {"one": "landlord"},
+		"effects": [{"action": "add_cash", "amount": 10000}]
+	},
+	{
+		"id": "news_010",
+		"title": "补助土地最少者",
+		"desc": "名下地产最少的一位（0 块也算）领走 $5000 补助。",
+		"scope": {"one": "least_land"},
+		"effects": [{"action": "add_cash", "amount": 5000}]
+	},
+	{
+		"id": "news_011",
+		"title": "表扬股市大户",
+		"desc": "持股总股数最多的一位领走 $10000 奖金。",
+		"scope": {"one": "stockholder"},
+		"effects": [{"action": "add_cash", "amount": 10000}]
+	},
+	{
+		"id": "news_012",
+		"title": "所得税",
+		"desc": "每个在场玩家按手上现金的 5% 缴所得税。",
+		"scope": "everyone",
+		"effects": [{"action": "levy", "basis": "cash", "percent": 5}]
+	},
+	{
+		"id": "news_013",
+		"title": "地价税",
+		"desc": "每个在场玩家按名下地产现值的 5% 补缴地价税。",
+		"scope": "everyone",
+		"effects": [{"action": "levy", "basis": "land_value", "percent": 5}]
+	},
+	{
+		"id": "news_014",
+		"title": "证交税",
+		"desc": "每个在场玩家按持仓市值的 5% 缴证交税。",
+		"scope": "everyone",
+		"effects": [{"action": "levy", "basis": "stock_value", "percent": 5}]
+	},
+	{
 		"id": "news_015",
-		"title": "这一带地价调跌",
-		"desc": "播报者脚下那一整条街的过路费减半 5 天——与「这一带地价调涨」互为抵消，后播的那条盖掉前一条",
+		"title": "闹鬼，地价下跌",
+		"desc": "播报者脚下那一整条街的过路费减半 5 天。",
 		"scope": "around",
 		"effects": [{"action": "land_status", "status": "price_drop", "days": 5, "area": "street"}]
 	},
 	{
 		"id": "news_016",
-		"title": "股市临时停牌",
-		"desc": "接下来 3 天股市不开盘：下单不受理、行情也不往前走，价格冻在停牌那一刻（分红照发）",
-		"scope": {"institution": "stock_market"},
-		"effects": [{"action": "suspend", "what": "stock_market", "days": 3}]
+		"title": "瓦斯爆炸",
+		"desc": "播报者脚下最近的那块地建筑降 1 级。",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"degrade": {"levels": 1}}, "area": "one"}]
 	},
 	{
 		"id": "news_017",
+		"title": "豪雨，行人停一回合",
+		"desc": "步行的玩家原地停留 1 回合；开车的不受影响。",
+		"scope": {"everyone_if": "on_foot"},
+		"effects": [{"action": "stay", "turns": 1}]
+	},
+	{
+		"id": "news_018",
+		"title": "交通阻塞",
+		"desc": "有交通工具的玩家原地停留 1 回合；步行的照常前进。",
+		"scope": {"everyone_if": "riding"},
+		"effects": [{"action": "stay", "turns": 1}]
+	},
+	{
+		"id": "news_019",
+		"title": "强烈地震",
+		"desc": "播报者脚下那一整条街的建筑各降 1 级。",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"degrade": {"levels": 1}}, "area": "street"}]
+	},
+	{
+		"id": "news_020",
+		"title": "山洪，土地流失",
+		"desc": "播报者脚下最近的那块地连房屋带土地一起没了。",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"clear": {"seize": true}}, "area": "one"}]
+	},
+	{
+		"id": "news_021",
+		"title": "超级台风",
+		"desc": "播报者脚下附近一带的建筑各降 1 级，不伤人。",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"degrade": {"levels": 1}}, "area": {"nearby": {"span": 1}}}]
+	},
+	{
+		"id": "news_022",
+		"title": "龙卷风",
+		"desc": "播报者脚下最近的那块地建筑降 1 级。",
+		"scope": "around",
+		"effects": [{"action": "damage", "depth": {"degrade": {"levels": 1}}, "area": "one"}]
+	},
+	{
+		"id": "news_023",
 		"title": "银行停止放款",
-		"desc": "接下来 3 天银行暂停放款：不能申请新贷款，人类在 ATM 只能存款不能取款——存款与还款照办，欠着的钱不会因为这条新闻变成逾期",
+		"desc": "接下来 15 天银行暂停放款：不能申请新贷款。",
 		"scope": {"institution": "bank"},
-		"effects": [{"action": "suspend", "what": "bank", "days": 3}]
+		"effects": [{"action": "suspend", "what": "bank", "days": 15}]
+	},
+	{
+		"id": "news_024",
+		"title": "储金红利 10%",
+		"desc": "存活且没有贷款的玩家，存款增加 10%。",
+		"scope": "everyone",
+		"effects": [{"action": "savings_dividend", "percent": 10}]
+	},
+	{
+		"id": "news_025",
+		"title": "股市崩盘",
+		"desc": "12 支股票全部立即强制跌停 1 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "stock_shock", "direction": "down", "days": 1}]
+	},
+	{
+		"id": "news_026",
+		"title": "股市全面上涨",
+		"desc": "12 支股票全部立即强制涨停 1 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "stock_shock", "direction": "up", "days": 1}]
+	},
+	{
+		"id": "news_027",
+		"title": "股市暂停交易",
+		"desc": "接下来 10 天股市不开盘：下单不受理、行情冻住。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "suspend", "what": "stock_market", "days": 10}]
+	},
+	{
+		"id": "news_028",
+		"title": "个股停牌",
+		"desc": "随机一支股票停牌 15 天（停牌期间买卖不受理）。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "stock_halt", "days": 15}]
+	},
+	{
+		"id": "news_029",
+		"title": "个股恢复上市",
+		"desc": "随机一支停牌股恢复上市。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "stock_resume"}]
+	},
+	{
+		"id": "news_030",
+		"title": "企业违法超贷",
+		"desc": "随机一家企业的经营者坐牢 5 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_jail", "days": 5}]
+	},
+	{
+		"id": "news_031",
+		"title": "工厂排污罚款",
+		"desc": "随机一家企业当月盈余减少 $10000，股票强制跌停 3 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_earnings", "amount": -10000, "direction": "down", "days": 3}]
+	},
+	{
+		"id": "news_032",
+		"title": "海外投资获利",
+		"desc": "随机一家企业当月盈余增加 $20000，股票强制涨停 3 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_earnings", "amount": 20000, "direction": "up", "days": 3}]
+	},
+	{
+		"id": "news_033",
+		"title": "海外投资亏损",
+		"desc": "随机一家企业当月盈余减少 $20000，股票强制跌停 4 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_earnings", "amount": -20000, "direction": "down", "days": 4}]
+	},
+	{
+		"id": "news_034",
+		"title": "违规开发山坡地",
+		"desc": "随机一家企业当月盈余减少 $10000，股票强制跌停 3 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_earnings", "amount": -10000, "direction": "down", "days": 3}]
+	},
+	{
+		"id": "news_035",
+		"title": "制造噪音",
+		"desc": "随机一家企业当月盈余减少 $5000，股票强制跌停 3 天。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_earnings", "amount": -5000, "direction": "down", "days": 3}]
+	},
+	{
+		"id": "news_036",
+		"title": "企业获利倍增",
+		"desc": "随机一家当月盈余超过 $10000 的企业利润翻倍，并按利润规模强制涨停。",
+		"scope": {"institution": "stock_market"},
+		"effects": [{"action": "company_boost"}]
 	}
 ]

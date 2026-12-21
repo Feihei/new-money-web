@@ -2,50 +2,260 @@
 	{
 		"id": "fate_001",
 		"type": "fate",
-		"title": "命运",
-		"desc": "直接入狱！",
-		"effects": [{"action": "detain", "place": "jail", "turns": 3}]
+		"title": "强制拆除房屋",
+		"desc": "名下有一栋房时，强制拆除一栋，按楼层与楼价补偿现金。",
+		"effects": [{"action": "own_demolish"}]
+	},
+	{
+		"id": "fate_002",
+		"type": "fate",
+		"title": "强制征收土地",
+		"desc": "名下有空地时，强制征收一块，按地价补偿现金。",
+		"effects": [{"action": "own_expropriate"}]
 	},
 	{
 		"id": "fate_003",
 		"type": "fate",
-		"title": "命运",
-		"desc": "缴纳所得税（手上现金的 5%）",
-		"effects": [{"action": "levy", "basis": "cash", "percent": 5}]
+		"title": "被冒名贷款",
+		"desc": "被冒名背上 $10000 贷款。",
+		"effects": [{"action": "add_loan", "amount": 10000}]
 	},
 	{
 		"id": "fate_004",
 		"type": "fate",
-		"title": "命运",
-		"desc": "银行利息 $4000",
-		"effects": [{"action": "add_cash", "amount": 4000}]
+		"title": "支票跳票",
+		"desc": "支票跳票，银行拒绝往来 30 天。",
+		"effects": [{"action": "bank_reject", "days": 30}]
 	},
 	{
 		"id": "fate_005",
 		"type": "fate",
-		"title": "命运",
-		"desc": "中了大奖 $15000",
-		"effects": [{"action": "add_cash", "amount": 15000}]
+		"title": "侵入银行电脑",
+		"desc": "挪用其他玩家存款的 10%，转进自己的存款。",
+		"effects": [{"action": "steal_deposit", "percent": 10}]
 	},
 	{
 		"id": "fate_006",
 		"type": "fate",
-		"title": "命运",
-		"desc": "物业税 $3000",
-		"effects": [{"action": "deduct_cash", "amount": 3000}]
+		"title": "生日快乐",
+		"desc": "向每位有手牌的玩家收一张卡。",
+		"effects": [{"action": "take_card"}]
 	},
 	{
 		"id": "fate_007",
 		"type": "fate",
-		"title": "命运",
-		"desc": "掉进水沟，住院 3 天",
-		"effects": [{"action": "detain", "place": "hospital", "turns": 3}]
+		"title": "出国观光",
+		"desc": "出国观光，3 回合不在场上。",
+		"effects": [{"action": "detain", "place": "away", "turns": 3}]
 	},
 	{
 		"id": "fate_008",
 		"type": "fate",
-		"title": "命运",
-		"desc": "出国旅游，3 回合不在场上",
+		"title": "被外星人绑架",
+		"desc": "被外星人绑架，3 回合不在场上。",
 		"effects": [{"action": "detain", "place": "away", "turns": 3}]
+	},
+	{
+		"id": "fate_009",
+		"type": "fate",
+		"title": "违约交割",
+		"desc": "持有的每支股票被卖出 10%，款项全部进奖池。",
+		"effects": [{"action": "stock_forfeit", "percent": 10}]
+	},
+	{
+		"id": "fate_010",
+		"type": "fate",
+		"title": "变卖所有股票",
+		"desc": "所有股票按市价卖出，款项进现金。",
+		"effects": [{"action": "sell_stocks"}]
+	},
+	{
+		"id": "fate_011",
+		"type": "fate",
+		"title": "机车被偷",
+		"desc": "机车被偷，改回步行，车辆还回商店库存。",
+		"effects": [{"action": "lose_mount"}]
+	},
+	{
+		"id": "fate_012",
+		"type": "fate",
+		"title": "汽车撞电线杆",
+		"desc": "汽车全毁，改回步行，车辆还回商店库存。",
+		"effects": [{"action": "lose_mount"}]
+	},
+	{
+		"id": "fate_013",
+		"type": "fate",
+		"title": "掉进水沟",
+		"desc": "掉进水沟，先丢车，再住院 3 天。",
+		"effects": [{"action": "lose_mount"}, {"action": "detain", "place": "hospital", "turns": 3}]
+	},
+	{
+		"id": "fate_014",
+		"type": "fate",
+		"title": "骑机车摔伤",
+		"desc": "骑机车摔伤，先丢车，再住院 3 天。",
+		"effects": [{"action": "lose_mount"}, {"action": "detain", "place": "hospital", "turns": 3}]
+	},
+	{
+		"id": "fate_015",
+		"type": "fate",
+		"title": "行人闯越马路",
+		"desc": "行人闯越马路，罚款 $3000。",
+		"effects": [{"action": "deduct_cash", "amount": 3000}]
+	},
+	{
+		"id": "fate_016",
+		"type": "fate",
+		"title": "骑机车未戴安全帽",
+		"desc": "骑机车未戴安全帽，罚款 $3000。",
+		"effects": [{"action": "deduct_cash", "amount": 3000}]
+	},
+	{
+		"id": "fate_017",
+		"type": "fate",
+		"title": "汽车超速",
+		"desc": "汽车超速，罚款 $3000。",
+		"effects": [{"action": "deduct_cash", "amount": 3000}]
+	},
+	{
+		"id": "fate_018",
+		"type": "fate",
+		"title": "请所有人吃大餐",
+		"desc": "请所有人吃大餐，花费 $6000 付给银行。",
+		"effects": [{"action": "deduct_cash", "amount": 6000}]
+	},
+	{
+		"id": "fate_019",
+		"type": "fate",
+		"title": "乱丢垃圾",
+		"desc": "乱丢垃圾，罚款 $600。",
+		"effects": [{"action": "deduct_cash", "amount": 600}]
+	},
+	{
+		"id": "fate_020",
+		"type": "fate",
+		"title": "小狗随地便溺",
+		"desc": "小狗随地便溺，罚款 $1500。",
+		"effects": [{"action": "deduct_cash", "amount": 1500}]
+	},
+	{
+		"id": "fate_021",
+		"type": "fate",
+		"title": "路边捡到钱",
+		"desc": "路边捡到钱，进账 $1000。",
+		"effects": [{"action": "add_cash", "amount": 1000}]
+	},
+	{
+		"id": "fate_022",
+		"type": "fate",
+		"title": "路边捡到钱",
+		"desc": "路边捡到钱，进账 $2000。",
+		"effects": [{"action": "add_cash", "amount": 2000}]
+	},
+	{
+		"id": "fate_023",
+		"type": "fate",
+		"title": "路边捡到钱",
+		"desc": "路边捡到钱，进账 $3000。",
+		"effects": [{"action": "add_cash", "amount": 3000}]
+	},
+	{
+		"id": "fate_024",
+		"type": "fate",
+		"title": "遗失钱包",
+		"desc": "遗失钱包，损失 $1000。",
+		"effects": [{"action": "deduct_cash", "amount": 1000}]
+	},
+	{
+		"id": "fate_025",
+		"type": "fate",
+		"title": "遗失钱包",
+		"desc": "遗失钱包，损失 $2000。",
+		"effects": [{"action": "deduct_cash", "amount": 2000}]
+	},
+	{
+		"id": "fate_026",
+		"type": "fate",
+		"title": "意外获得遗产",
+		"desc": "意外获得遗产 $10000。",
+		"effects": [{"action": "add_cash", "amount": 10000}]
+	},
+	{
+		"id": "fate_027",
+		"type": "fate",
+		"title": "被倒会",
+		"desc": "被倒会，损失 $8000。",
+		"effects": [{"action": "deduct_cash", "amount": 8000}]
+	},
+	{
+		"id": "fate_028",
+		"type": "fate",
+		"title": "发票中奖",
+		"desc": "发票中奖，进账 $4000。",
+		"effects": [{"action": "add_cash", "amount": 4000}]
+	},
+	{
+		"id": "fate_029",
+		"type": "fate",
+		"title": "发票中奖",
+		"desc": "发票中奖，进账 $6000。",
+		"effects": [{"action": "add_cash", "amount": 6000}]
+	},
+	{
+		"id": "fate_030",
+		"type": "fate",
+		"title": "发票中奖",
+		"desc": "发票中奖，进账 $8000。",
+		"effects": [{"action": "add_cash", "amount": 8000}]
+	},
+	{
+		"id": "fate_031",
+		"type": "fate",
+		"title": "缴交保险金",
+		"desc": "缴交保险金 $5000。",
+		"effects": [{"action": "deduct_cash", "amount": 5000}]
+	},
+	{
+		"id": "fate_032",
+		"type": "fate",
+		"title": "领取保险金",
+		"desc": "领取保险金 $5000。",
+		"effects": [{"action": "add_cash", "amount": 5000}]
+	},
+	{
+		"id": "fate_033",
+		"type": "fate",
+		"title": "变卖卡片道具",
+		"desc": "所有卡片与道具按原价全额换成点券。",
+		"effects": [{"action": "liquidate"}]
+	},
+	{
+		"id": "fate_034",
+		"type": "fate",
+		"title": "坐牢（一）",
+		"desc": "直接入狱 3 天。",
+		"effects": [{"action": "detain", "place": "jail", "turns": 3}]
+	},
+	{
+		"id": "fate_035",
+		"type": "fate",
+		"title": "坐牢（二）",
+		"desc": "直接入狱 5 天。",
+		"effects": [{"action": "detain", "place": "jail", "turns": 5}]
+	},
+	{
+		"id": "fate_036",
+		"type": "fate",
+		"title": "坐牢（三）",
+		"desc": "直接入狱 7 天。",
+		"effects": [{"action": "detain", "place": "jail", "turns": 7}]
+	},
+	{
+		"id": "fate_037",
+		"type": "fate",
+		"title": "坐牢（四）",
+		"desc": "直接入狱 9 天。",
+		"effects": [{"action": "detain", "place": "jail", "turns": 9}]
 	}
 ]
