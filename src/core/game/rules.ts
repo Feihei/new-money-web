@@ -25,7 +25,6 @@ export class GameRules {
   depositRate = 0.10;
   /** 贷款借期（原版 02 §8.4）：90 天，到期日遇周日/节假日顺延；贷款本身不计息。 */
   loanTermDays = 90;
-  stockBaseDrift = 0.002;
   dividendDay = 15;
   dividendRate = 0.015;
   maxPriceHistory = 50;

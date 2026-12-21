@@ -183,9 +183,9 @@ export class HolidaySet {
     return undefined;
   }
 
-  /** 股市今天开不开：周末 ∪ 节假日。银行不看这一条（全年无休）。 */
+  /** 股市今天开不开（原版 03 §4.2）：星期日 ∪ 节假日（星期六照常开盘）。银行不看这一条（全年无休）。 */
   isMarketClosed(date: GameDate): boolean {
-    return date.isWeekend() || this.holidayName(date) !== undefined;
+    return date.weekday() === 7 || this.holidayName(date) !== undefined;
   }
 }
 

@@ -35,7 +35,13 @@ import {
 } from './gods';
 import { buildOpSystem, Landing, classifyLandingSystem, closeLandingSystem, decisionSystem, PendingDecision, settlePropertyLanding } from './landing';
 import { spawnLands } from './land';
-import { marketTickOnDayEndSystem, ageSuspensionsSystem, settleMarketLanding, tradeRequestSystem } from './market';
+import {
+  marketTickOnDayEndSystem,
+  ageSuspensionsSystem,
+  settleMarketLanding,
+  tradeRequestSystem,
+  refreshStockQuotas,
+} from './market';
 import { NewsSet, settleNewsLandingSystem } from './news';
 import { MagicFilterOverride, MagicRitual, magicSpellSystem, settleMagicLandingSystem } from './magic';
 import { ArcadeDeal, minigameScoreSystem, settleArcadeLanding } from './minigame';
@@ -63,7 +69,7 @@ import { GameSession } from './session';
 import { Ledger } from './settle';
 import { chairmanFreebieSystem, settleShopLanding, shopOpSystem, ShopStock } from './shop';
 import { expireLandStatusSystem } from './status';
-import { MarketClock, PriceHistory, StockId, StockPrice, StockSet } from './stock';
+import { MarketClock, PriceHistory, StockId, StockPrice, StockSet, StockState } from './stock';
 import { PassiveGate, passiveAnswerSystem } from './passive';
 import {
   advanceBeatClockSystem,
@@ -164,7 +170,12 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
 
   const stocks = config.stocks ?? new StockSet([]);
   for (const def of stocks.stocks) {
-    world.spawn(new StockId(def.id), new StockPrice(def.base_price), new PriceHistory());
+    world.spawn(
+      new StockId(def.id),
+      new StockPrice(def.base_price),
+      new PriceHistory(),
+      new StockState(def.base_price, 0, 0, 0, 0, 0, def.outstanding_shares, 0),
+    );
   }
 
   world.setRes(rules);
@@ -216,6 +227,8 @@ export function beginGame(world: World, config: GameConfig): GameHandles {
     if (player !== undefined) world.set(player, p.controller ?? Controller.human());
   });
 
+  // 开局按流通池摇一次每回合可买量（原版 03 §4.7：载入地图时调用一次）
+  refreshStockQuotas(world);
   setPhase(world, 'TurnStart');
   return { players, order, session, rules, villains };
 }

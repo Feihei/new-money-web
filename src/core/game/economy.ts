@@ -5,7 +5,7 @@ import { dateOf, type GameDate, type HolidaySet } from './calendar';
 import type { God } from './gods';
 import type { DetentionPlace } from './player';
 import type { GameRules } from './rules';
-import type { StockDef } from './stock';
+import type { StockDef, StockTrend } from './stock';
 
 export type LandStatus = 'PriceHike' | 'PriceDrop' | 'Sealed';
 
@@ -374,21 +374,88 @@ export function redeemCost(principal: number, rules: GameRules): number {
   return Math.floor((principal * rules.redeemPercent) / 100);
 }
 
-// ===== 股票（stock_market.gd）=====
+// ===== 股票（原版 03 §4）=====
 
-/** 推进一只股一个 tick：`new = old × (1 + baseDrift + noise)`，clamp 后四舍五入到分。 */
-export function stockTick(
-  price: number,
+export type StockForce = 'Up' | 'Down';
+
+export interface StockStep {
+  price: number;
+  momentum: number;
+  impulse: number;
+}
+
+/** 价格档位（03 §4.4）：以候选价 `cand` 决定最小变动单位。 */
+export function stockTickSize(cand: number): number {
+  if (cand < 5) return 0.01;
+  if (cand < 15) return 0.05;
+  if (cand < 50) return 0.1;
+  if (cand < 150) return 0.5;
+  return 1;
+}
+
+/**
+ * 价格换算（03 §4.4 `fcn_00428ec5`）：候选价 = 昨收 × (pct + 100) / 100；
+ * 涨幅/跌幅都向零取整到档位 tick 的整数倍（取整的是**涨跌额**，不是把价格对齐到网格）；
+ * 结果夹在 1..9999。单日涨跌不会超过 ±10%。
+ */
+export function adjustStockPrice(prev: number, pct: number): number {
+  const cand = (prev * (pct + 100)) / 100;
+  const tick = stockTickSize(cand);
+  // 按 tick 的整数倍向零取整；加 1e-9 抵掉「正好整格」被浮点算成少一格（如 10×1.05 的 0.5/0.05）
+  const steps = Math.floor((Math.abs(cand - prev) + 1e-9) / tick);
+  const delta = steps * tick;
+  const result = pct > 0 ? prev + delta : prev - delta;
+  const clamped = result < 1 ? 1 : result > 9999 ? 9999 : result;
+  return Math.fround(clamped);
+}
+
+/** 涨跌五态（03 §4.5）：与昨收比，到 ±10% 极限价即涨停/跌停。 */
+export function stockTrend(prevClose: number, price: number): StockTrend {
+  if (price > prevClose) return price >= adjustStockPrice(prevClose, 10) ? 'LimitUp' : 'Up';
+  if (price < prevClose) return price <= adjustStockPrice(prevClose, -10) ? 'LimitDown' : 'Down';
+  return 'Flat';
+}
+
+/** 大盘扰动 M（03 §4.3）：`(rand() − 16384) / 4097`，rand 返回 0..32767。 */
+export function stockMarketDrift(rand: () => number): number {
+  return Math.fround((rand() - 16384) / 4097);
+}
+
+/**
+ * 单只股票一天的更新（03 §4.3）：吃 `(prev, momentum, def, drift, rand)`，
+ * 吐 `(price, momentum, impulse)`。
+ * - `momentum += r × volatility + M`，跨日保留；
+ * - 估值回归：关联企业锚 `valuation/10000`（上界 3、下界 0.85），否则 `base_price`（8、0.5）；
+ *   昨收越界时按动量方向 ×0.5 或 ×2（越上界压下，越下界托起）；
+ * - 动量截断到 ±10，再按档位换算成价。
+ */
+export function stockNext(
+  prev: number,
+  momentum: number,
   def: StockDef,
-  rng: Rng,
-  rules: GameRules,
-): [number, number] {
-  const old = price;
-  const noise = rng.rangeF32(-def.volatility, def.volatility);
-  let next = Math.fround(old * Math.fround(Math.fround(1 + rules.stockBaseDrift) + noise));
-  next = Math.min(Math.max(next, def.price_floor), def.price_ceiling);
-  next = Math.fround(Math.round(Math.fround(next * 100)) / 100);
-  return [old, next];
+  drift: number,
+  rand: () => number,
+): StockStep {
+  const r = (rand() - 16384) / 1171;
+  const impulse = Math.fround(r);
+  let mom = Math.fround(Math.fround(momentum) + r * def.volatility);
+  mom = Math.fround(mom + drift);
+  const linked = def.valuation !== undefined;
+  const ref = linked ? def.valuation! / 10000 : def.base_price;
+  const [hi, lo] = linked ? [3, 0.85] : [8, 0.5];
+  if (prev > ref) {
+    if (prev > ref * hi) mom = Math.fround(mom * (mom > 0 ? 0.5 : 2));
+  } else if (prev < ref * lo) {
+    mom = Math.fround(mom * (mom > 0 ? 2 : 0.5));
+  }
+  mom = Math.max(-10, Math.min(10, mom));
+  return { price: adjustStockPrice(prev, mom), momentum: mom, impulse };
+}
+
+/** 每回合可买量（03 §4.7）：流通池 ≤ 1000 全放；否则 `trunc(流通池 × (1000 + rand()%2000) / 10000)`。 */
+export function refreshTurnQuota(floatPool: number, rand: () => number): number {
+  if (floatPool <= 1000) return Math.max(0, floatPool);
+  return Math.trunc((floatPool * (1000 + (rand() % 2000))) / 10000);
 }
 
 /** 每股股息 = `floor(股价 × rate)`。 */

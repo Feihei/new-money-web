@@ -7,6 +7,7 @@ import { AtmAccess } from './bank';
 import { bankCounterTick } from './economy';
 import { agePossession, drainCards } from './gods';
 import { Inventory } from './items';
+import { refreshStockQuotas } from './market';
 import { offerOwnLand, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { roadblockTiles } from './occupancy';
@@ -71,6 +72,8 @@ export const beginTurnSystem: SysFn = (w) => {
     setPhase(w, 'Over');
     return;
   }
+  // 每个玩家回合开始按流通池重算每支股本回合可买量（原版 03 §4.7）
+  refreshStockQuotas(w);
   // ATM 活到**持有人自己的**下一回合开始；别人回合开始不清。
   const atm = w.tryRes(AtmAccess);
   if (atm && atm.player === player) atm.player = null;

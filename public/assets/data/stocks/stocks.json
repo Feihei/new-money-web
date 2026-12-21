@@ -3,45 +3,113 @@
 		"id": "stock_001",
 		"name": "暴富科技",
 		"base_price": 80.0,
-		"volatility": 0.12,
-		"price_floor": 10.0,
-		"price_ceiling": 400.0,
-		"outstanding_shares": 10000
+		"volatility": 1.2,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 10000,
+		"valuation": 800000
 	},
 	{
 		"id": "stock_002",
 		"name": "地产集团",
 		"base_price": 60.0,
-		"volatility": 0.08,
-		"price_floor": 8.0,
-		"price_ceiling": 300.0,
-		"outstanding_shares": 15000
+		"volatility": 0.8,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 15000,
+		"valuation": 600000
 	},
 	{
 		"id": "stock_003",
 		"name": "银行保险",
 		"base_price": 45.0,
-		"volatility": 0.05,
-		"price_floor": 5.0,
-		"price_ceiling": 250.0,
-		"outstanding_shares": 20000
+		"volatility": 0.6,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 20000,
+		"valuation": 450000
 	},
 	{
 		"id": "stock_004",
 		"name": "民生消费",
 		"base_price": 35.0,
-		"volatility": 0.07,
-		"price_floor": 5.0,
-		"price_ceiling": 200.0,
-		"outstanding_shares": 25000
+		"volatility": 0.9,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 25000,
+		"valuation": 350000
 	},
 	{
 		"id": "stock_005",
 		"name": "暴富航空",
 		"base_price": 55.0,
-		"volatility": 0.15,
-		"price_floor": 8.0,
-		"price_ceiling": 350.0,
-		"outstanding_shares": 12000
+		"volatility": 1.4,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 12000,
+		"valuation": 550000
+	},
+	{
+		"id": "stock_006",
+		"name": "远洋航运",
+		"base_price": 180.0,
+		"volatility": 1.6,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 10000
+	},
+	{
+		"id": "stock_007",
+		"name": "云端数据",
+		"base_price": 300.0,
+		"volatility": 2.0,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 8000
+	},
+	{
+		"id": "stock_008",
+		"name": "新能源车",
+		"base_price": 120.0,
+		"volatility": 1.4,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 6000
+	},
+	{
+		"id": "stock_009",
+		"name": "生物医药",
+		"base_price": 66.0,
+		"volatility": 0.9,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 9000
+	},
+	{
+		"id": "stock_010",
+		"name": "黄金矿业",
+		"base_price": 27.0,
+		"volatility": 0.7,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 10000
+	},
+	{
+		"id": "stock_011",
+		"name": "连锁餐饮",
+		"base_price": 171.0,
+		"volatility": 1.4,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 7000
+	},
+	{
+		"id": "stock_012",
+		"name": "文化传媒",
+		"base_price": 280.0,
+		"volatility": 0.8,
+		"price_floor": 1.0,
+		"price_ceiling": 9999.0,
+		"outstanding_shares": 5000
 	}
 ]

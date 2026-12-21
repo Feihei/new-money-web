@@ -17,7 +17,7 @@ import { dateOf, HolidaySet } from '../core/game/calendar';
 import { CardSet, ItemCards, type CardDef } from '../core/game/cards';
 import { NewsSet } from '../core/game/news';
 import { CompanyLedgers, BUILD_STOCK, FINANCE_STOCK, chairmanOf } from '../core/game/company';
-import { estateValue, mortgageCashout, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
+import { estateValue, mortgageCashout, stockTrend, upgradeDeny, upgradeFacilityDeny, type UpgradeDeny } from '../core/game/economy';
 import { effectsSupported, gainCard, Hand, playDeny, playOpener, PLAY_DENY_LABEL } from '../core/game/hand';
 import { GOD_LABEL, GOD_EXIT_LABEL, Possession, acquireDeniedWord, banishable, heldGod, nearestGod } from '../core/game/gods';
 import { Inventory, ITEM_LABEL, type ItemKind } from '../core/game/items';
@@ -78,7 +78,7 @@ import { Ledger } from '../core/game/settle';
 import { canSave, captureSnapshot, SAVE_DENY_LABEL } from '../core/game/snapshot';
 import { buyback, SHOP_DENY_LABEL, shopOpAllowed, ShopStock } from '../core/game/shop';
 import { LAND_STATUS_LABEL, landStatusCell } from '../core/game/status';
-import { MarketClock, PriceHistory, StockId, StockSet } from '../core/game/stock';
+import { MarketClock, PriceHistory, StockId, StockSet, StockState } from '../core/game/stock';
 import { beginGame, installCore, type GameHandles } from '../core/game/world';
 import { PerformanceHold } from '../core/game/turn';
 import { readSave, writeSave } from './save';
@@ -1564,18 +1564,28 @@ export class GameController {
     const held = new Map(ledger.holdingsOf(this.human));
     const ledgers = world.res(CompanyLedgers);
     const histories = new Map<string, number[]>();
+    const states = new Map<string, StockState>();
     for (const [e, id] of world.q1(StockId)) {
       const history = world.get(e, PriceHistory);
       if (history) histories.set(id.value, [...history.prices]);
+      const state = world.get(e, StockState);
+      if (state) states.set(id.value, state);
     }
-    const rows = set.stocks.map((def) => ({
-      id: def.id,
-      name: def.name,
-      price: ledger.stockPrice(def.id),
-      held: held.get(def.id) ?? 0,
-      net: ledgers.find(def.id)?.net() ?? null,
-      history: histories.get(def.id) ?? [],
-    }));
+    const rows = set.stocks.map((def) => {
+      const price = ledger.stockPrice(def.id);
+      const state = states.get(def.id);
+      return {
+        id: def.id,
+        name: def.name,
+        price,
+        held: held.get(def.id) ?? 0,
+        net: ledgers.find(def.id)?.net() ?? null,
+        history: histories.get(def.id) ?? [],
+        trend: state ? stockTrend(state.prevClose, price) : ('Flat' as const),
+        suspended: (state?.suspendDays ?? 0) !== 0,
+        quota: state?.turnQuota ?? 0,
+      };
+    });
     return {
       date: dateOf(clock.tick, handles.session.epoch).toString(),
       open: halt.kind === 'Open',

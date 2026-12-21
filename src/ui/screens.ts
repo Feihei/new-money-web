@@ -7,6 +7,7 @@ import type { MagicSpell } from '../core/game/magic';
 import type { BankOp, CardAim, Decision, PassiveMove, TradeSide } from '../core/game/msgs';
 import type { TurnPhaseName } from '../core/game/phase';
 import type { GenderName } from '../core/game/player';
+import type { StockTrend } from '../core/game/stock';
 import { clear, cssColor, el, money } from './dom';
 import { createMinigameLayer, type MinigameView } from './minigame';
 
@@ -176,6 +177,11 @@ export interface MarketRow {
   net: number | null;
   /** 收盘价历史（旧→新，最多 `maxPriceHistory` 条）；走势图只读这一条。 */
   history: number[];
+  /** 涨跌五态（原版 03 §4.5）。 */
+  trend: StockTrend;
+  suspended: boolean;
+  /** 本回合最多还能买多少股（流通池的 10%–29.99%）。 */
+  quota: number;
 }
 
 export interface MarketView {
@@ -868,10 +874,16 @@ export function createHud(cb: HudCallbacks): {
       }
       line.appendChild(el('span', 'market-held', `持 ${row.held}`));
       const buy = el('button', 'btn tiny', '买');
-      buy.disabled = !view.canTrade || row.price <= 0;
+      buy.disabled = !view.canTrade || row.price <= 0 || row.suspended || row.trend === 'LimitUp';
+      buy.title = row.suspended
+        ? '停牌中'
+        : row.trend === 'LimitUp'
+          ? '涨停无法买入'
+          : `本回合最多可买 ${row.quota} 股`;
       buy.addEventListener('click', () => cb.onTrade(row.id, 'Buy', sharesWanted()));
       const sell = el('button', 'btn tiny', '卖');
-      sell.disabled = !view.canTrade || row.held <= 0;
+      sell.disabled = !view.canTrade || row.held <= 0 || row.suspended || row.trend === 'LimitDown';
+      sell.title = row.suspended ? '停牌中' : row.trend === 'LimitDown' ? '跌停无法卖出' : '';
       sell.addEventListener('click', () => cb.onTrade(row.id, 'Sell', sharesWanted()));
       line.append(buy, sell);
       box.appendChild(line);

@@ -306,7 +306,12 @@ export class Rng {
     return this.s('shop').randomRange(lo, hi);
   }
 
-  /** 行情流：股价每 tick 的噪声。 */
+  /** 行情流：原版 `rand()`（0 到 32767 的整数），大盘/个股扰动与每回合交易量共用。 */
+  stockRand(): number {
+    return this.s('market').randomRange(0, 32767);
+  }
+
+  /** 行情流：连续浮点区间（旧接口，保留给随机性对照用例）。 */
   rangeF32(lo: number, hi: number): number {
     return this.s('market').randomRangeF32(lo, hi);
   }

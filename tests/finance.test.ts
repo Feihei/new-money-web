@@ -18,7 +18,7 @@ import {
   repayPlan,
   sellPlan,
   sellProceeds,
-  stockTick,
+  stockNext,
   withdrawPlan,
 } from '../src/core/game/economy';
 import { Owner } from '../src/core/game/land';
@@ -217,21 +217,26 @@ describe('银行/股票纯函数', () => {
     expect(sellPlan(80, 0, 10)).toBeUndefined();
   });
 
-  it('股价波动落在区间内并四舍五入到分', () => {
+  it('股价按原版算法：单日涨跌 ≤ ±10%，价格落在 1..9999', () => {
     const def = loadStocks().find('stock_001')!;
-    const rules = new GameRules();
-    const rng = new Rng(5n);
+    let seed = 5;
+    const rand = (): number => {
+      seed = (seed * 1103515245 + 12345) % 32768;
+      return seed;
+    };
     let price = def.base_price;
-    for (let i = 0; i < 40; i++) {
-      const [old, next] = stockTick(price, def, rng, rules);
-      expect(old).toBe(price);
-      expect(next).toBeGreaterThanOrEqual(def.price_floor);
-      expect(next).toBeLessThanOrEqual(def.price_ceiling);
-      expect(Math.abs(next * 100 - Math.round(next * 100))).toBeLessThan(1e-3);
-      price = next;
+    let momentum = 0;
+    for (let i = 0; i < 60; i++) {
+      const step = stockNext(price, momentum, def, 0, rand);
+      expect(step.price).toBeGreaterThanOrEqual(1);
+      expect(step.price).toBeLessThanOrEqual(9999);
+      expect(step.price).toBeLessThanOrEqual(price * 1.1 + 1e-3);
+      expect(step.price).toBeGreaterThanOrEqual(price * 0.9 - 1e-3);
+      expect(step.momentum).toBeGreaterThanOrEqual(-10);
+      expect(step.momentum).toBeLessThanOrEqual(10);
+      price = step.price;
+      momentum = step.momentum;
     }
-    const tight = { ...def, price_floor: 10, price_ceiling: 100 };
-    expect(stockTick(99.99, tight, rng, rules)[1]).toBeLessThanOrEqual(100);
   });
 });
 
@@ -446,25 +451,29 @@ describe('证券交易', () => {
     expect(w.get(p0, StockHoldings)!.get('stock_001')).toBe(6);
   });
 
-  it('休市只挡股市：元旦与周末拒单，银行照办', () => {
+  it('休市只挡股市：元旦与周日拒单，周六照常，银行照办', () => {
     const g = makeGame(3n, new GameDate(2048, 1, 1));
     const w = g.app.world;
     const p0 = g.players[0]!;
     step(g);
 
-    // tick 0 = 元旦，tick 3 = 1 月 4 日周六
+    // tick 0 = 元旦，tick 4 = 1 月 5 日周日
     w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
     step(g);
-    w.res(MarketClock).tick = 3;
+    w.res(MarketClock).tick = 4;
     w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
     step(g);
     expect(g.ev.of(Msg.StockTraded)).toEqual([]);
 
-    // tick 5 = 1 月 6 日周一
-    w.res(MarketClock).tick = 5;
+    // tick 3 = 1 月 4 日周六（原版只有周日休市）照常开盘；tick 5 = 周一也能买
+    w.res(MarketClock).tick = 3;
     w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
     step(g);
     expect(g.ev.of(Msg.StockTraded).length).toBe(1);
+    w.res(MarketClock).tick = 5;
+    w.send(Msg.StockTradeRequested, { player: p0, stock: 'stock_001', side: 'Buy', shares: 1 });
+    step(g);
+    expect(g.ev.of(Msg.StockTraded).length).toBe(2);
 
     // 同一张休市表不挡银行：元旦也一样能存
     forceLanding(g, p0, 8);

@@ -147,9 +147,9 @@ describe('节假日表', () => {
     expect(set.holidayName(d(2053, 1, 1))).toBe('元旦');
   });
 
-  it('休市 = 周末 ∪ 节假日（银行不看它）', () => {
+  it('休市 = 周日 ∪ 节假日（周六照常开盘；银行不看它）', () => {
     const set = loadHolidays();
-    expect(set.isMarketClosed(d(2048, 1, 4))).toBe(true); // 周六
+    expect(set.isMarketClosed(d(2048, 1, 4))).toBe(false); // 周六照常开盘
     expect(set.isMarketClosed(d(2048, 1, 5))).toBe(true); // 周日
     expect(set.isMarketClosed(d(2048, 1, 6))).toBe(false); // 周一
     expect(set.isMarketClosed(d(2048, 1, 1))).toBe(true); // 元旦

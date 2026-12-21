@@ -62,7 +62,7 @@ import {
 import { GameRules, type Payout, type Payouts } from './rules';
 import { GameSession } from './session';
 import { LandStatusCell } from './status';
-import { MarketClock, PriceHistory, StockId, StockPrice } from './stock';
+import { MarketClock, PriceHistory, StockId, StockPrice, StockState } from './stock';
 
 export const SAVE_VERSION = 1;
 
@@ -92,7 +92,6 @@ export interface RulesSnapshot {
   depositRate: number;
   /** 贷款借期（旧档缺省按 90 天）。 */
   loanTermDays?: number;
-  stockBaseDrift: number;
   dividendDay: number;
   dividendRate: number;
   maxPriceHistory: number;
@@ -204,6 +203,15 @@ export interface StockSnapshot {
   id: string;
   price: number;
   history: number[];
+  /** P0-5 加的行情状态；旧档缺省按「昨收=现价、动量/计数/额度=0、流通池=初始流通股」恢复。 */
+  prevClose?: number;
+  momentum?: number;
+  lastImpulse?: number;
+  suspendDays?: number;
+  forcedUpDays?: number;
+  forcedDownDays?: number;
+  floatPool?: number;
+  turnQuota?: number;
 }
 
 export interface DeckSnapshot extends DeckState {
@@ -470,7 +478,24 @@ function captureStocks(w: World): StockSnapshot[] {
   for (const [e, id] of w.q1(StockId)) {
     const price = must(w.get(e, StockPrice), 'StockPrice', e);
     const history = w.get(e, PriceHistory);
-    out.push({ id: id.value, price: price.value, history: history ? [...history.prices] : [] });
+    const state = w.get(e, StockState);
+    out.push({
+      id: id.value,
+      price: price.value,
+      history: history ? [...history.prices] : [],
+      ...(state
+        ? {
+            prevClose: state.prevClose,
+            momentum: state.momentum,
+            lastImpulse: state.lastImpulse,
+            suspendDays: state.suspendDays,
+            forcedUpDays: state.forcedUpDays,
+            forcedDownDays: state.forcedDownDays,
+            floatPool: state.floatPool,
+            turnQuota: state.turnQuota,
+          }
+        : {}),
+    });
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -533,7 +558,6 @@ function rulesSnapshot(r: GameRules): RulesSnapshot {
     dropRentDivisor: r.dropRentDivisor,
     depositRate: r.depositRate,
     loanTermDays: r.loanTermDays,
-    stockBaseDrift: r.stockBaseDrift,
     dividendDay: r.dividendDay,
     dividendRate: r.dividendRate,
     maxPriceHistory: r.maxPriceHistory,

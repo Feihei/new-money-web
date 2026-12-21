@@ -60,7 +60,7 @@ import { GameRules } from './rules';
 import { GameSession } from './session';
 import { SAVE_VERSION, type GameSnapshot, type RulesSnapshot, type SeatRef } from './snapshot';
 import { LandStatusCell } from './status';
-import { MarketClock, PriceHistory, StockId, StockPrice } from './stock';
+import { MarketClock, PriceHistory, StockId, StockPrice, StockSet, StockState } from './stock';
 import { LastRoll, Paused, PerformanceHold } from './turn';
 import { BeatClock, WalkClock } from './walk';
 import { beginGame, type GameConfig, type GameHandles } from './world';
@@ -79,7 +79,6 @@ export function rulesFromSnapshot(raw: RulesSnapshot): GameRules {
   r.dropRentDivisor = raw.dropRentDivisor;
   r.depositRate = raw.depositRate;
   r.loanTermDays = raw.loanTermDays ?? 90;
-  r.stockBaseDrift = raw.stockBaseDrift;
   r.dividendDay = raw.dividendDay;
   r.dividendRate = raw.dividendRate;
   r.maxPriceHistory = raw.maxPriceHistory;
@@ -323,6 +322,20 @@ function restoreStocks(w: World, snap: GameSnapshot): void {
     const history = w.get(e, PriceHistory);
     if (history) history.prices = [...s.history];
     else w.set(e, new PriceHistory([...s.history]));
+    const def = w.tryRes(StockSet)?.find(s.id);
+    let state = w.get(e, StockState);
+    if (!state) {
+      state = new StockState(s.prevClose ?? s.price, 0, 0, 0, 0, 0, def?.outstanding_shares ?? 0, 0);
+      w.set(e, state);
+    }
+    state.prevClose = s.prevClose ?? s.price;
+    state.momentum = s.momentum ?? 0;
+    state.lastImpulse = s.lastImpulse ?? 0;
+    state.suspendDays = s.suspendDays ?? 0;
+    state.forcedUpDays = s.forcedUpDays ?? 0;
+    state.forcedDownDays = s.forcedDownDays ?? 0;
+    state.floatPool = s.floatPool ?? def?.outstanding_shares ?? state.floatPool;
+    state.turnQuota = s.turnQuota ?? 0;
   }
 }
 
