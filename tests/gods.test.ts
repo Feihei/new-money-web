@@ -15,6 +15,7 @@ import {
   blightsLanding,
   cardsLostPerTurn,
   deniesAcquire,
+  detach,
   doomDays,
   doomMultiplier,
   drainCards,
@@ -27,12 +28,18 @@ import {
   heldGod,
   MAX_ON_BOARD,
   moneyCorrections,
+  nearestGod,
   Possession,
   Presence,
   presenceOf,
   resistingGod,
   resists,
+  RIVAL_FAR_CELLS,
+  rivalOfRemoved,
+  STARTING_DOGS,
   STARTING_GODS,
+  STARTING_LINEUP,
+  SUMMONABLE_GODS,
   takesLanding,
   type God,
 } from '../src/core/game/gods';
@@ -199,7 +206,10 @@ function answerDecision(g: Game): void {
   } else if (
     about.kind === 'Bail' ||
     about.kind === 'BankTeller' ||
+    about.kind === 'Shop' ||
     about.kind === 'RemoteBuild' ||
+    about.kind === 'Build' ||
+    about.kind === 'BlessBuild' ||
     about.kind === 'Lottery' ||
     // 魔法屋那一屏只认「离开」（法术走 MagicSpellPicked）：长跑里不点法术就是离开
     about.kind === 'MagicSpell'
@@ -365,7 +375,11 @@ describe('神明身份表', () => {
       if (rival.kind === 'God') expect(GOD_RIVAL[rival.god]).toEqual({ kind: 'God', god });
       else if (rival.kind === 'Dog') expect(god).toBe('LandDeity');
       else expect(god).toBe('Death');
+      expect(rivalOfRemoved(god)).toBe(rival.kind === 'God' ? rival.god : rival.kind === 'Dog' ? 'Dog' : undefined);
     }
+    expect(rivalOfRemoved('Dog')).toBe('LandDeity');
+    expect(rivalOfRemoved('LandDeity')).toBe('Dog');
+    expect(rivalOfRemoved('Death')).toBeUndefined();
   });
 
   it('在场快照两半都读：路上是哪位、身上是谁；池子挡住对位', () => {
@@ -384,12 +398,26 @@ describe('神明身份表', () => {
 });
 
 describe('上路', () => {
-  it('开局放满两位、各占一格且不与宝箱重叠；同种子同刷出', () => {
+  it('开局摆放（06 §5.2）：只放小财神/小福神/小穷神/小衰神/天使 + 恶犬，各占一格且不重叠宝箱', () => {
+    expect(STARTING_GODS).toBe(6);
+    expect(STARTING_DOGS).toBe(1);
+    expect([...STARTING_LINEUP].sort()).toEqual(
+      ['Angel', 'SmallDoom', 'SmallFortune', 'SmallPoor', 'SmallRich'].sort(),
+    );
+
     const a = makeGame();
+    const w = a.app.world;
     const first = boardGods(a);
-    expect(first.length).toBe(STARTING_GODS);
-    expect(new Set(first.map((x) => x.tile)).size).toBe(STARTING_GODS);
-    const allTiles = a.app.world.q1(Occupancy).map(([, o]) => o.tile());
+    expect(first.map((x) => x.god).sort()).toEqual([...STARTING_LINEUP].sort());
+    expect(first.length).toBe(STARTING_LINEUP.length);
+    for (const absent of ['BigRich', 'BigFortune', 'BigPoor', 'BigDoom', 'Devil', 'LandDeity', 'Death'] as const) {
+      expect(first.some((x) => x.god === absent)).toBe(false);
+    }
+    const dogs = w.q1(Occupancy).filter(([, o]) => o.kind === 'Dog');
+    expect(dogs.length).toBe(STARTING_DOGS);
+    expect(dogs[0]![1].tile()).toBeTypeOf('number');
+
+    const allTiles = w.q1(Occupancy).map(([, o]) => o.tile());
     expect(new Set(allTiles).size).toBe(allTiles.length);
 
     const b = makeGame();
@@ -413,6 +441,129 @@ describe('上路', () => {
     for (const entry of appeared) expect(entry.god).not.toBe('BigRich');
     expect(appeared.every((entry) => entry.god !== 'SmallRich')).toBe(true);
     expect(boardGods(g).length).toBeLessThanOrEqual(MAX_ON_BOARD);
+  });
+});
+
+describe('成对轮换（06 §5.2）', () => {
+  it('1↔2 … 9↔10、土地公↔恶犬：离场时在离原位足够远的地方放出同对的另一位', () => {
+    const pairs: [God, God | 'Dog'][] = [
+      ['SmallRich', 'BigRich'],
+      ['BigRich', 'SmallRich'],
+      ['SmallFortune', 'BigFortune'],
+      ['BigFortune', 'SmallFortune'],
+      ['SmallPoor', 'BigPoor'],
+      ['BigPoor', 'SmallPoor'],
+      ['SmallDoom', 'BigDoom'],
+      ['BigDoom', 'SmallDoom'],
+      ['Angel', 'Devil'],
+      ['Devil', 'Angel'],
+      ['LandDeity', 'Dog'],
+    ];
+    for (const [gone, next] of pairs) {
+      const g = makeGame();
+      const w = g.app.world;
+      clearOccupancies(g);
+      waitRoll(g);
+      const p0 = g.order.current()!;
+      pose(g, p0, 0);
+      w.set(p0, new Possession(gone, 7, 0));
+
+      detach(w, p0, 'Expired');
+
+      const presence = presenceOf(w);
+      expect(presence.holds(gone), `${gone} 离场后不该还在场`).toBe(false);
+      if (next === 'Dog') {
+        expect(presence.dog, `${gone} 离场后应放出恶犬`).toBe(true);
+        expect(presence.holds('LandDeity')).toBe(false);
+      } else {
+        expect(presence.holds(next), `${gone} 离场后应放出 ${next}`).toBe(true);
+        const rival = GOD_RIVAL[next];
+        if (rival.kind === 'God') expect(presence.holds(rival.god)).toBe(false);
+      }
+      // 同一对场上恰一个；新位置离原位（0 号格）足够远
+      const tile =
+        next === 'Dog'
+          ? w.q1(Occupancy).find(([, o]) => o.kind === 'Dog')?.[1].tile()
+          : boardGods(g).find((x) => x.god === next)?.tile;
+      expect(tile, `${gone} → ${next} 的落点`).toBeTypeOf('number');
+      expect(tile).not.toBe(0);
+      const from = g.board.tile(0)!;
+      const to = g.board.tile(tile!)!;
+      expect(
+        Math.abs(from.col - to.col) >= RIVAL_FAR_CELLS || Math.abs(from.row - to.row) >= RIVAL_FAR_CELLS,
+        `${gone} → ${next} 应落在远处`,
+      ).toBe(true);
+    }
+  });
+
+  it('送神符送走小穷神会放出大穷神；对位已在场时不重复放', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    clearOccupancies(g);
+    waitRoll(g);
+    const p0 = g.order.current()!;
+    attach(w, p0, 'SmallPoor', 3);
+    detach(w, p0, 'Banished');
+    expect(presenceOf(w).holds('BigPoor')).toBe(true);
+    expect(boardGods(g).filter((x) => x.god === 'BigPoor').length).toBe(1);
+
+    const g2 = makeGame();
+    const w2 = g2.app.world;
+    clearOccupancies(g2);
+    waitRoll(g2);
+    const q0 = g2.order.current()!;
+    w2.spawn(Occupancy.deity('BigPoor', 10));
+    w2.set(q0, new Possession('SmallPoor', 7, 0));
+    detach(w2, q0, 'Expired');
+    expect(boardGods(g2).filter((x) => x.god === 'BigPoor').length).toBe(1);
+  });
+
+  it('恶犬被踩掉后远处放出土地公，二者不同时在场', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    clearOccupancies(g);
+    waitRoll(g);
+    const p0 = g.order.current()!;
+    pose(g, p0, 0);
+    give(g, p0, 'RemoteDice');
+    w.spawn(Occupancy.onTile('Dog', 1));
+
+    remote(g, p0, 1);
+
+    const presence = presenceOf(w);
+    expect(presence.dog).toBe(false);
+    expect(presence.holds('LandDeity')).toBe(true);
+    const landDeity = boardGods(g).find((x) => x.god === 'LandDeity');
+    expect(landDeity?.tile).toBeTypeOf('number');
+    expect(landDeity!.tile).not.toBe(1);
+  });
+
+  it('请神符可选范围 1–10、12、15：十二位神明都在表里，恶犬请不到', () => {
+    expect(SUMMONABLE_GODS).toEqual([
+      'SmallRich',
+      'BigRich',
+      'SmallFortune',
+      'BigFortune',
+      'SmallPoor',
+      'BigPoor',
+      'SmallDoom',
+      'BigDoom',
+      'Angel',
+      'Devil',
+      'LandDeity',
+      'Death',
+    ]);
+    expect(new Set(SUMMONABLE_GODS).size).toBe(GODS.length);
+    const g = makeGame();
+    const w = g.app.world;
+    clearOccupancies(g);
+    waitRoll(g);
+    const p0 = g.order.current()!;
+    pose(g, p0, 0);
+    w.spawn(Occupancy.onTile('Dog', 1));
+    expect(nearestGod(w, p0)).toBeUndefined();
+    w.spawn(Occupancy.deity('Death', 2));
+    expect(nearestGod(w, p0)?.god).toBe('Death');
   });
 });
 
@@ -525,7 +676,7 @@ describe('天数与离场', () => {
     expect(w.get(p0, Detention)?.term).toEqual({ kind: 'Turns', n: 1 });
   });
 
-  it('土地公期满 → 恶犬接位在他站的那一格', () => {
+  it('土地公期满 → 恶犬在远处接位（不在原地，06 §5.2）', () => {
     const g = makeGame();
     const w = g.app.world;
     clearOccupancies(g);
@@ -536,14 +687,22 @@ describe('天数与离场', () => {
     const p0 = g.order.current()!;
     pose(g, p0, 5);
     stayForever(g);
-    w.set(p0, new Possession('LandDeity'));
+    w.set(p0, new Possession('LandDeity', 7, 5));
     w.get(p0, Possession)!.daysLeft = 1;
 
     playUntilTurnOf(g, p0);
     step(g, 2);
 
     expect(w.get(p0, Possession)).toBeUndefined();
-    expect(occupancyOnTile(w, 5)?.[1].kind).toBe('Dog');
+    const dog = w.q1(Occupancy).find(([, o]) => o.kind === 'Dog');
+    expect(dog).toBeDefined();
+    const dogTile = dog![1].tile()!;
+    expect(dogTile).not.toBe(5);
+    const from = g.board.tile(5)!;
+    const to = g.board.tile(dogTile)!;
+    expect(
+      Math.abs(from.col - to.col) >= RIVAL_FAR_CELLS || Math.abs(from.row - to.row) >= RIVAL_FAR_CELLS,
+    ).toBe(true);
   });
 
   it('神自己走到人那一格不附身（那一步发生在 TurnEnd，没有人在行动）', () => {

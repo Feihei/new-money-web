@@ -263,8 +263,8 @@ describe('路过行为', () => {
     g.order.remove(thief);
     expect(w.get(thief, Hired)?.employer).toBe(employer);
 
-    // 清掉开局宝箱，免得 3 号格叠着两只箱子
-    for (const [e, occ] of w.q1(Occupancy)) if (occ.kind === 'Chest') w.despawn(e);
+    // 清掉开局摆设（神/狗/宝箱），免得 3 号格叠着宝箱或神
+    for (const [e] of w.q1(Occupancy)) w.despawn(e);
     w.spawn(Occupancy.onTile('Roadblock', 1));
     w.spawn(Occupancy.onTile('Mine', 2));
     w.spawn(Occupancy.onTile('Chest', 3));

@@ -694,6 +694,7 @@ describe('道具卡 30 张：逐张一例', () => {
     playItem(g, p0, 'item_demolish', { kind: 'Land', land: 0 });
     expect(levelOf(g, 0)).toBe(0);
 
+    for (const [e] of w.q1(Occupancy)) w.despawn(e);
     w.spawn(Occupancy.onTile('Roadblock', 3));
     const blocker = occupancyOnTile(w, 3);
     expect(blocker).toBeDefined();

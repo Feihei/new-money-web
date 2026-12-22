@@ -100,7 +100,7 @@ export const beginTurnSystem: SysFn = (w) => {
     }
   }
   // 身上那位神老一天 —— 排在拘留分支之前，被关着的人神也照老。
-  // 期满离场由 `GodLeft` 说，恶犬接位由 `landDeitySuccessionSystem` 读那条消息去做。
+  // 期满离场由 `GodLeft` 说，对位由 `detach` 当场轮换放回路上（06 §5.2）。
   // 衰神每回合丢卡读的是**老完之后还在不在**：期满那一回合不再丢。
   const kept = agePossession(w, player);
   if (kept !== undefined) drainCards(w, player, kept);

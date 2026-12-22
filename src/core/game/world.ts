@@ -25,7 +25,6 @@ import { Decks, settleCardLanding } from './deck';
 import { Hand, playCardSystem } from './hand';
 import {
   GodLanding,
-  landDeitySuccessionSystem,
   markGodLandingSystem,
   settleGodLandingSystem,
   settleLandDeityLandingSystem,
@@ -309,8 +308,6 @@ export function installCore(app: App): void {
       .runIf(inState(TurnPhase, 'WaitRoll'))
       .runIf(notPaused)
       .runIf(notHeld),
-    // 土地公期满 → 恶犬接位：读 `GodLeft`，每帧跑（与 Rust 同一位置）
-    sys('land_deity_succession', landDeitySuccessionSystem),
     sys('walk_step', walkStepSystem)
       .runIf(inState(TurnPhase, 'Walking'))
       .runIf(notPaused)

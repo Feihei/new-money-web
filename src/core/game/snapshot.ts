@@ -145,6 +145,8 @@ export interface InsuredSnapshot {
 export interface PossessionSnapshot {
   god: God;
   daysLeft: number;
+  /** 神明原在的格（成对轮换的「离原位足够远」读数；旧档缺省按玩家当前格）。 */
+  origin?: number;
 }
 
 export interface PlayerSnapshot {
@@ -633,7 +635,7 @@ function insuredSnapshot(i: Insured | undefined): InsuredSnapshot | null {
 
 function possessionSnapshot(p: Possession | undefined): PossessionSnapshot | null {
   if (!p) return null;
-  return { god: p.god, daysLeft: p.daysLeft };
+  return { god: p.god, daysLeft: p.daysLeft, origin: p.origin };
 }
 
 function scopeSnapshot(scope: Scope): Scope {

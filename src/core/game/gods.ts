@@ -22,18 +22,33 @@ import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correctio
 import { gainCard, Hand } from './hand';
 import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
-import { Occupancy, occupancyOnTile } from './occupancy';
+import { Occupancy, occupancyOnTile, somebodyOnTile } from './occupancy';
 import { PassiveGate } from './passive';
 import { TokenPosition, Heading, Villain } from './player';
 import { GameRules } from './rules';
 import { Ledger } from './settle';
 
-/** 开局在路上放几位神（装配那一步，一次放满）。 */
-export const STARTING_GODS = 2;
+/**
+ * 开局在场的神明（06 §5.2）：小财神、小福神、小穷神、小衰神、天使，外加恶犬。
+ * 成对轮换的每一对开局恰好出现小的那一位 / 恶犬，大神与土地公只能通过轮换出现。
+ */
+export const STARTING_LINEUP: readonly God[] = [
+  'SmallRich',
+  'SmallFortune',
+  'SmallPoor',
+  'SmallDoom',
+  'Angel',
+];
+/** 开局在路上放的恶犬数（配对 11↔12 的前一半）。 */
+export const STARTING_DOGS = 1;
+/** 开局对象表里神明 + 恶犬的总数（06 §5.1：共 6 位）。 */
+export const STARTING_GODS = STARTING_LINEUP.length + STARTING_DOGS;
 /** 路上常驻几位（不含已经附身在谁身上的）。少了每天（DayEnd）至多补一位。 */
-export const MAX_ON_BOARD = 2;
+export const MAX_ON_BOARD = STARTING_GODS;
 /** 一次刷出最多试几格找空位；试满仍没有就这一回合不刷。 */
-const SPAWN_TRIES = 8;
+const SPAWN_TRIES = 32;
+/** 成对轮换出的新神要离原位置足够远（06 §5.2：原版 |dx|≥300 或 |dy|≥300 像素）。 */
+export const RIVAL_FAR_CELLS = 3;
 
 /** 一位神。`GODS` 的顺序就是抽取顺序，改它等于改每一局的刷出结果。 */
 export type God =
@@ -79,6 +94,27 @@ export const GOD_LABEL: Record<God, string> = {
   LandDeity: '土地公',
   Death: '死神',
 };
+
+/** 请神符可选的神明类型（06 §5.2：1..10、12、15；恶犬/礼物/宝箱都不是 `God`）。 */
+export const SUMMONABLE_GODS: readonly God[] = [
+  'SmallRich',
+  'BigRich',
+  'SmallFortune',
+  'BigFortune',
+  'SmallPoor',
+  'BigPoor',
+  'SmallDoom',
+  'BigDoom',
+  'Angel',
+  'Devil',
+  'LandDeity',
+  'Death',
+];
+
+/** 这一位能不能被请神符请上身（穷尽表；类型 11 恶犬不在 `God` 里）。 */
+export function summonable(god: God): boolean {
+  return SUMMONABLE_GODS.includes(god);
+}
 
 /** 附身管几天：默认 7，死神 13。 */
 export const GOD_DAYS: Record<God, number> = {
@@ -161,11 +197,12 @@ export class Presence {
   }
 }
 
-/** 存在即被这位神附身；`daysLeft` 数他自己的剩余回合。 */
+/** 存在即被这位神附身；`daysLeft` 数他自己的剩余回合，`origin` 是这位神原在的格。 */
 export class Possession {
   constructor(
     public god: God,
     public daysLeft: number = GOD_DAYS[god],
+    public origin?: number,
   ) {}
 }
 
@@ -771,6 +808,7 @@ export function nearestGod(
   let bestKey: [number, number] | undefined;
   for (const [entity, occ] of w.q1(Occupancy)) {
     if (occ.kind !== 'God' || occ.god === undefined) continue;
+    if (!summonable(occ.god)) continue;
     const tile = occ.tile();
     if (tile === undefined) continue;
     const distance = def.ringDistance(pos.tile, tile);
@@ -796,18 +834,21 @@ export function attach(w: World, player: Entity, god: God, tile: number): void {
   const replaced = held?.god ?? null;
   if (held) detach(w, player, 'Replaced');
   grantEffects(w.res(Corrections), god, player);
-  w.set(player, new Possession(god));
+  w.set(player, new Possession(god, GOD_DAYS[god], tile));
   bestow(w, player, god);
   w.send(Msg.GodPossessed, { player, god, days: GOD_DAYS[god], tile, replaced });
 }
 
-/** 一位神离场（到期 / 被顶走 / 被送神符送走）：撤销登记、摘组件、留凭据，三件事一起走。 */
+/** 一位神离场（到期 / 被顶走 / 被送神符送走）：撤销登记、摘组件、留凭据，并让对位出场。 */
 export function detach(w: World, player: Entity, reason: GodExit): void {
   const held = w.get(player, Possession);
   if (!held) return;
+  const origin = held.origin ?? w.get(player, TokenPosition)?.tile;
   revokeEffects(w.res(Corrections), player);
   w.remove(player, Possession);
   w.send(Msg.GodLeft, { player, god: held.god, reason });
+  // 06 §5.2 成对轮换：对象被移除时在离原位足够远的地方放出同一对的另一个
+  rotateOnRemoval(w, held.god, origin);
 }
 
 /**
@@ -840,54 +881,99 @@ export const settleGodLandingSystem: SysFn = (w, rt) => {
   }
 };
 
+// ===== 成对轮换（06 §5.2） =====
+
+/** 1↔2 … 9↔10、11↔12（恶犬↔土地公）；死神不轮换。 */
+export function rivalOfRemoved(removed: God | 'Dog'): God | 'Dog' | undefined {
+  if (removed === 'Dog') return 'LandDeity';
+  const rival = GOD_RIVAL[removed];
+  if (rival.kind === 'God') return rival.god;
+  if (rival.kind === 'Dog') return 'Dog';
+  return undefined;
+}
+
+function isFarTile(def: BoardDef, from: number, to: number): boolean {
+  const a = def.tile(from);
+  const b = def.tile(to);
+  if (!a || !b) return false;
+  return Math.abs(a.col - b.col) >= RIVAL_FAR_CELLS || Math.abs(a.row - b.row) >= RIVAL_FAR_CELLS;
+}
+
 /**
- * 土地公期满 → 恶犬接位。恶犬放在他**此刻站的那一格**；挤不进去就顺着环往前找
- * 第一格空的 —— 「接位」不该因为路上有个路障就整件消失。
+ * 移除一位神明/恶犬后放出同对的另一个：选离原位置足够远的空位，找不到足够远的就退
+ * 而求其次选任意空格。对位已经在场（或属于死神）时不重复放。返回放下的位置。
  */
-export const landDeitySuccessionSystem: SysFn = (w, rt) => {
-  for (const gone of rt.read(Msg.GodLeft)) {
-    if (gone.god !== 'LandDeity' || gone.reason !== 'Expired') continue;
-    const pos = w.get(gone.player, TokenPosition);
-    if (!pos) continue;
-    const len = w.res(ActiveBoard).def.loopLen();
-    for (let step = 0; step < len; step++) {
-      const tile = (pos.tile + step) % len;
-      if (occupancyOnTile(w, tile) !== undefined) continue;
-      w.cmd.spawn(Occupancy.onTile('Dog', tile));
-      break;
-    }
+export function rotateOnRemoval(
+  w: World,
+  removed: God | 'Dog',
+  origin?: number,
+): { kind: 'God' | 'Dog'; god?: God; tile: number } | undefined {
+  const next = rivalOfRemoved(removed);
+  if (next === undefined) return undefined;
+  const presence = presenceOf(w);
+  if (next === 'Dog') {
+    if (presence.dog) return undefined;
+  } else if (presence.holds(next)) {
+    return undefined;
   }
-};
+  const def = w.res(ActiveBoard).def;
+  const span = def.loopLen();
+  if (span === 0) return undefined;
+  const free: number[] = [];
+  for (let tile = 0; tile < span; tile++) {
+    if (occupancyOnTile(w, tile) !== undefined) continue;
+    if (somebodyOnTile(w, tile)) continue;
+    free.push(tile);
+  }
+  const notOrigin = origin === undefined ? free : free.filter((tile) => tile !== origin);
+  const far = origin === undefined ? notOrigin : notOrigin.filter((tile) => isFarTile(def, origin, tile));
+  const pool = far.length > 0 ? far : notOrigin.length > 0 ? notOrigin : free;
+  if (pool.length === 0) return undefined;
+  const tile = pool[w.res(Rng).pickGod(0, pool.length - 1)]!;
+  if (next === 'Dog') {
+    w.spawn(Occupancy.onTile('Dog', tile));
+    return { kind: 'Dog', tile };
+  }
+  w.spawn(Occupancy.deity(next, tile));
+  w.send(Msg.GodAppeared, { god: next, tile });
+  return { kind: 'God', god: next, tile };
+}
 
 // ===== 刷出与漫游 =====
 
-/** 找一格把这位神放下去；走同一条「一格一件」判据，不在这里判第二遍。 */
-function placeOne(w: World, def: BoardDef, claimed: Set<number>, rng: Rng, god: God): number | undefined {
+/** 找一格空位放下一个对象；走「一格一件」且不压在玩家脚下，不在这里判第二遍。 */
+function placeOne(
+  w: World,
+  def: BoardDef,
+  claimed: Set<number>,
+  rng: Rng,
+  make: (tile: number) => Occupancy,
+): number | undefined {
   const span = def.loopLen();
   if (span === 0) return undefined;
   for (let i = 0; i < SPAWN_TRIES; i++) {
     const tile = rng.pickGod(0, span - 1);
-    if (claimed.has(tile) || occupancyOnTile(w, tile) !== undefined) continue;
+    if (claimed.has(tile) || occupancyOnTile(w, tile) !== undefined || somebodyOnTile(w, tile)) continue;
     claimed.add(tile);
-    w.spawn(Occupancy.deity(god, tile));
+    w.spawn(make(tile));
     return tile;
   }
   return undefined;
 }
 
-/** 开局在路上放满 `STARTING_GODS` 位（与撒宝箱同一步；已在场的不重叠）。 */
+/**
+ * 开局摆放（06 §5.2）：小财神、小福神、小穷神、小衰神、天使各一位 + 恶犬一只，
+ * 各占一个随机空节点；与已在场的礼物/宝箱不重叠。
+ */
 export function spawnStartingGods(w: World, def: BoardDef, rng: Rng): { god: God; tile: number }[] {
   const claimed = new Set<number>();
-  const presence = new Presence();
   const placed: { god: God; tile: number }[] = [];
-  for (let i = 0; i < STARTING_GODS; i++) {
-    const pool = presence.pool();
-    if (pool.length === 0) break;
-    const god = pool[rng.pickGod(0, pool.length - 1)]!;
-    const tile = placeOne(w, def, claimed, rng, god);
-    if (tile === undefined) continue;
-    presence.gods.push(god);
-    placed.push({ god, tile });
+  for (const god of STARTING_LINEUP) {
+    const tile = placeOne(w, def, claimed, rng, (at) => Occupancy.deity(god, at));
+    if (tile !== undefined) placed.push({ god, tile });
+  }
+  for (let i = 0; i < STARTING_DOGS; i++) {
+    placeOne(w, def, claimed, rng, (at) => Occupancy.onTile('Dog', at));
   }
   return placed;
 }
@@ -905,7 +991,7 @@ export const topUpGodsSystem: SysFn = (w, rt) => {
   const claimed = rt.local(TOP_UP_CLAIMED, () => new Set<number>());
   claimed.clear();
   const god = pool[rng.pickGod(0, pool.length - 1)]!;
-  const tile = placeOne(w, def, claimed, rng, god);
+  const tile = placeOne(w, def, claimed, rng, (at) => Occupancy.deity(god, at));
   if (tile !== undefined) w.send(Msg.GodAppeared, { god, tile });
 };
 

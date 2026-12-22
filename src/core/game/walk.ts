@@ -4,6 +4,7 @@ import type { SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, TileIndex } from '../ids';
 import type { BoardDef } from './board';
+import { rotateOnRemoval } from './gods';
 import { returnToolToPool } from './items';
 import { Msg } from './msgs';
 import { BOMB_STEPS, Occupancy, triggerOf, WalkHalt, type HaltCause } from './occupancy';
@@ -172,7 +173,11 @@ export const walkStepSystem: SysFn = (w) => {
       }
       // 恶犬：有车撞飞它；步行被咬之后它也会离开 —— 狗若留下，同一段路会变成
       // 「咬回医院路口 → 出院 → 原方向再咬」的吸收态（P14 长跑踩出）。
-      if (dog !== undefined) w.cmd.despawn(dog);
+      // 移除恶犬随即在远处放出土地公（06 §5.2 / §5.6）。
+      if (dog !== undefined) {
+        w.cmd.despawn(dog);
+        rotateOnRemoval(w, 'Dog', tile);
+      }
 
       const cause: HaltCause | undefined = exploded
         ? 'TimeBomb'

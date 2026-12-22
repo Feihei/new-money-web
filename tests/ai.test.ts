@@ -270,8 +270,9 @@ describe('AI 座位', () => {
   });
 
   it('全 AI 局在上海盘会把空商业地立起来（建设窗不再死寂）', () => {
-    // 上海盘按新街区规则重排后，种子 7 的旧轨迹提前破产；换种子 2 覆盖同一路径。
-    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.SHARK]), 'shanghai', 2n);
+    // 上海盘按新街区规则重排后，种子 7 的旧轨迹提前破产；P2-10 开局六神后种子 2 也不走建设窗；
+    // 换种子 3 覆盖同一路径。
+    const g = boot(seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.SHARK]), 'shanghai', 3n);
     run(g, 3000);
     const ledger = g.world.res(Ledger);
     const empty = g.board.lands.filter((l) => l.landType === 'commercial' && l.buildingKind === undefined);

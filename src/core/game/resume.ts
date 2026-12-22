@@ -268,7 +268,7 @@ function restorePlayer(w: World, e: Entity, p: GameSnapshot['players'][number]):
   else w.remove(e, Insured);
   if (p.bankrupt) w.set(e, new Bankrupt());
   else w.remove(e, Bankrupt);
-  if (p.possession) w.set(e, new Possession(p.possession.god, p.possession.daysLeft));
+  if (p.possession) w.set(e, new Possession(p.possession.god, p.possession.daysLeft, p.possession.origin));
   else w.remove(e, Possession);
 }
 
@@ -286,7 +286,7 @@ function restoreVillain(
   setCountdown(w, e, MoveCap, v.moveCapTurnsLeft);
   if (v.hired) w.set(e, new Hired(seat(v.hired)));
   else w.remove(e, Hired);
-  if (v.possession) w.set(e, new Possession(v.possession.god, v.possession.daysLeft));
+  if (v.possession) w.set(e, new Possession(v.possession.god, v.possession.daysLeft, v.possession.origin));
   else w.remove(e, Possession);
 }
 
