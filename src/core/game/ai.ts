@@ -57,7 +57,7 @@ import { Inventory, ITEM_KINDS, type ItemKind } from './items';
 import { Facility } from './land';
 import { PendingDecision } from './landing';
 import { Jackpot } from './lottery';
-import { MAGIC_DAYS, MAGIC_SPELLS, type MagicSpell } from './magic';
+import { MAGIC_DAYS, MAGIC_SPELLS, MagicRitual, type MagicSpell } from './magic';
 import { marketHaltNow } from './market';
 import { counterPlots, mortgageOpAllowed, readMortgageFacts } from './mortgage';
 import { Msg, type BidMove, type CardAim, type Decision, type PassiveMove } from './msgs';
@@ -901,10 +901,33 @@ class AiHand {
     return table;
   }
 
-  spellTable(profile: AiProfile): Candidates {
+  /**
+   * 魔法屋的十二道法术（06 §6.1 步骤 2）。
+   *
+   * 原版的电脑只有两条路：
+   * - **自己在名单里** → 固定 6 号「得一张卡片」（自己挨这一道，先抓张牌）；
+   * - **否则** → 在 0..5、7..10 号里抽：6 号与 11 号电脑**永不选**（原版 `rand()%11`，
+   *   抽到 6 改 7），7 号的概率因此约 2/11。
+   *
+   * 性格（`profile.harm`）只在这条原版允许的范围里调权重 —— 《暴富》要电脑「按性格选」，
+   * 但不许它挑原版挑不到的那两道。
+   *
+   * 电脑**不读名单里的别人**：它只问「我在不在名单里」（原版也只问这一句）。
+   */
+  spellTable(subject: Entity, profile: AiProfile): Candidates {
     const table = new Candidates();
-    table.add(0.2, { kind: 'Decide', action: 'Acknowledge' });
-    for (const spell of MAGIC_SPELLS) table.add(blindWeight(spell, profile.harm), { kind: 'Cast', spell });
+    const draft = this.w.res(MagicRitual).draft;
+    const inList = draft !== null && draft[1].includes(subject);
+    if (inList) {
+      table.add(1, { kind: 'Cast', spell: 'GainCard' });
+      return table;
+    }
+    for (const spell of MAGIC_SPELLS) {
+      if (spell === 'GainCard' || spell === 'AuctionHere') continue;
+      // 7 号（向后转）在原版里是双倍权重：`rand()%11` 抽到 6 改 7
+      const boost = spell === 'TurnBack' ? 2 : 1;
+      table.add(blindWeight(spell, profile.harm) * boost, { kind: 'Cast', spell });
+    }
     return table;
   }
 
@@ -1274,7 +1297,7 @@ class AiHand {
         table = this.lotteryTable(subject, profile);
         break;
       case 'MagicSpell':
-        table = this.spellTable(profile);
+        table = this.spellTable(subject, profile);
         break;
       case 'Shop':
         table = this.shopTable(subject, profile);
@@ -1400,7 +1423,8 @@ class AiHand {
 /**
  * 魔法屋的盲选权重：利己三道 `1-harm`，损人四道 `harm`，中性五道 `0.35`。
  *
- * 不读 `MagicRitual.draft` 是刻意的：那份名单**不上屏**，AI 也不该看得见。
+ * 不读 `MagicRitual.draft` 里的**别人**：那份名单不上屏，AI 只问「我在不在名单里」
+ * （见 `spellTable`）。
  */
 function blindWeight(spell: MagicSpell, harm: number): number {
   switch (spell) {

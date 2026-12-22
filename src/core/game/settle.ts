@@ -180,6 +180,19 @@ export class Ledger {
     return n;
   }
 
+  /**
+   * 名下**有房**的块数（魔法屋「房屋最多」那一组，06 §6.1 的 2 号）。
+   *
+   * 与 `landCountOf` 差在「有没有房」：空地不算，设施与盖起来的房屋都算。
+   */
+  houseCountOf(player: Entity): number {
+    const pid = this.idOf(player);
+    if (pid === undefined) return 0;
+    let n = 0;
+    for (const v of this.views()) if (v.owner === pid && v.level > 0) n += 1;
+    return n;
+  }
+
   /** 名下地块的现值之和（「第一大地主」的决胜键；与拍卖起拍同一个表达式）。 */
   landValueOf(player: Entity): number {
     const pid = this.idOf(player);
@@ -577,18 +590,32 @@ export class Ledger {
   }
 
   /**
-   * 女巫的「就地加盖」：他脚下那块地**免费**升一级（P13）。
+   * 女巫的「就地加盖」：他脚下那块地**免费**升一级（06 §6.2 的 5 号）。
    *
    * 与 `upgrade` 相邻但不共用：那条问「他是不是业主、现钱够不够」，这一条全都不问 ——
    * 女巫不收费，也不管那块地是谁的。只留两个物理前提：未抵押、未满级。
    * 大福神的 `extraLevels` **不叠加**（法术写的是「升一级」）。
+   *
+   * 上限按地块自己的形状走（原版 `fcn_0040b110`）：普通房屋 5 级；连锁店 0 级时变成 1 级、
+   * 之后不再长；设施按它自己的封顶层数。
    */
   upgradeWitch(land: number): number | undefined {
     const view = this.view(land);
     if (!view || view.mortgaged) return undefined;
     const e = this.landEntity(land);
-    const level = e === undefined ? undefined : this.world.get(e, BuildingLevel);
-    if (!level || level.level >= this.rules.maxBuildingLevel) return undefined;
+    if (e === undefined) return undefined;
+    const level = this.world.get(e, BuildingLevel);
+    if (!level) return undefined;
+    const plot = this.world.get(e, PlotKind);
+    if (plot && plot.kind === 1) {
+      // 连锁店：只有 1 级 —— 0 级时「变成 1」，此后再长不动
+      if (level.level !== 0) return undefined;
+      level.level = 1;
+      return level.level;
+    }
+    const facility = this.world.get(e, Facility);
+    const cap = facility ? FACILITY_MAX_LEVEL[facility.kind] : this.rules.maxBuildingLevel;
+    if (level.level >= cap) return undefined;
     level.level += 1;
     return level.level;
   }

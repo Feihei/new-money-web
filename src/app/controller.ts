@@ -2254,10 +2254,10 @@ export class GameController {
     add(
       Msg.MagicOffered,
       (m: { player: Entity }) => {
-        // 条件在草稿里；这一刻窗口刚挂上，清单与窗口同生同灭
+        // 组别在草稿里；这一刻窗口刚挂上，清单与窗口同生同灭
         const filter = this.world?.res(MagicRitual).draft?.[0];
         this.pushLog(
-          `${this.nameOf(m.player)} 走进魔法屋${filter ? `：女巫摇出的条件「${MAGIC_FILTER_LABEL[filter]}」` : ''}`,
+          `${this.nameOf(m.player)} 走进魔法屋${filter ? `：女巫摇出的对象「${MAGIC_FILTER_LABEL[filter]}」` : ''}`,
         );
       },
     );

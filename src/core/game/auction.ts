@@ -26,23 +26,34 @@ import type { Ledger } from './settle';
 
 // ===== 来路 =====
 
-/** 这一场凭什么上拍。三格都写在类型上，`can_open` 的「有没有主人」才不会分叉。 */
+/** 这一场凭什么上拍。每格都写在类型上，`can_open` 的「有没有主人」才不会分叉。 */
 export type Gavel =
   /** 拍卖卡：拍的是别人手里的地，所得归开槌的人。 */
   | { kind: 'Card'; founder: Entity }
   /** 破产变卖：地刚从死者名下摘掉，此刻本就无主，所得归银行。 */
   | { kind: 'Liquidation'; dead: Entity }
   /** 公有地挂牌（P12 新闻那条）：只拍无主地，所得归银行。 */
-  | { kind: 'Public' };
+  | { kind: 'Public' }
+  /**
+   * 魔法屋 11 号（06 §6.2）：拍的是**站在格上的那个人**脚下的地，
+   * 成交款付给他（不是施法者）；流拍时地主照旧 —— 拍卖卡那条「流拍清地主」不适用。
+   */
+  | { kind: 'Witch'; receiver: Entity };
 
 /** 开槌的人；`undefined` = 没有开槌的人（清算 / 公有地，钱进银行）。 */
 export function gavelBy(gavel: Gavel): Entity | undefined {
-  return gavel.kind === 'Card' ? gavel.founder : undefined;
+  if (gavel.kind === 'Card') return gavel.founder;
+  if (gavel.kind === 'Witch') return gavel.receiver;
+  return undefined;
 }
 
 /** 「从谁手里拍走」。清算那一场念死者，公有地念「政府挂牌」（`undefined`）。 */
 export function sellerOf(gavel: Gavel, owner: Entity | undefined): Entity | undefined {
-  return gavel.kind === 'Liquidation' ? gavel.dead : gavel.kind === 'Card' ? owner : undefined;
+  if (gavel.kind === 'Liquidation') return gavel.dead;
+  if (gavel.kind === 'Card') return owner;
+  // 魔法屋那一槌：站在格上的人就是「卖主」，钱也进他手里（原版 06 §6.2 的 11 号）
+  if (gavel.kind === 'Witch') return gavel.receiver;
+  return undefined;
 }
 
 export interface Listing {
@@ -214,9 +225,11 @@ export function canOpen(ledger: Ledger, land: LandId, gavel: Gavel): OpenDeny | 
   if (gavel.kind === 'Public') {
     if (view.owner !== null) return 'Private';
   }
-  // 拍卖卡不检查地主（无主、自己的都能拍；流拍清地主留建筑）；其余来路仍守老规矩
+  // 拍卖卡与魔法屋那一槌都不检查地主（无主、自己的都能拍；拍卖卡流拍清地主留建筑，
+  // 魔法屋流拍地主照旧）；其余来路仍守老规矩
   const by = gavelBy(gavel);
-  if (gavel.kind !== 'Card' && by !== undefined && ledger.ownerOf(land) === by) return 'OwnLand';
+  if (gavel.kind !== 'Card' && gavel.kind !== 'Witch' && by !== undefined && ledger.ownerOf(land) === by)
+    return 'OwnLand';
   if (view.mortgaged) return 'Mortgaged';
   if (view.status === 'Sealed') return 'Sealed';
   if (bidders(ledger, by).length === 0) return 'NoBidder';

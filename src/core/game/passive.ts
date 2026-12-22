@@ -47,7 +47,7 @@ import { attach, banishable, detach, doomDays, heldGod, nearestGod, resistingGod
 import { carriedBomb, occupancyOnTile } from './occupancy';
 import { Rng } from '../rng';
 import { Decks } from './deck';
-import { MAGIC_DAYS, MAGIC_SPELL_LABEL, castStep, finishWitch, stepsOf, type MagicSpell } from './magic';
+import { MAGIC_DAYS, MAGIC_SPELL_LABEL, castStep, finishWitch, isIdle, stepsOf, type MagicSpell } from './magic';
 
 // ===== 事件表 =====
 
@@ -1108,22 +1108,33 @@ function landNow(w: World, job: Job): void {
   job.front = null;
   job.ask = 'Offset';
   if (aff.kind === 'Ritual') {
-    // 女巫的「事」：坐牢/住院写自己的 3 天（不读 doomDays），停留字面 1 回合，转向翻方向。
+    // 女巫的「事」：坐牢/住院写自己的 3 天（不读 doomDays），停留叠加一回合，转向翻方向。
     // 神明那一半不接 —— 大福神豁免的是厄运，女巫的法术不是厄运。
+    let applied = true;
     switch (aff.spell) {
       case 'Jail':
       case 'Hospital':
         detain(w, aff.victim, aff.spell === 'Jail' ? 'Jail' : 'Hospital', MAGIC_DAYS);
         break;
       case 'Stay': {
+        // 原版 06 §6.2 的 3 号：停留 = (原值+1) & 0x7f —— **叠加**，不是覆盖
         const held = w.get(aff.victim, StaySentence);
-        if (held) held.turnsLeft = Math.max(held.turnsLeft, 1);
+        if (held) held.turnsLeft = Math.min(0x7f, held.turnsLeft + 1);
         else w.set(aff.victim, new StaySentence(1));
         break;
       }
       case 'TurnBack': {
+        // 7 号的前置条件是「空闲」：不空闲就静默跳过（这一位不进 `MagicCast.targets`）
+        if (!isIdle(w, aff.victim)) {
+          applied = false;
+          break;
+        }
         const heading = w.get(aff.victim, Heading);
-        if (heading) heading.value = heading.value === 'Forward' ? 'Backward' : 'Forward';
+        if (!heading) {
+          applied = false;
+          break;
+        }
+        heading.value = heading.value === 'Forward' ? 'Backward' : 'Forward';
         break;
       }
       case 'GainCard':
@@ -1140,7 +1151,7 @@ function landNow(w: World, job: Job): void {
         throw new Error(`不是「事」的法术落进了门：${String(never)}`);
       }
     }
-    job.effected = true;
+    job.effected = applied;
     job.landedOn = aff.victim;
     return;
   }
@@ -1209,7 +1220,7 @@ function one(w: World, job: Job): Out {
     return 'Running';
   }
   if (step.kind === 'Spell') {
-    if (castStep(w, step.spell, job.victim, job.gavel)) job.effected = true;
+    if (castStep(w, step.spell, job.victim)) job.effected = true;
     return 'Running';
   }
   if (step.kind === 'FateDraw') {

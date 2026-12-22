@@ -360,7 +360,7 @@ export type HudModal =
     }
   | {
       kind: 'Magic';
-      /** 女巫摇出来的那一条条件（玩家看得见条件，看不见名单）。 */
+      /** 女巫摇出来的那一个对象组（玩家看得见组别，看不见名单）。 */
       condition: string;
       spells: { spell: MagicSpell; label: string; desc: string }[];
     };
@@ -1417,7 +1417,7 @@ export function createHud(cb: HudCallbacks): {
       cardEl.appendChild(actions);
     } else if (modal.kind === 'Magic') {
       cardEl.appendChild(el('div', 'modal-title', '魔法屋'));
-      cardEl.appendChild(el('div', 'modal-sub', `女巫摇出的条件：「${modal.condition}」`));
+      cardEl.appendChild(el('div', 'modal-sub', `女巫摇出的对象：「${modal.condition}」`));
       const rows = el('div', 'modal-rows');
       for (const spell of modal.spells) {
         const line = el('div', 'modal-row');

@@ -9,6 +9,7 @@ import {
   AI_PROFILES,
   Candidates,
   Controller,
+  aiAnswerSystem,
   aiRollSystem,
   greedy,
   itemUse,
@@ -22,6 +23,7 @@ import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { CardSet, ItemCards } from '../src/core/game/cards';
 import { PendingDecision } from '../src/core/game/landing';
 import { Msg } from '../src/core/game/msgs';
+import { MagicRitual, type MagicSpell } from '../src/core/game/magic';
 import { TurnOrder } from '../src/core/game/order';
 import { phase, setPhase } from '../src/core/game/phase';
 import { PassiveGate } from '../src/core/game/passive';
@@ -368,8 +370,45 @@ describe('AI 座位', () => {
     expect(g.world.has(ai, StaySentence)).toBe(false);
   });
 
-  it('1 人类 + 3 AI 能走到 GameOver，中途不停摆', () => {
-    const setup = [HUMAN, ...seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY])];
+  it('魔法屋：电脑不选 6、11 号；自己在名单里就固定 6 号（06 §6.1 步骤 2）', () => {
+    const profiles = [AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY];
+    const g = boot(seats(profiles));
+    const w = g.world;
+    const ai = g.handles.players[0]!;
+    const other = g.handles.players[1]!;
+    const magic = w.res(MagicRitual);
+    const picked: MagicSpell[] = [];
+    let cursor = 0;
+
+    // 不在名单里：电脑只在 0..5、7..10 号里挑（6、11 号永不出现）
+    for (const profile of profiles) {
+      for (let round = 0; round < 5; round++) {
+        magic.draft = ['TopCash', [other]];
+        w.res(PendingDecision).offer(ai, { kind: 'MagicSpell', filter: 'TopCash' });
+        setPhase(w, 'WaitDecision');
+        aiAnswerSystem(w, new SystemRuntime(w));
+        const [batch, next] = w.messages.read(Msg.MagicSpellPicked, cursor);
+        cursor = next;
+        expect(batch).toHaveLength(1);
+        picked.push(batch[0]!.spell);
+        w.res(PendingDecision).clear();
+      }
+    }
+    for (const spell of picked) {
+      expect(spell).not.toBe('GainCard');
+      expect(spell).not.toBe('AuctionHere');
+    }
+
+    // 自己在名单里 → 固定 6 号「得一张卡片」
+    magic.draft = ['TopCash', [ai]];
+    w.res(PendingDecision).offer(ai, { kind: 'MagicSpell', filter: 'TopCash' });
+    setPhase(w, 'WaitDecision');
+    aiAnswerSystem(w, new SystemRuntime(w));
+    const [batch] = w.messages.read(Msg.MagicSpellPicked, cursor);
+    expect(batch.at(-1)!.spell).toBe('GainCard');
+  });
+
+  it('1 人类 + 3 AI 能走到 GameOver，中途不停摆', () => {    const setup = [HUMAN, ...seats([AI_PROFILES.SHARK, AI_PROFILES.PLAIN, AI_PROFILES.GOODY])];
     const g = boot(setup);
     const human = g.handles.players[0]!;
     g.app.addSystems('PreUpdate', sys('human_buttons', humanButtons(human)));

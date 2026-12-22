@@ -1,5 +1,5 @@
 /**
- * 魔法屋（magic.ts，P13a + P13c）：摇条件、筛人、12 道法术、免疫矩阵。
+ * 魔法屋（magic.ts，P13a + P13c + P2-11）：12 个目标组、12 道法术、免疫矩阵、电脑选法。
  *
  * 验收读的是「世界变成了什么样」：谁被关起来、哪块地长了一层、谁的点券多了、
  * 回合有没有交出去 —— 不看日志。
@@ -17,16 +17,19 @@ import { GameDate, HolidaySet } from '../src/core/game/calendar';
 import { CardSet, ItemCards } from '../src/core/game/cards';
 import { Possession } from '../src/core/game/gods';
 import { Hand } from '../src/core/game/hand';
-import { Inventory, ITEM_PRICE } from '../src/core/game/items';
+import { Inventory, ITEM_PRICE, ItemSupply } from '../src/core/game/items';
 import { BuildingLevel, Mortgaged, Owner } from '../src/core/game/land';
 import {
   castStep,
+  computerSpell,
   drawFilter,
-  FILTER_WEIGHTS,
+  drawGroup,
   filterTargets,
+  isIdle,
   MAGIC_DAYS,
   MAGIC_FILTERS,
   MAGIC_FILTER_LABEL,
+  MAGIC_GROUP_COUNT,
   MAGIC_SPELLS,
   MAGIC_SPELL_DESC,
   MAGIC_SPELL_LABEL,
@@ -34,10 +37,8 @@ import {
   MagicRitual,
   magicSpellSystem,
   settleMagicLandingSystem,
-  TOTAL_WEIGHT,
   topBy,
   wealthOf,
-  weightedFilter,
   type MagicFilter,
   type MagicSpell,
 } from '../src/core/game/magic';
@@ -156,12 +157,36 @@ function givePassive(g: Game, who: Entity, passive: 'forgive' | 'shift'): void {
   g.app.world.get(who, Hand)!.cards.push(card.id);
 }
 
-/** 踩魔法屋：条件钉住（默认「走路的人」），并把轮转收成一个人，名单因此可预期。 */
+/**
+ * 踩魔法屋：条件钉住（默认「步行的人」），名单**收成给定的一批人**。
+ *
+ * 名单默认只有施法者自己 —— 原版的组别会筛出一批人（可能含施法者），
+ * 但用例要的是「这一道落到谁头上」这件事，不是一张会变的名单。
+ */
 function openMagic(
   g: Game,
   actor: Entity,
-  pinned: MagicFilter | null = 'Walker',
+  targets: Entity[] = [actor],
+  pinned: MagicFilter = 'Walker',
 ): { filter: MagicFilter; targets: Entity[] } {
+  const w = g.app.world;
+  const tile = magicTile(g);
+  w.setRes(new TurnOrder([actor]));
+  w.res(MagicFilterOverride).value = pinned;
+  const landed: Landed = { player: actor, tile, kind: 'magic', domain: 'Magic', land: undefined };
+  w.res(Landing).value = landed;
+  settleMagicLandingSystem(w, noMessages);
+  const draft = w.res(MagicRitual).draft;
+  expect(draft).not.toBeNull();
+  w.res(MagicRitual).draft = [pinned, targets];
+  return { filter: draft![0], targets };
+}
+
+/** 踩魔法屋但**不**收名单：让原版的筛人自己说话。 */
+function openMagicRaw(g: Game, actor: Entity, pinned: MagicFilter | null = null): {
+  filter: MagicFilter;
+  targets: Entity[];
+} {
   const w = g.app.world;
   const tile = magicTile(g);
   w.setRes(new TurnOrder([actor]));
@@ -198,9 +223,9 @@ function leave(g: Game, actor: Entity): void {
 // ===== 表形状 =====
 
 describe('表形状', () => {
-  it('11 条条件、12 道法术、文案齐全', () => {
-    expect(MAGIC_FILTERS).toHaveLength(11);
-    expect(new Set(MAGIC_FILTERS).size).toBe(11);
+  it('12 个目标组、12 道法术、文案齐全', () => {
+    expect(MAGIC_FILTERS).toHaveLength(12);
+    expect(new Set(MAGIC_FILTERS).size).toBe(12);
     expect(MAGIC_SPELLS).toHaveLength(12);
     expect(new Set(MAGIC_SPELLS).size).toBe(12);
     for (const f of MAGIC_FILTERS) expect(MAGIC_FILTER_LABEL[f].length).toBeGreaterThan(0);
@@ -210,13 +235,36 @@ describe('表形状', () => {
     }
   });
 
-  it('权重表与条件表同宽同集，总和 21；走路的人权重 1', () => {
-    expect(FILTER_WEIGHTS).toHaveLength(11);
-    expect(new Set(FILTER_WEIGHTS.map(([f]) => f))).toEqual(new Set(MAGIC_FILTERS));
-    expect(FILTER_WEIGHTS.reduce((s, [, w]) => s + w, 0)).toBe(TOTAL_WEIGHT);
-    expect(TOTAL_WEIGHT).toBe(21);
-    expect(FILTER_WEIGHTS.find(([f]) => f === 'Walker')![1]).toBe(1);
-    for (const [f, w] of FILTER_WEIGHTS) if (f !== 'Walker') expect(w).toBe(2);
+  it('组别与法术按原版编号排列（06 §6.1/§6.2 的表序）', () => {
+    expect(MAGIC_GROUP_COUNT).toBe(12);
+    expect(MAGIC_FILTERS).toEqual([
+      'TopWealth',
+      'TopLands',
+      'TopHouses',
+      'TopCash',
+      'TopDeposit',
+      'TopPoints',
+      'Walker',
+      'OnBike',
+      'OnCar',
+      'Possessed',
+      'AllBoys',
+      'AllGirls',
+    ]);
+    expect(MAGIC_SPELLS).toEqual([
+      'SellCards',
+      'DrawFate',
+      'Jail',
+      'Stay',
+      'BankCash',
+      'BuildHere',
+      'GainCard',
+      'TurnBack',
+      'SellItems',
+      'Demolish',
+      'Hospital',
+      'AuctionHere',
+    ]);
   });
 
   it('女巫判 3 天', () => {
@@ -224,76 +272,79 @@ describe('表形状', () => {
   });
 });
 
-// ===== 摇条件 =====
+// ===== 摇组 =====
 
-describe('摇条件', () => {
-  it('同种子同序列；抽数落在 1..=21', () => {
+describe('摇组', () => {
+  it('同种子同序列；抽出来的组别都在 12 组里', () => {
     const a = new Rng(99n);
     const b = new Rng(99n);
-    const first = Array.from({ length: 40 }, () => weightedFilter(a));
-    const second = Array.from({ length: 40 }, () => weightedFilter(b));
+    const first = Array.from({ length: 40 }, () => drawGroup(a));
+    const second = Array.from({ length: 40 }, () => drawGroup(b));
     expect(first).toEqual(second);
     for (const f of first) expect(MAGIC_FILTERS).toContain(f);
   });
 
-  it('走路的人明显少于其他每一条（降权 1:2）', () => {
+  it('12 组是均匀的（每组都摇得出，多的不多于少的 1.6 倍）', () => {
     const rng = new Rng(1234n);
     const counts = new Map<MagicFilter, number>();
-    for (let i = 0; i < 4200; i++) {
-      const f = weightedFilter(rng);
+    for (let i = 0; i < 4800; i++) {
+      const f = drawGroup(rng);
       counts.set(f, (counts.get(f) ?? 0) + 1);
     }
-    const walker = counts.get('Walker') ?? 0;
-    const girls = counts.get('AllGirls') ?? 0;
-    expect(walker).toBeGreaterThan(80);
-    expect(walker).toBeLessThan(450);
-    expect(girls).toBeGreaterThan(walker * 1.5);
+    const values = [...counts.values()];
+    expect(values).toHaveLength(12);
+    const max = Math.max(...values);
+    const min = Math.min(...values);
+    expect(min).toBeGreaterThan(4800 / 12 / 2);
+    expect(max).toBeLessThan(min * 1.6);
   });
 
-  it('摇出来的条件一定筛得出人（筛空就重摇）', () => {
+  it('摇出来的组别一定筛得出人（筛空就重摇）', () => {
     for (let seed = 1n; seed <= 40n; seed++) {
       const g = makeGame(seed);
       const w = g.app.world;
       const actor = w.q1(Wallet).map(([e]) => e)[0]!;
       w.setRes(new TurnOrder([actor]));
-      const [filter, found] = drawFilter(w, new Rng(seed), actor, null);
+      const [filter, found] = drawFilter(w, new Rng(seed), null);
       expect(MAGIC_FILTERS).toContain(filter);
       expect(found.length).toBeGreaterThan(0);
     }
   });
 
-  it('钉住条件时不重摇：空名单也照开窗口', () => {
+  it('钉住组别时不重摇：空名单也照开窗口', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = w.q1(Wallet).map(([e]) => e)[0]!;
-    const { filter, targets } = openMagic(g, actor, 'OnCar');
+    const { filter, targets } = openMagicRaw(g, actor, 'OnCar');
     expect(filter).toBe('OnCar');
     expect(targets).toEqual([]);
     expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'MagicSpell', filter: 'OnCar' });
   });
 });
 
-// ===== 11 条筛选 =====
+// ===== 12 组筛选 =====
 
 describe('筛人', () => {
-  it('走路的人 = 此刻行动的那一位', () => {
+  it('步行者 = 此刻在步行的全体（含施法者自己）', () => {
     const g = makeGame();
     const w = g.app.world;
-    const [p0, p1] = g.players;
-    w.setRes(new TurnOrder([p1!]));
-    expect(filterTargets(w, 'Walker', p1!)).toEqual([p1]);
-    expect(filterTargets(w, 'Walker', p0!)).toEqual([p0]);
+    const [p0, p1, p2, p3] = g.players;
+    expect(filterTargets(w, 'Walker')).toEqual([p0, p1, p2, p3]);
+    w.get(p1!, Mount)!.value = 'Bike';
+    w.get(p2!, Mount)!.value = 'Car';
+    expect(filterTargets(w, 'Walker')).toEqual([p0, p3]);
   });
 
   it('性别读组件，不读姓名', () => {
     const g = makeGame();
     const w = g.app.world;
     const [p0, p1, p2, p3] = g.players;
-    expect(filterTargets(w, 'AllGirls', p0!)).toEqual([p2, p3]);
-    expect(filterTargets(w, 'AllBoys', p0!)).toEqual([p0, p1]);
+    expect(filterTargets(w, 'AllGirls')).toEqual([p2, p3]);
+    expect(filterTargets(w, 'AllBoys')).toEqual([p0, p1]);
     // 把 P0 改成女生：名单立刻跟着变
     w.set(p0!, new Gender('Female'));
-    expect(filterTargets(w, 'AllGirls', p0!)).toEqual([p0, p2, p3]);
+    expect(filterTargets(w, 'AllGirls')).toEqual([p0, p2, p3]);
+    expect(filterTargets(w, 'AllBoys')).toEqual([p1]);
   });
 
   it('载具与神灵附身', () => {
@@ -303,47 +354,52 @@ describe('筛人', () => {
     w.get(p1!, Mount)!.value = 'Bike';
     w.get(p2!, Mount)!.value = 'Car';
     w.set(p3!, new Possession('BigRich'));
-    expect(filterTargets(w, 'OnBike', p0!)).toEqual([p1]);
-    expect(filterTargets(w, 'OnCar', p0!)).toEqual([p2]);
-    expect(filterTargets(w, 'Possessed', p0!)).toEqual([p3]);
+    expect(filterTargets(w, 'OnBike')).toEqual([p1]);
+    expect(filterTargets(w, 'OnCar')).toEqual([p2]);
+    expect(filterTargets(w, 'Possessed')).toEqual([p3]);
   });
 
-  it('存款/现金/点券/地块最多；并列取回合序第一个；0 也合法', () => {
+  it('存款/现金/点券最多；并列全选；初值 0 时一视同仁', () => {
     const g = makeGame();
     const w = g.app.world;
-    const [p0] = g.players;
     // 名单顺序 = `solvent()` 的顺序（生成序 = 回合序）
     const order = ledgerOf(g).solvent().map(([e]) => e);
     const [a, b, c] = order;
     for (const e of order) {
       w.get(e, Wallet)!.cash = 0;
       w.get(e, BankBalance)!.deposit = 0;
+      w.get(e, Points)!.points = 0;
     }
-    expect(filterTargets(w, 'TopCash', p0!)).toEqual([a]); // 全是 0：先出现的那位
+    // 全是 0：最大仍是 0，人人并列 → 全选
+    expect(filterTargets(w, 'TopCash')).toEqual(order);
     w.get(a!, Wallet)!.cash = 9000;
     w.get(b!, Wallet)!.cash = 9000;
     w.get(c!, Wallet)!.cash = 10;
-    expect(filterTargets(w, 'TopCash', p0!)).toEqual([a]);
+    expect(filterTargets(w, 'TopCash')).toEqual([a, b]);
     w.get(b!, BankBalance)!.deposit = 5000;
-    expect(filterTargets(w, 'TopDeposit', p0!)).toEqual([b]);
+    expect(filterTargets(w, 'TopDeposit')).toEqual([b]);
     w.get(c!, Points)!.points = 7;
     w.get(a!, Points)!.points = 7;
-    expect(filterTargets(w, 'TopPoints', p0!)).toEqual([a]);
-    expect(topBy([a!, b!], () => 3)).toEqual([a]);
+    expect(filterTargets(w, 'TopPoints')).toEqual([a, c]);
+    expect(topBy([a!, b!], () => 3)).toEqual([a, b]);
   });
 
-  it('土地最多与财产最多：地块数、现金+存款−贷款+地值', () => {
+  it('土地最多、房屋最多、财产最多', () => {
     const g = makeGame();
     const w = g.app.world;
     const [p0, p1, p2, p3] = g.players;
     const land = g.board.lands[0]!.id;
-    own(g, land, 1);
-    expect(filterTargets(w, 'TopLands', p0!)).toEqual([p1]);
+    own(g, land, 1, 0); // 有地，没房
+    expect(filterTargets(w, 'TopLands')).toEqual([p1]);
+    // 谁都没有房时，最大值仍是 0，并列全选 → 全体（初值 0 的口径，06 §6.1）
+    expect(filterTargets(w, 'TopHouses')).toEqual([p0, p1, p2, p3]);
+    own(g, land, 1, 2); // 盖起两层
+    expect(filterTargets(w, 'TopHouses')).toEqual([p1]);
     // 财产：P2 没有地但现金多
     w.get(p2!, Wallet)!.cash = 999999;
     w.get(p1!, Wallet)!.cash = 0;
     w.get(p1!, BankBalance)!.deposit = 0;
-    expect(filterTargets(w, 'TopWealth', p0!)).toEqual([p2]);
+    expect(filterTargets(w, 'TopWealth')).toEqual([p2]);
     expect(wealthOf(w, p2!)).toBeGreaterThan(wealthOf(w, p3!));
   });
 
@@ -352,16 +408,16 @@ describe('筛人', () => {
     const w = g.app.world;
     const [p0, p1, p2] = g.players;
     w.set(p1!, new Bankrupt());
-    expect(filterTargets(w, 'AllBoys', p0!)).toEqual([p0]);
-    expect(filterTargets(w, 'AllGirls', p0!)).toEqual([p2, g.players[3]]);
-    expect(filterTargets(w, 'Walker', p1!)).toEqual([p1]); // 走路的人仍是他自己（不靠名单）
+    expect(filterTargets(w, 'AllBoys')).toEqual([p0]);
+    expect(filterTargets(w, 'AllGirls')).toEqual([p2, g.players[3]]);
+    expect(filterTargets(w, 'Walker')).toEqual([p0, p2, g.players[3]]);
   });
 });
 
 // ===== 窗口 =====
 
 describe('法术窗口', () => {
-  it('接线：落格链自己摇条件、写草稿、把窗口摆成 MagicSpell', () => {
+  it('接线：落格链自己摇组别、写草稿、把窗口摆成 MagicSpell', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.order.current()!;
@@ -370,14 +426,16 @@ describe('法术窗口', () => {
     setPhase(w, 'Landed');
     g.app.update();
     expect(w.res(PendingDecision).active()?.[1]).toEqual({ kind: 'MagicSpell', filter: 'Walker' });
-    expect(w.res(MagicRitual).draft).toEqual(['Walker', [actor]]);
+    expect(w.res(MagicRitual).draft?.[0]).toBe('Walker');
+    // 「步行的人」这一组是全体步行者，施法者自己也在名单里
+    expect(w.res(MagicRitual).draft?.[1]).toContain(actor);
   });
 
   it('窗口 = MagicSpell(filter)，草稿与之一致，名单不上屏', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    const { filter, targets } = openMagic(g, actor, 'AllGirls');
+    const { filter, targets } = openMagic(g, actor, [g.players[2]!, g.players[3]!], 'AllGirls');
     expect(filter).toBe('AllGirls');
     expect(targets).toEqual([g.players[2], g.players[3]]);
     expect(w.res(PendingDecision).active()).toEqual([
@@ -391,7 +449,7 @@ describe('法术窗口', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     const picked = pick(g, g.players[1]!, 'Jail');
     expect(picked).toBe(false);
     expect(w.res(PendingDecision).active()?.[1].kind).toBe('MagicSpell');
@@ -402,7 +460,7 @@ describe('法术窗口', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     leave(g, actor);
     expect(w.res(PendingDecision).active()).toBeUndefined();
     expect(w.res(MagicRitual).draft).toBeNull();
@@ -413,7 +471,7 @@ describe('法术窗口', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'OnCar');
+    openMagic(g, actor, []);
     pick(g, actor, 'SellCards');
     const cast = msgs(w, Msg.MagicCast).at(-1)!;
     expect(cast.spell).toBe('SellCards');
@@ -430,7 +488,7 @@ describe('法术', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     const before = w.get(actor, Hand)!.cards.length;
     pick(g, actor, 'GainCard');
     expect(w.get(actor, Hand)!.cards.length).toBe(before + 1);
@@ -445,9 +503,7 @@ describe('法术', () => {
     const land = g.board.lands[0]!.id;
     own(g, land, 1, 0);
     standOnLand(g, owner, land);
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([owner])); // 名单跟着走路的人走 → 归业主
-    w.res(MagicRitual).draft = ['Walker', [owner]];
+    openMagic(g, caster, [owner]);
     const casterCash = cash(g, caster);
     pick(g, caster, 'BuildHere');
     expect(w.get(w.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level).toBe(1);
@@ -462,13 +518,28 @@ describe('法术', () => {
     const max = w.res(GameRules).maxBuildingLevel;
     own(g, land, 0, max); // 满级
     standOnLand(g, actor, land);
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'BuildHere');
     expect(w.get(w.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level).toBe(max);
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
     // 押着的地也不动
     own(g, land, 0, 0, true);
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
+    pick(g, actor, 'BuildHere');
+    expect(w.get(w.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level).toBe(0);
+    expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
+  });
+
+  it('加盖要求空闲：在拘留中就落空', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const actor = g.players[0]!;
+    const land = g.board.lands[0]!.id;
+    own(g, land, 0, 0);
+    standOnLand(g, actor, land);
+    w.set(actor, new Detention('Jail', { kind: 'Turns', n: 3 }));
+    expect(isIdle(w, actor)).toBe(false);
+    openMagic(g, actor);
     pick(g, actor, 'BuildHere');
     expect(w.get(w.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level).toBe(0);
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
@@ -480,7 +551,7 @@ describe('法术', () => {
     const actor = g.players[0]!;
     w.get(actor, Wallet)!.cash = 5000;
     w.get(actor, BankBalance)!.deposit = 100;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'BankCash');
     expect(cash(g, actor)).toBe(0);
     expect(w.get(actor, BankBalance)!.deposit).toBe(5100);
@@ -491,7 +562,7 @@ describe('法术', () => {
     const w = g.app.world;
     const actor = g.players[0]!;
     w.get(actor, Wallet)!.cash = 0;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'BankCash');
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
   });
@@ -500,13 +571,13 @@ describe('法术', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'DrawFate');
     expect(msgs(w, Msg.CardDrawn).filter((m) => m.player === actor)).toHaveLength(3);
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([actor]);
   });
 
-  it('变卖所有卡：一张不剩，按九折换成点券', () => {
+  it('变卖所有卡：一张不剩，按**原价全额**换成点券（不是九折）', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
@@ -514,12 +585,10 @@ describe('法术', () => {
     const b = itemCard(g, (c) => c.id !== a.id);
     w.get(actor, Hand)!.cards.push(a.id, b.id);
     const before = w.get(actor, Points)!.points;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'SellCards');
     expect(w.get(actor, Hand)!.cards).toEqual([]);
-    expect(w.get(actor, Points)!.points - before).toBe(
-      Math.floor((a.costPoints * 90) / 100) + Math.floor((b.costPoints * 90) / 100),
-    );
+    expect(w.get(actor, Points)!.points - before).toBe(a.costPoints + b.costPoints);
   });
 
   it('变卖所有卡落空：空手不动', () => {
@@ -527,7 +596,7 @@ describe('法术', () => {
     const w = g.app.world;
     const actor = g.players[0]!;
     w.get(actor, Hand)!.cards.length = 0;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'SellCards');
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
   });
@@ -540,10 +609,27 @@ describe('法术', () => {
     bag.gain('Mine', 2);
     const before = w.get(actor, Points)!.points;
     const expected = bag.entries().reduce((s, [k, n]) => s + ITEM_PRICE[k] * n, 0);
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'SellItems');
     expect(bag.isEmpty()).toBe(true);
     expect(w.get(actor, Points)!.points - before).toBe(expected);
+  });
+
+  it('变卖道具：交通工具先折成道具，人改为步行（06 §6.2 的 8 号）', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const actor = g.players[0]!;
+    w.get(actor, Mount)!.value = 'Bike';
+    const bag = w.get(actor, Inventory)!;
+    const bagValue = bag.entries().reduce((s, [k, n]) => s + ITEM_PRICE[k] * n, 0);
+    const before = w.get(actor, Points)!.points;
+    openMagic(g, actor);
+    pick(g, actor, 'SellItems');
+    // 车里折成一个道具，一起按标价折成点券
+    expect(w.get(actor, Points)!.points - before).toBe(bagValue + ITEM_PRICE.Motorbike);
+    expect(w.get(actor, Mount)!.value).toBe('Foot');
+    // 车折成的道具还池：供应池里的机车回到满额
+    expect(w.res(ItemSupply).remaining('Motorbike')).toBe(10);
   });
 
   it('变卖道具落空：空栏不动', () => {
@@ -551,7 +637,7 @@ describe('法术', () => {
     const w = g.app.world;
     const actor = g.players[0]!;
     w.get(actor, Inventory)!.clearAll();
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'SellItems');
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
   });
@@ -560,7 +646,7 @@ describe('法术', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'Jail');
     expect(w.get(actor, Detention)!.place).toBe('Jail');
     expect(w.get(actor, Detention)!.term).toEqual({ kind: 'Turns', n: 3 });
@@ -570,19 +656,22 @@ describe('法术', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'Hospital');
     expect(w.get(actor, Detention)!.place).toBe('Hospital');
     expect(w.get(actor, Detention)!.term).toEqual({ kind: 'Turns', n: 3 });
   });
 
-  it('原地停留：下一个行动回合走不了（1 回合）', () => {
+  it('原地停留：叠加一回合（再来一次就是两回合）', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'Stay');
     expect(w.get(actor, StaySentence)!.turnsLeft).toBe(1);
+    openMagic(g, actor);
+    pick(g, actor, 'Stay');
+    expect(w.get(actor, StaySentence)!.turnsLeft).toBe(2);
   });
 
   it('向后转：方向翻过来', () => {
@@ -590,9 +679,21 @@ describe('法术', () => {
     const w = g.app.world;
     const actor = g.players[0]!;
     w.get(actor, Heading)!.value = 'Forward';
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'TurnBack');
     expect(w.get(actor, Heading)!.value).toBe('Backward');
+  });
+
+  it('向后转要求空闲：在拘留中就不转（静默跳过）', () => {
+    const g = makeGame();
+    const w = g.app.world;
+    const actor = g.players[0]!;
+    w.get(actor, Heading)!.value = 'Forward';
+    w.set(actor, new Detention('Hospital', { kind: 'Turns', n: 3 }));
+    openMagic(g, actor);
+    pick(g, actor, 'TurnBack');
+    expect(w.get(actor, Heading)!.value).toBe('Forward');
+    expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
   });
 
   it('就地拆除：降一级，地还是他的', () => {
@@ -602,7 +703,7 @@ describe('法术', () => {
     const land = g.board.lands[0]!.id;
     own(g, land, 0, 2);
     standOnLand(g, actor, land);
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'Demolish');
     const e = w.res(ActiveBoard).lands.get(land)!;
     expect(w.get(e, BuildingLevel)!.level).toBe(1);
@@ -616,7 +717,7 @@ describe('法术', () => {
     const land = g.board.lands[0]!.id;
     own(g, land, 0, 0);
     standOnLand(g, actor, land);
-    openMagic(g, actor, 'Walker');
+    openMagic(g, actor);
     pick(g, actor, 'Demolish');
     expect(w.get(w.res(ActiveBoard).lands.get(land)!, BuildingLevel)!.level).toBe(0);
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
@@ -630,13 +731,12 @@ describe('法术', () => {
     const land = g.board.lands[0]!.id;
     own(g, land, 1, 1);
     standOnLand(g, owner, land);
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([owner]));
-    w.res(MagicRitual).draft = ['Walker', [owner]];
+    openMagic(g, caster, [owner]);
     pick(g, caster, 'AuctionHere');
     const requested = w.res(Auction).requested;
     expect(requested?.land).toBe(land);
-    expect(requested?.gavel).toEqual({ kind: 'Card', founder: caster });
+    // 款项付给**站在格上的那个人**，不是施法者（06 §6.2 的 11 号）
+    expect(requested?.gavel).toEqual({ kind: 'Witch', receiver: owner });
     expect(pendingPhase(g)).not.toBe('TurnEnd');
   });
 
@@ -648,9 +748,7 @@ describe('法术', () => {
     const land = g.board.lands[0]!.id;
     own(g, land, 1, 1, true);
     standOnLand(g, owner, land);
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([owner]));
-    w.res(MagicRitual).draft = ['Walker', [owner]];
+    openMagic(g, caster, [owner]);
     pick(g, caster, 'AuctionHere');
     expect(w.res(Auction).requested).toBeNull();
     expect(msgs(w, Msg.MagicCast).at(-1)!.targets).toEqual([]);
@@ -661,10 +759,35 @@ describe('法术', () => {
     const g = makeGame();
     const w = g.app.world;
     const actor = g.players[0]!;
-    const gavel = { kind: 'Card', founder: actor } as const;
     for (const spell of ['Jail', 'Hospital', 'Stay', 'TurnBack'] as const) {
-      expect(castStep(w, spell, actor, gavel)).toBe(false);
+      expect(castStep(w, spell, actor)).toBe(false);
     }
+  });
+});
+
+// ===== 电脑选法（06 §6.1 步骤 2）=====
+
+describe('电脑选法', () => {
+  it('自己在名单里 → 固定 6 号「得一张卡片」', () => {
+    for (let seed = 1n; seed <= 20n; seed++) {
+      expect(computerSpell(new Rng(seed), true)).toBe('GainCard');
+    }
+  });
+
+  it('不在名单里 → 6、11 号永不出现，7 号（向后转）双倍权重', () => {
+    const rng = new Rng(4242n);
+    const counts = new Map<MagicSpell, number>();
+    for (let i = 0; i < 4000; i++) {
+      const spell = computerSpell(rng, false);
+      counts.set(spell, (counts.get(spell) ?? 0) + 1);
+    }
+    expect(counts.get('GainCard')).toBeUndefined();
+    expect(counts.get('AuctionHere')).toBeUndefined();
+    // 其余十号都会摇到
+    expect(counts.size).toBe(10);
+    const turn = counts.get('TurnBack') ?? 0;
+    const others = [...counts.entries()].filter(([spell]) => spell !== 'TurnBack');
+    for (const [, n] of others) expect(turn).toBeGreaterThan(n * 1.5);
   });
 });
 
@@ -678,9 +801,7 @@ describe('免疫矩阵', () => {
     const victim = g.players[1]!;
     givePassive(g, victim, 'forgive');
     const held = w.get(victim, Hand)!.cards.length;
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     const parked = pick(g, caster, 'Jail');
     expect(parked).toBe(true);
     answerPassive(g, victim, { kind: 'Use' });
@@ -698,9 +819,7 @@ describe('免疫矩阵', () => {
     const victim = g.players[1]!;
     givePassive(g, victim, 'forgive');
     const held = w.get(victim, Hand)!.cards.length;
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     expect(pick(g, caster, 'Stay')).toBe(false);
     expect(w.get(victim, StaySentence)!.turnsLeft).toBe(1);
     expect(w.get(victim, Hand)!.cards.length).toBe(held);
@@ -713,9 +832,7 @@ describe('免疫矩阵', () => {
     const victim = g.players[1]!;
     const scapegoat = g.players[2]!;
     givePassive(g, victim, 'shift');
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     expect(pick(g, caster, 'Jail')).toBe(true);
     answerPassive(g, victim, { kind: 'Shift', to: scapegoat });
     expect(w.get(victim, Detention)).toBeUndefined();
@@ -729,9 +846,7 @@ describe('免疫矩阵', () => {
     const caster = g.players[0]!;
     const victim = g.players[1]!;
     w.set(victim, new Possession('BigFortune'));
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     expect(pick(g, caster, 'Jail')).toBe(false);
     expect(w.get(victim, Detention)!.place).toBe('Jail');
   });
@@ -742,9 +857,7 @@ describe('免疫矩阵', () => {
     const caster = g.players[0]!;
     const victim = g.players[1]!;
     w.set(victim, new Possession('BigDoom'));
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     expect(pick(g, caster, 'Hospital')).toBe(false);
     expect(w.get(victim, Detention)!.term).toEqual({ kind: 'Turns', n: 3 });
   });
@@ -755,9 +868,7 @@ describe('免疫矩阵', () => {
     const caster = g.players[0]!;
     const victim = g.players[1]!;
     givePassive(g, caster, 'forgive');
-    openMagic(g, caster, 'Walker');
-    w.setRes(new TurnOrder([victim]));
-    w.res(MagicRitual).draft = ['Walker', [victim]];
+    openMagic(g, caster, [victim]);
     expect(pick(g, caster, 'Jail')).toBe(false);
     expect(w.get(victim, Detention)!.place).toBe('Jail');
   });
