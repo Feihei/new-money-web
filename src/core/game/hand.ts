@@ -37,12 +37,29 @@ export class Hand {
     return this.cards.includes(id);
   }
 
-  /** 进一张卡，返回被挤掉的最前面那张（`null` = 没挤掉任何人）。 */
-  gain(id: string, limit: number): string | null {
-    this.cards.push(id);
+  /**
+   * 进一张卡。满手时先丢掉**最便宜**的那张（同价保留最先出现的，04 §2.1），
+   * 再把新卡放进末尾；返回被挤掉的那张（`null` = 没挤掉任何人）。
+   */
+  gain(id: string, limit: number, priceOf?: (id: string) => number): string | null {
     const cap = Math.max(1, limit);
-    if (this.cards.length > cap) return this.cards.shift() ?? null;
-    return null;
+    let dropped: string | null = null;
+    if (this.cards.length >= cap) {
+      let at = 0;
+      if (priceOf) {
+        let best = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < this.cards.length; i++) {
+          const cost = priceOf(this.cards[i]!);
+          if (cost < best) {
+            best = cost;
+            at = i;
+          }
+        }
+      }
+      dropped = this.cards.splice(at, 1)[0] ?? null;
+    }
+    this.cards.push(id);
+    return dropped;
   }
 
   /** 打出一张：移除**第一张**匹配的（同 id 有两张时打掉一格，不是清空）。 */
@@ -54,19 +71,51 @@ export class Hand {
   }
 }
 
-/** 发一张卡进某人手里：上限与「被挤掉要发流水」在这一处办完。 */
+/** 发一张卡进某人手里：上限、满手丢最便宜、被挤掉要发流水都在这一处办完。 */
 export function gainCard(w: World, player: Entity, id: string): void {
   const set = w.res(ItemCards).set;
   const def = set.find(id);
   const hand = w.get(player, Hand);
   if (!def || !hand) return;
-  const pushed = hand.gain(id, w.res(GameRules).handLimit);
+  const pushed = hand.gain(id, w.res(GameRules).handLimit, (cid) => set.find(cid)?.costPoints ?? 0);
   const pushedDef = pushed === null ? undefined : set.find(pushed);
   w.send(Msg.CardGained, {
     player,
     card: briefOf(def),
     pushedOut: pushedDef ? briefOf(pushedDef) : null,
   });
+}
+
+/** 某张卡此刻全局还剩多少张：初始库存 − 所有玩家手里持有的张数（04 §2.1 库存口径）。 */
+export function cardRemaining(w: World, id: string): number {
+  const def = w.res(ItemCards).set.find(id);
+  if (!def) return 0;
+  let held = 0;
+  for (const [, hand] of w.q1(Hand)) {
+    for (const card of hand.cards) {
+      if (card === id) held += 1;
+    }
+  }
+  return Math.max(0, def.stock - held);
+}
+
+/** 按库存剩余数展开候选池（每种卡重复「剩余张数」次，顺序同数据表）。 */
+export function cardPool(w: World): string[] {
+  const set = w.res(ItemCards).set;
+  const pool: string[] = [];
+  for (const def of set.cards) {
+    const n = cardRemaining(w, def.id);
+    for (let i = 0; i < n; i++) pool.push(def.id);
+  }
+  return pool;
+}
+
+/** 按牌池剩余加权抽一张道具卡（06 §7.3 / 04 §2.6）；池空返回 `undefined`。 */
+export function drawCardFromPool(w: World, pick: (lo: number, hi: number) => number): CardDef | undefined {
+  const pool = cardPool(w);
+  if (pool.length === 0) return undefined;
+  const id = pool[pick(0, pool.length - 1)];
+  return id === undefined ? undefined : w.res(ItemCards).set.find(id);
 }
 
 /**

@@ -187,7 +187,7 @@
    "type": "coupon",
    "name": "点券箱",
    "data": {
-    "coupon": 40,
+    "coupon": 10,
     "refresh": 6
    }
   },

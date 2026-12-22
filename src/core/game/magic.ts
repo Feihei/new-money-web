@@ -14,7 +14,7 @@ import { ActiveBoard } from './active';
 import { Auction, canOpen, type Gavel } from './auction';
 import { ItemCards } from './cards';
 import { Possession } from './gods';
-import { gainCard, Hand } from './hand';
+import { drawCardFromPool, gainCard, Hand } from './hand';
 import { ITEM_PRICE, Inventory, returnToolToPool } from './items';
 import { Landing } from './landing';
 import { Msg } from './msgs';
@@ -400,11 +400,9 @@ export function castStep(w: World, spell: MagicSpell, target: Entity, gavel: Gav
       console.warn('「抽命运 3 张」的条目应该是 FateDraw（stepsOf 与这里分叉了）');
       return false;
     case 'GainCard': {
-      // 发的是**道具卡**（货架那一副）；下标走专用子流：这一局施过几次法不该改变牌堆序
-      const set = w.res(ItemCards).set;
-      const count = set.cards.length;
-      if (count === 0) return false;
-      const def = set.card(w.res(Rng).pickMagic(0, count - 1));
+      // 发的是**道具卡**（货架那一副），按牌池剩余数加权；取数走专用子流，不碰牌堆序
+      const rng = w.res(Rng);
+      const def = drawCardFromPool(w, (lo, hi) => rng.pickMagic(lo, hi));
       if (!def) return false;
       if (!w.has(target, Hand)) return false;
       gainCard(w, target, def.id);

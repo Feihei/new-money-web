@@ -6,11 +6,20 @@ import type { MessageType } from '../src/core/ecs/messages';
 import type { Entity, World } from '../src/core/ecs/world';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { GameDate, HolidaySet } from '../src/core/game/calendar';
+import { AI_PROFILES } from '../src/core/game/ai';
 import { PendingDecision } from '../src/core/game/landing';
-import { ArcadeDeal, MINIGAME_KINDS } from '../src/core/game/minigame';
+import {
+  ArcadeDeal,
+  autoMinigamePoints,
+  catchDropKind,
+  MINIGAME_AUTO_BASE,
+  MINIGAME_AUTO_SPREAD,
+  MINIGAME_KINDS,
+  MINIGAME_TABLES,
+} from '../src/core/game/minigame';
 import { Msg } from '../src/core/game/msgs';
 import { setPhase } from '../src/core/game/phase';
-import { Points, TokenPosition } from '../src/core/game/player';
+import { Controller, Points, TokenPosition } from '../src/core/game/player';
 import { GameRules, type MinigameKind } from '../src/core/game/rules';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
 import { Rng } from '../src/core/rng';
@@ -230,5 +239,75 @@ describe('定价表', () => {
     };
     expect(deal(11n)).toEqual(deal(11n));
     expect(deal(11n)).not.toEqual(deal(12n));
+  });
+});
+
+describe('自动结算（06 §7.1）', () => {
+  it('50 + rand()%20：范围 50..69，走 minigame 子流可复现', () => {
+    expect(MINIGAME_AUTO_BASE).toBe(50);
+    expect(MINIGAME_AUTO_SPREAD).toBe(20);
+    for (const seed of [1n, 2n, 7n, 99n, 123_456n]) {
+      const points = autoMinigamePoints(new Rng(seed));
+      expect(points).toBe(50 + new Rng(seed).pickMinigame(0, 19));
+      expect(points).toBeGreaterThanOrEqual(50);
+      expect(points).toBeLessThanOrEqual(69);
+    }
+  });
+
+  it('电脑踩游乐场：不弹窗口，直接按 50..69 发点券并记 MinigameScore', () => {
+    const g = makeGame(7n);
+    const w = g.app.world;
+    step(g);
+    const p0 = g.order.current()!;
+    w.set(p0, Controller.ai(AI_PROFILES.THREE[1]!));
+    w.get(p0, TokenPosition)!.tile = ARCADE_TILE;
+    setPhase(w, 'Landed');
+    step(g);
+
+    const points = pointsOf(g, p0);
+    expect(points).toBeGreaterThanOrEqual(50);
+    expect(points).toBeLessThanOrEqual(69);
+    const scores = g.ev.of(Msg.MinigameScore);
+    expect(scores.length).toBe(1);
+    expect(scores[0]).toMatchObject({ player: p0, score: points, points, awarded: true });
+    expect(MINIGAME_KINDS).toContain(scores[0]!.game);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
+  });
+});
+
+describe('三款计分表（06 §7.2 / 13）', () => {
+  it('企鹅挖宝：埋 3/12/3/9/1 件，分值 0/5/12/8/20，理论最高 188', () => {
+    const t = MINIGAME_TABLES.penguin_dig;
+    expect(t.buries.map((b) => b.count)).toEqual([3, 12, 3, 9, 1]);
+    expect(t.buries.map((b) => b.score)).toEqual([0, 5, 12, 8, 20]);
+    expect(t.buries.reduce((sum, b) => sum + b.count, 0)).toBe(28);
+    expect(t.buries.reduce((sum, b) => sum + b.count * b.score, 0)).toBe(188);
+    expect(t.maxScore).toBe(188);
+    expect([t.ticks, t.tickMs]).toEqual([150, 100]);
+  });
+
+  it('七彩气球：种类 0..8 得 1..9 分（单次上限 999），9 翻倍、10 减半、11 六种「?」', () => {
+    const t = MINIGAME_TABLES.pop_balloons;
+    expect(t.kindScores).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(t.kindScoreCap).toBe(999);
+    expect([t.doubleKind, t.halfKind, t.mysteryKind]).toEqual([9, 10, 11]);
+    expect(t.mysteryEffects).toEqual(['time_up', 'freeze', 'speed_up', 'speed_down', 'reset', 'double']);
+    expect([t.ticks, t.tickMs, t.slots]).toEqual([150, 100, 16]);
+  });
+
+  it('喜从天降：rand()%20 分布 9/6/3/2 → 铜钱 1 / 元宝 3 / 钱袋 5 / 宝箱 10，炸弹结束', () => {
+    const t = MINIGAME_TABLES.catch_treasure;
+    expect(t.dropScores).toEqual([10, 5, 3, 1]);
+    expect([t.ticks, t.tickMs, t.slots]).toEqual([360, 50, 16]);
+    const counts = [0, 0, 0, 0];
+    for (let roll = 0; roll < 20; roll++) {
+      const kind = catchDropKind(roll);
+      counts[kind] = (counts[kind] ?? 0) + 1;
+      const [lo, hi] = t.dropRolls[kind]!;
+      expect(roll).toBeGreaterThanOrEqual(lo);
+      expect(roll).toBeLessThanOrEqual(hi);
+    }
+    expect(counts).toEqual([2, 3, 6, 9]);
+    expect(t.bombScore).toBe(0);
   });
 });

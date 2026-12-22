@@ -145,6 +145,7 @@ const card = (id: string, effects: CardDef['effects']): CardDef => ({
   target: 'self',
   passive: null,
   costPoints: 0,
+  stock: 0,
   effects,
 });
 
@@ -1003,6 +1004,7 @@ describe('出牌拒绝全表（playDeny）', () => {
       target: 'self',
       passive: null,
       costPoints: 1,
+      stock: 1,
       effects: [{ action: 'suspend', what: 'Bank', days: 2 }],
     };
     w.setRes(new ItemCards(new CardSet([bad])));

@@ -5,7 +5,7 @@ import { Rng } from '../rng';
 import { dateOf, isDividendDay, isMonthEnd } from './calendar';
 import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
-import { phase } from './phase';
+import { phase, setPhase } from './phase';
 import { LotteryTickets } from './player';
 import { GameRules } from './rules';
 import { GameSession } from './session';
@@ -108,8 +108,29 @@ export const lotteryOpSystem: SysFn = (w, rt) => {
     jackpot.pot += rules.ticketPrice;
     w.send(Msg.LotteryBought, { player: r.player, number: r.number, price: rules.ticketPrice });
     w.send(Msg.JackpotChanged, { delta: rules.ticketPrice, balance: jackpot.pot, why: 'Ticket' });
+    // 每次停留只能买 1 张（06 §8）：买完即离开柜台、交还回合
+    w.res(PendingDecision).clear();
+    setPhase(w, 'TurnEnd');
   }
 };
+
+/** 这一期已售出的号码（存活玩家持有、按号码升序；破产者的号码释放）。 */
+export function soldNumbers(w: World, ledger: Ledger, numbers: number): number[] {
+  const held = new Set<number>();
+  for (const [player] of ledger.solvent()) {
+    const tickets = w.get(player, LotteryTickets);
+    if (!tickets) continue;
+    for (const n of tickets.numbers) {
+      if (n >= 1 && n <= numbers) held.add(n);
+    }
+  }
+  return [...held].sort((a, b) => a - b);
+}
+
+/** 是否有人持票 ≥ 11 张（06 §8：此时从已售号码里抽，必有人中）。 */
+export function hasMustHitHolder(w: World, ledger: Ledger): boolean {
+  return ledger.solvent().some(([player]) => (w.get(player, LotteryTickets)?.numbers.length ?? 0) >= 11);
+}
 
 /** 每月 15 号开奖，排在行情 tick 之后（读的是今天的新日期）。 */
 export const drawLotterySystem: SysFn = (w) => {
@@ -118,7 +139,13 @@ export const drawLotterySystem: SysFn = (w) => {
   if (!isDividendDay(today, rules.dividendDay)) return;
   const ledger = w.res(Ledger);
   const jackpot = w.res(Jackpot);
-  const number = w.res(Rng).pickLottery(1, Math.max(1, rules.lotteryNumbers));
+  // 一张都没卖出时跳过（06 §8）
+  const sold = soldNumbers(w, ledger, rules.lotteryNumbers);
+  if (sold.length === 0) return;
+  const rng = w.res(Rng);
+  const number = hasMustHitHolder(w, ledger)
+    ? sold[rng.pickLottery(0, sold.length - 1)]!
+    : rng.pickLottery(1, Math.max(1, rules.lotteryNumbers));
   const winner = ledger
     .solvent()
     .map(([player]) => player)

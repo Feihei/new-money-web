@@ -61,6 +61,9 @@ export type CompanyFee =
 
 export type GameKind = 'pop_balloons' | 'catch_treasure' | 'penguin_dig';
 
+/** 原版点券格三档面额（06 §7.3）：t=10/11/12 分别 +50/+30/+10。 */
+export const COUPON_VALUES: readonly number[] = [50, 30, 10];
+
 export interface TileData {
   coupon?: number;
   refresh?: number;
@@ -429,6 +432,9 @@ export class BoardDef {
       const d = t.data;
       if (t.kind === 'coupon') {
         if (!d.coupon) errs.push(`coupon 格 ${t.id}(${t.name}) 缺 data.coupon 面额`);
+        else if (!COUPON_VALUES.includes(d.coupon)) {
+          errs.push(`coupon 格 ${t.id}(${t.name}) 的面额 ${d.coupon} 应为 10/30/50（06 §7.3）`);
+        }
         if (d.refresh === 0) errs.push(`coupon 格 ${t.id}(${t.name}) 的 refresh=0 与「一次性」矛盾`);
       } else if (d.coupon !== undefined || d.refresh !== undefined) {
         errs.push(`${t.kind} 格 ${t.id}(${t.name}) 不该带点券字段`);

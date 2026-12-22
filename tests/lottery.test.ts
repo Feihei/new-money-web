@@ -11,8 +11,10 @@ import {
   accrueJackpotInterestSystem,
   buyAllowed,
   drawLotterySystem,
+  hasMustHitHolder,
   Jackpot,
   lotteryDenyLabel,
+  soldNumbers,
   takenByOther,
 } from '../src/core/game/lottery';
 import { MarketClock } from '../src/core/game/stock';
@@ -176,7 +178,7 @@ describe('彩票中心窗口', () => {
     expect(g.ev.of(Msg.LotteryBought).length).toBe(1);
   });
 
-  it('同一帧买两个不同号都成；买别人的号与超界号都被拒', () => {
+  it('每次停留只能买 1 张：同帧第二注不生效，买完即离柜', () => {
     const g = makeGame();
     const w = g.app.world;
     const p0 = openLottery(g);
@@ -186,15 +188,19 @@ describe('彩票中心窗口', () => {
     w.send(Msg.BuyTicketRequested, { player: p0, number: 3 });
     w.send(Msg.BuyTicketRequested, { player: p0, number: 4 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(8_000);
-    expect(w.res(Jackpot).pot).toBe(2_000);
-    expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3, 4]);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_000);
+    expect(w.res(Jackpot).pot).toBe(1_000);
+    expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3]);
+    expect(w.res(PendingDecision).active()).toBeUndefined();
 
+    // 再开一次窗口买别人的号与超界号都被拒，窗口留在原地
+    openLottery(g);
     w.send(Msg.BuyTicketRequested, { player: p0, number: 5 });
     w.send(Msg.BuyTicketRequested, { player: p0, number: 37 });
     step(g);
-    expect(w.get(p0, Wallet)!.cash).toBe(8_000);
-    expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3, 4]);
+    expect(w.get(p0, Wallet)!.cash).toBe(9_000);
+    expect(w.get(p0, LotteryTickets)!.numbers).toEqual([3]);
+    expect(w.res(PendingDecision).active()?.[1].kind).toBe('Lottery');
   });
 
   it('不在彩票中心的请求被拒；离开之后窗口关掉', () => {
@@ -255,6 +261,59 @@ describe('开奖与结息', () => {
     drawLotterySystem(w, new SystemRuntime(w));
     expect(g.ev.of(Msg.LotteryDrawn)).toEqual([]);
     expect(w.res(Jackpot).pot).toBe(1_000);
+  });
+
+  it('一张都没卖出时跳过开奖：不抽号、不发凭据、奖池原样累积', () => {
+    const g = makeGame(5n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    step(g);
+    w.res(Jackpot).pot = 1_500;
+    w.res(MarketClock).tick = 14; // 1 月 15 日
+    drawLotterySystem(w, new SystemRuntime(w));
+    expect(g.ev.of(Msg.LotteryDrawn)).toEqual([]);
+    expect(w.res(Jackpot).pot).toBe(1_500);
+    expect(w.res(Jackpot).lastDraw).toBeNull();
+  });
+
+  it('持票 ≥ 11 张必中：开奖号从已售号码里抽，每期必有人独得', () => {
+    const g = makeGame(5n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    step(g);
+    const [p0, p1] = [g.players[0]!, g.players[1]!];
+    // p0 持 11 张（触发保底），p1 持 1 张；已售号码共 12 个
+    for (let n = 1; n <= 11; n++) w.get(p0, LotteryTickets)!.add(n);
+    w.get(p1, LotteryTickets)!.add(36);
+    const ledger = w.res(Ledger);
+    expect(hasMustHitHolder(w, ledger)).toBe(true);
+    expect(soldNumbers(w, ledger, 36)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 36]);
+
+    const sold = soldNumbers(w, ledger, 36);
+    const index = new Rng(5n).pickLottery(0, sold.length - 1);
+    const expected = sold[index]!;
+    w.res(Jackpot).pot = 3_000;
+    w.res(MarketClock).tick = 14; // 1 月 15 日
+    drawLotterySystem(w, new SystemRuntime(w));
+    g.ev.collect();
+
+    const winner = expected <= 11 ? p0 : p1;
+    expect(g.ev.of(Msg.LotteryDrawn)).toEqual([{ number: expected, winner, pot: 3_000 }]);
+    expect(g.ev.of(Msg.LotteryWon)).toEqual([{ player: winner, number: expected, amount: 3_000 }]);
+    expect(w.get(p0, LotteryTickets)!.numbers).toEqual([]);
+    expect(w.get(p1, LotteryTickets)!.numbers).toEqual([]);
+    expect(w.res(Jackpot).pot).toBe(0);
+  });
+
+  it('保底门槛是 11 张：10 张不算，第 11 张才触发', () => {
+    const g = makeGame(5n, new GameDate(2048, 1, 1));
+    const w = g.app.world;
+    step(g);
+    const p0 = g.players[0]!;
+    const ledger = w.res(Ledger);
+    const tickets = w.get(p0, LotteryTickets)!;
+    for (let n = 1; n <= 10; n++) tickets.add(n);
+    expect(hasMustHitHolder(w, ledger)).toBe(false);
+    tickets.add(11);
+    expect(hasMustHitHolder(w, ledger)).toBe(true);
   });
 
   it('没人猜中：池与券都留到下月', () => {

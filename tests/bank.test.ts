@@ -356,6 +356,7 @@ describe('拒往 / 停贷（02 §8.2）', () => {
       target: 'self',
       passive: null,
       costPoints: 0,
+      stock: 0,
       effects: [{ action: 'bank_reject', days: 30 }],
     };
     const g = makeGame(new GameDate(2048, 1, 2), new CardSet([def]));

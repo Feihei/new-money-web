@@ -83,7 +83,7 @@ export const SHANGHAI: MapSpec = {
         cells: 4,
       },
       mids: [
-        { kind: 'coupon', name: '点券箱', data: { coupon: 40, refresh: 6 } },
+        { kind: 'coupon', name: '点券箱', data: { coupon: 10, refresh: 6 } },
         {
           kind: 'company',
           name: '申城科技',
@@ -291,7 +291,7 @@ export const FOGPORT: MapSpec = {
         cells: 4,
       },
       mids: [
-        { kind: 'coupon', name: '点券箱', data: { coupon: 40, refresh: 6 } },
+        { kind: 'coupon', name: '点券箱', data: { coupon: 10, refresh: 6 } },
         { kind: 'magic', name: '魔法屋' },
       ],
     },

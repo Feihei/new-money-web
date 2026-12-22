@@ -2,6 +2,7 @@
 import type { SysFn } from '../ecs/app';
 import { Rng } from '../rng';
 import { briefOf, CardSet } from './cards';
+import { drawCardFromPool, gainCard } from './hand';
 import { Landing } from './landing';
 import { newJob, submitJob, type Step } from './passive';
 
@@ -126,6 +127,13 @@ export class Decks {
 export const settleCardLanding: SysFn = (w) => {
   const landing = w.res(Landing).value;
   if (!landing || landing.domain !== 'Card') return;
+  // 卡片格（t=13）：按牌池剩余数加权随机得 1 张道具卡（06 §7.3 / 04 §2.6）
+  if (landing.kind === 'card') {
+    const rng = w.res(Rng);
+    const def = drawCardFromPool(w, (lo, hi) => rng.pick(lo, hi));
+    if (def) gainCard(w, landing.player, def.id);
+    return;
+  }
   const index = w.res(Decks).fate.draw(w.res(Rng));
   if (index === undefined) return;
   const def = w.res(CardSet).card(index);

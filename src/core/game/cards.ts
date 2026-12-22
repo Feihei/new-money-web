@@ -352,6 +352,8 @@ export interface CardDef {
   passive: CardPassive | null;
   /** 百货公司的卖价（点券）；命运牌没有价。 */
   costPoints: number;
+  /** 全局共享库存（04 §1 原版 30 种合计 100 张；命运牌为 0）。 */
+  stock: number;
   effects: readonly CardEffect[];
 }
 
@@ -383,6 +385,7 @@ interface RawCardDef {
   type: 'fate' | 'item';
   title: string;
   desc: string;
+  stock?: number;
   cost_points?: number;
   target?: string;
   passive?: string;
@@ -632,6 +635,7 @@ export class CardSet {
         target: targetOf(c.target),
         passive: passiveOf(c.passive),
         costPoints: c.cost_points ?? 0,
+        stock: c.stock ?? 0,
         effects: (c.effects ?? []).map(parseEffect),
       })),
     );
@@ -657,6 +661,9 @@ export class CardSet {
       if (c.desc.length === 0) errs.push(`卡 ${c.id} 缺 desc`);
       if (c.type === 'item' && !(c.costPoints > 0)) {
         errs.push(`道具卡 ${c.id} 是货架商品却没有 cost_points`);
+      }
+      if (!Number.isInteger(c.stock) || c.stock < 0) {
+        errs.push(`卡 ${c.id} 的库存 ${c.stock} 应为非负整数`);
       }
       if (c.passive !== null && c.effects.length > 0) {
         errs.push(`被动卡 ${c.id} 不该带效果`);
