@@ -20,12 +20,14 @@ import type { BoardDef } from './board';
 import { briefOf, type CardBrief, ItemCards } from './cards';
 import { Charge, Corrections, type Adjustment, type ChargeDomain, type Correction, type Scope } from './charge';
 import { gainCard, Hand } from './hand';
+import { landHostility, updateHostility } from './hostility';
 import { Landing, PendingDecision } from './landing';
 import { Msg } from './msgs';
 import { Occupancy, occupancyOnTile, somebodyOnTile } from './occupancy';
 import { PassiveGate } from './passive';
 import { TokenPosition, Heading, Villain } from './player';
 import { GameRules } from './rules';
+import { GameSession } from './session';
 import { Ledger } from './settle';
 
 /**
@@ -691,7 +693,13 @@ export function applyGodLanding(w: World, player: Entity, land: number, god: God
     return false;
   }
   if (blightsLanding(god)) {
+    // 恶魔（06 §5.1）：拆掉那一层落地时，地主对**附身者** +30×PI
+    const before = ledger.view(land);
+    const holder = before && before.owner !== null ? ledger.holder(before.owner) : undefined;
     const levels = ledger.blight(land);
+    if (holder !== undefined && levels !== undefined && levels[0] > 0) {
+      updateHostility(w, holder, player, 30 * w.res(GameSession).priceIndex);
+    }
     // 空地塌无可塌：没真的塌掉一层就不发凭据（「恶魔来过但什么都没发生」不播报）
     if (levels && levels[1] < levels[0]) {
       w.send(Msg.LandBlighted, { player, land, oldLevel: levels[0], newLevel: levels[1] });
@@ -746,10 +754,25 @@ export const settleLandDeityLandingSystem: SysFn = (w) => {
   const land = landing.land;
   // 原主先抄下来：`takeLand` 之后地块已经是他的，凭据要说「从谁手里拿的」
   const from = ledger.ownerOf(land) ?? null;
+  // 土地公（06 §5.1）：原地主对附身者 + 地价×PI×(等级+2)/5（房子跟着地一起被夺走）
+  const fact = landFact(w, land);
   if (ledger.takeLand(landing.player, land)) {
+    if (fact) {
+      updateHostility(w, fact.owner, landing.player, landHostility(fact.price, w.res(GameSession).priceIndex, fact.level));
+    }
     w.send(Msg.LandTaken, { player: landing.player, land, from });
   }
 };
+
+/** 一块地的「地主是谁、地价多少、几级」—— 夺地之前的快照（敌意按过户前算）。 */
+function landFact(w: World, land: number): { owner: Entity; price: number; level: number } | undefined {
+  const ledger = w.res(Ledger);
+  const view = ledger.view(land);
+  if (!view || view.owner === null) return undefined;
+  const owner = ledger.holder(view.owner);
+  if (owner === undefined) return undefined;
+  return { owner, price: w.res(ActiveBoard).def.land(land)?.price ?? 0, level: view.level };
+}
 
 // ===== 两张符（P6d） =====
 

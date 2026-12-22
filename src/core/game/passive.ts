@@ -19,10 +19,12 @@ import { gainCard, Hand } from './hand';
 import { Inventory, ITEM_PRICE, returnToolToPool } from './items';
 import { areaOfLands, footLandOf, Mortgaged, Owner, RentLedger } from './land';
 import { Jackpot } from './lottery';
-import { forceStockLimit, stockStateOf } from './market';
+import { forceStockLimit, priceOf, stockStateOf } from './market';
 import { Msg, type CardAim, type PassiveMove } from './msgs';
 import { PendingDecision } from './pending';
 import { phase, setPhase } from './phase';
+import { buildingHostility, landHostility, updateHostility } from './hostility';
+import { tollSplit } from './economy';
 import {
   BankBalance,
   Detention,
@@ -348,6 +350,13 @@ export interface Job {
   blockedByCard: boolean;
   /** 这一趟许下的那一槌（拍卖卡用；其余调用不读它）。 */
   gavel: Gavel;
+  /**
+   * 打出来的是哪一张**道具卡**（卡号，如 `item_sleepwalk`）；不是卡就是 `undefined`。
+   *
+   * 敌意值按卡分档，而梦游卡／陷害卡／查税卡这三张走的是「过门」那条路 ——
+   * 门里只看得到「谁被关起来」，分不出是陷害卡还是命运牌的坐牢，所以卡号得随门一起走。
+   */
+  card?: string;
 }
 
 export function newJob(
@@ -357,6 +366,7 @@ export function newJob(
   aim: CardAim,
   tail: Tail,
   gavel: Gavel = { kind: 'Card', founder: victim },
+  card?: string,
 ): Job {
   return {
     victim,
@@ -373,6 +383,7 @@ export function newJob(
     effected: false,
     blockedByCard: false,
     gavel,
+    card,
   };
 }
 
@@ -635,6 +646,140 @@ function actorOf(job: Job): Entity {
   return job.gavel.kind === 'Card' ? job.gavel.founder : job.victim;
 }
 
+// ===== 敌意值 =====
+
+/**
+ * 敌意值不是钱，它只回答一个问题：「电脑最想坑谁」。
+ *
+ * 原版把记账点摊在好几处，但**顺序**只有一条：**事情落到头上 → 记敌意 → 然后才问免罪卡
+ * 与嫁祸卡**（04 §3.21：「免罪卡在敌意记账之后、嫁祸之前判定」）。所以本节一律先记后问：
+ * 被免罪卡挡掉的那一次，敌意照样已经记上了。
+ */
+
+/** 物价指数：敌意值那一族全部乘它。 */
+function pi(w: World): number {
+  return w.res(GameSession).priceIndex;
+}
+
+/**
+ * 付过路费那一笔（02 §12.4）：付款人记恨收钱的那位，账额 ÷ 100。
+ *
+ * 同盟时总额里含同盟伙伴同路段那一份，**地主与伙伴各记自己那一份**
+ * （原版：「收过路费时记 amount/100（同盟时地主与伙伴分别记）」）。
+ *
+ * 记在**原付款人**头上：原版是「神明修正之后、免费卡与嫁祸卡之前」记的，
+ * 免单与嫁祸都不改这笔账记在谁头上。
+ */
+function noteRentHostility(w: World, charge: Charge): void {
+  const ledger = w.res(Ledger);
+  const payer = charge.payer;
+  if (payer === null) return;
+  const kind = charge.kind;
+  if (kind.kind !== 'Rent') return;
+  const amount = stagedAmount(w, charge);
+  if (amount <= 0) return;
+  const view = ledger.view(kind.land);
+  if (!view || view.owner === null) return;
+  const owner = ledger.holder(view.owner);
+  if (owner === undefined) return;
+  updateHostility(w, payer, owner, Math.trunc(amount / 100));
+  const allySeat = view.ownerAlly;
+  if (allySeat === null || allySeat === undefined) return;
+  const ally = ledger.holder(allySeat);
+  if (ally === undefined) return;
+  const split = tollSplit(w.res(ActiveBoard).def, view, ledger.views(), w.res(GameRules), {
+    payer: ledger.idOf(payer),
+    ownerAlly: allySeat,
+  });
+  if (split.total <= 0 || split.allyShare <= 0) return;
+  // 神明修正改的是总额，比例不变
+  const allyAmount = Math.trunc(amount * (split.allyShare / split.total));
+  updateHostility(w, payer, ally, Math.trunc(allyAmount / 100));
+}
+
+/** 查税卡（04 §3.26）：被查的人记恨出牌人，税额 ÷ 100。 */
+function noteLevyHostility(w: World, job: Job, charge: Charge): void {
+  if (job.card !== 'item_tax') return;
+  const victim = charge.payer;
+  if (victim === null) return;
+  const tax = charge.base;
+  if (tax <= 0) return;
+  updateHostility(w, victim, actorOf(job), Math.trunc(tax / 100));
+}
+
+/**
+ * 「事」落到头上时记的那一笔（04 §3.16 / §3.17 与 06 §6.2）：
+ * - 女巫的坐牢／住院：目标对**造访者** +90×PI（同盟当场解除 —— 正敌意本来就解盟）；
+ * - 梦游卡与陷害卡：**原目标**对出牌人 +150×PI。
+ *
+ * 记在**原目标**头上：原版是「敌意记账之后、嫁祸之前」（04 §3.21）。
+ */
+function noteAffairHostility(w: World, job: Job, aff: Affair): void {
+  if (aff.kind === 'Ritual') {
+    if (aff.spell !== 'Jail' && aff.spell !== 'Hospital') return;
+    updateHostility(w, aff.victim, actorOf(job), 90 * pi(w));
+    return;
+  }
+  if (aff.kind !== 'Event') return;
+  if (job.card !== 'item_sleepwalk' && job.card !== 'item_frame') return;
+  updateHostility(w, aff.victim, actorOf(job), 150 * pi(w));
+}
+
+/**
+ * 一块地的「地主是谁、地价多少、几级」—— 敌意值按**过户之前**的样子算，
+ * 所以抄下来的那一份要与过户同时发生。
+ */
+function landOwnerFact(
+  w: World,
+  land: number,
+): { owner: Entity; price: number; level: number } | undefined {
+  const ledger = w.res(Ledger);
+  const view = ledger.view(land);
+  if (!view || view.owner === null) return undefined;
+  const owner = ledger.holder(view.owner);
+  if (owner === undefined) return undefined;
+  return { owner, price: w.res(ActiveBoard).def.land(land)?.price ?? 0, level: view.level };
+}
+
+/** 购地卡 / 拍卖卡（04 §3.3 / §3.8）：原地主记恨出牌人，`地价 × PI × (等级+2)/5`。 */
+function noteLandOwnerHostility(w: World, land: number, actor: Entity): void {
+  const fact = landOwnerFact(w, land);
+  if (!fact) return;
+  updateHostility(w, fact.owner, actor, landHostility(fact.price, pi(w), fact.level));
+}
+
+/** 按抄下来的那一份记（过户已经办完、读不到旧地主时用）。 */
+function noteLandFactHostility(
+  w: World,
+  fact: { owner: Entity; price: number; level: number } | undefined,
+  actor: Entity,
+): void {
+  if (!fact) return;
+  updateHostility(w, fact.owner, actor, landHostility(fact.price, pi(w), fact.level));
+}
+
+/**
+ * 恶魔卡（04 §3.10）：小地块同路段每一块、设施只目标那一块，
+ * 各按 `等级 × 30 × PI` 记给原地主（地主保留，房子夷平）。
+ */
+function noteDemonHostility(w: World, land: number, actor: Entity): void {
+  const ledger = w.res(Ledger);
+  const def = w.res(ActiveBoard).def;
+  const defLand = def.land(land);
+  if (!defLand) return;
+  const targets =
+    defLand.landType === 'commercial'
+      ? [land]
+      : areaOfLands(def, land, 'street').filter((id) => def.land(id)?.landType !== 'commercial');
+  for (const id of targets) {
+    const view = ledger.view(id);
+    if (!view || view.owner === null) continue;
+    const owner = ledger.holder(view.owner);
+    if (owner === undefined) continue;
+    updateHostility(w, owner, actor, buildingHostility(view.level, pi(w)));
+  }
+}
+
 /** 梦游/新闻/命运里被收回交通工具（机车/汽车 → 步行，车辆还回供应池）。 */
 function takeVehicle(w: World, player: Entity): void {
   const mount = w.get(player, Mount);
@@ -707,8 +852,11 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       const actor = actorOf(job);
       const land = job.aim?.kind === 'Land' ? job.aim.land : footLandOf(w, actor);
       if (land === undefined) return;
+      // 过户之前把「谁的地、地价、几级」抄下来（04 §3.3 的敌意按过户前的样子算）
+      const fact = landOwnerFact(w, land);
       const price = ledger.buyFrom(actor, land);
       if (price === undefined) return;
+      noteLandFactHostility(w, fact, actor);
       job.effected = true;
       w.send(Msg.LandBought, { player: actor, land, price });
       return;
@@ -733,10 +881,22 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       if (effect.scope === 'pair') {
         const target = job.victim;
         if (target === founder) return;
+        // 均贫（04 §3.2）：对方现金高于平均的那一半记成敌意
+        const avg = Math.trunc((ledger.balance(founder) + ledger.balance(target)) / 2);
+        const extra = ledger.balance(target) - avg;
+        if (extra > 0) updateHostility(w, target, founder, Math.trunc(extra / 100));
         ledger.shareCashPair(founder, target);
         job.landedOn = target;
       } else {
-        ledger.shareCashAll(ledger.solvent().map(([p]) => p));
+        // 均富（04 §3.1）：全场平摊，现金高于平均的那些人记恨出牌人
+        const alive = ledger.solvent().map(([p]) => p);
+        const total = alive.reduce((sum, p) => sum + ledger.balance(p), 0);
+        const avg = alive.length === 0 ? 0 : Math.trunc(total / alive.length);
+        for (const p of alive) {
+          const extra = ledger.balance(p) - avg;
+          if (extra > 0) updateHostility(w, p, founder, Math.trunc(extra / 100));
+        }
+        ledger.shareCashAll(alive);
         job.landedOn = founder;
       }
       job.effected = true;
@@ -933,6 +1093,8 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       const actor = actorOf(job);
       const land = job.aim?.kind === 'Land' ? job.aim.land : footLandOf(w, actor);
       if (land === undefined) return;
+      // 拍卖卡（04 §3.8）：开拍之前就记，流拍也记
+      noteLandOwnerHostility(w, land, actor);
       // 只许愿，不建场：起拍价、名单与次序都由拍卖台在它自己的那一帧算（同一处实现）。
       applyGroundEffect(w, effect, land, job.gavel);
       return;
@@ -965,17 +1127,24 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
     }
     case 'demon': {
       if (job.aim?.kind !== 'Land') return;
+      noteDemonHostility(w, job.aim.land, actorOf(job));
       if (ledger.demon(job.aim.land)) job.effected = true;
       return;
     }
     case 'monster': {
       if (job.aim?.kind !== 'Land') return;
+      // 怪兽卡（04 §3.11）：原地主记恨出牌人 `等级 × 30 × PI`
+      const fact = landOwnerFact(w, job.aim.land);
+      if (fact) updateHostility(w, fact.owner, actorOf(job), buildingHostility(fact.level, pi(w)));
       if (ledger.monster(job.aim.land)) job.effected = true;
       return;
     }
     case 'demolish': {
       if (job.aim === null) return;
       if (job.aim.kind === 'Land') {
+        // 拆除卡（04 §3.12）：原地主记恨出牌人，固定 30×PI（与等级无关）
+        const fact = landOwnerFact(w, job.aim.land);
+        if (fact) updateHostility(w, fact.owner, actorOf(job), 30 * pi(w));
         if (ledger.demolish(job.aim.land)) job.effected = true;
         return;
       }
@@ -1004,6 +1173,12 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       const actor = actorOf(job);
       const target = job.aim.player;
       const pick = job.aim.steal;
+      // 抢夺卡（04 §3.13）：被抢的人记恨出牌人，金额是**被抢走那件东西的价**
+      // （D3 #3：抢到道具用道具价，不照原版错用卡价表）
+      const price =
+        'card' in pick
+          ? (w.res(ItemCards).set.find(pick.card)?.costPoints ?? 0)
+          : (ITEM_PRICE[pick.item] ?? 0);
       if ('card' in pick) {
         const targetHand = w.get(target, Hand);
         if (!targetHand || !targetHand.spend(pick.card)) return;
@@ -1016,6 +1191,7 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       }
       job.landedOn = target;
       job.effected = true;
+      updateHostility(w, target, actor, price);
       return;
     }
     case 'hibernate': {
@@ -1023,6 +1199,8 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       for (const [player] of ledger.solvent()) {
         if (player === actor) continue;
         if (w.has(player, Detention)) continue;
+        // 冬眠卡（04 §3.15）：每一位记恨出牌人 150×PI
+        updateHostility(w, player, actor, 150 * pi(w));
         w.remove(player, Sleepwalk);
         w.set(player, new Hibernation(effect.turns));
         job.effected = true;
@@ -1034,8 +1212,23 @@ function applyOne(w: World, effect: CardEffect, job: Job): void {
       return;
     case 'stock_limit': {
       if (job.aim?.kind !== 'Stock') return;
+      const stock = job.aim.stock;
       const side = effect.direction === 'up' ? 'Up' : 'Down';
-      if (forceStockLimit(w, job.aim.stock, side, effect.days)) job.effected = true;
+      // 黑卡（04 §3.25）：持股的人记恨出牌人 `持股数 × 跌幅 ÷ 200`
+      const before = priceOf(w, stock) ?? 0;
+      const applied = forceStockLimit(w, stock, side, effect.days);
+      if (applied && side === 'Down') {
+        const drop = before - (priceOf(w, stock) ?? before);
+        if (drop > 0) {
+          const actor = actorOf(job);
+          for (const [player] of ledger.solvent()) {
+            const held = ledger.holdingsOf(player).find(([id]) => id === stock);
+            if (!held || held[1] <= 0) continue;
+            updateHostility(w, player, actor, Math.trunc((held[1] * drop) / 200));
+          }
+        }
+      }
+      if (applied) job.effected = true;
       return;
     }
     case 'ally': {
@@ -1211,6 +1404,13 @@ function one(w: World, job: Job): Out {
     // **先问神再问卡**：被神豁免的厄运不消耗任何东西，也不看这一行可不可免。
     // 反过来写，大福神在场时每一件事都会白白花掉玩家一张免罪卡。
     if (aff.kind === 'Event' && resistingGod(w, aff.victim) !== undefined) return 'Running';
+    // 敌意值**先记后问**（04 §3.21）：免罪卡与嫁祸卡都不改这笔账记在谁头上
+    if (aff.kind === 'Bill') {
+      if (aff.charge.kind.kind === 'Rent') noteRentHostility(w, aff.charge);
+      else if (aff.charge.kind.kind === 'Levy') noteLevyHostility(w, job, aff.charge);
+    } else {
+      noteAffairHostility(w, job, aff);
+    }
     job.front = aff;
     job.ask = 'Offset';
     return nextQuestion(w, job) ? 'Waiting' : 'Running';
@@ -1304,6 +1504,11 @@ function finish(w: World, job: Job): void {
     case 'Service': {
       if (!paid) return;
       const payer = paid.payer ?? job.victim;
+      // 住店（02 §12.4 / 07 §3.3(10)）：住宿的人记恨店主 `20 × 天数 × PI`
+      // （只有「住」型收费才带天数：旅馆的 `random_stay`；商场与加油站不带）
+      if (job.tail.stayDays > 0 && job.tail.payee !== null) {
+        updateHostility(w, payer, job.tail.payee, 20 * job.tail.stayDays * pi(w));
+      }
       // 公司那一笔过完管线才记账：免单（0 元）不记
       if (job.tail.company !== null) recordCompanyEntry(w, job.tail.company, paid.amount, '服务费');
       if (job.tail.stayDays > 0) {

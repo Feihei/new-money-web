@@ -6,7 +6,10 @@ import type { Entity, World } from '../src/core/ecs/world';
 import {
   AiCadence,
   AiClock,
+  AiErrands,
   AI_PROFILES,
+  auctionCeiling,
+  auctionNumbers,
   Candidates,
   Controller,
   aiAnswerSystem,
@@ -18,18 +21,32 @@ import {
   profileOf,
   type AiMove,
 } from '../src/core/game/ai';
+import { ActiveBoard } from '../src/core/game/active';
 import { Auction } from '../src/core/game/auction';
 import { parseBoard, type BoardDef } from '../src/core/game/board';
 import { CardSet, ItemCards } from '../src/core/game/cards';
+import { gainCard } from '../src/core/game/hand';
+import { updateHostility } from '../src/core/game/hostility';
+import { BuildingLevel, Owner } from '../src/core/game/land';
 import { PendingDecision } from '../src/core/game/landing';
-import { Msg } from '../src/core/game/msgs';
+import { Msg, type PassiveMove } from '../src/core/game/msgs';
 import { MagicRitual, type MagicSpell } from '../src/core/game/magic';
 import { TurnOrder } from '../src/core/game/order';
 import { phase, setPhase } from '../src/core/game/phase';
 import { PassiveGate } from '../src/core/game/passive';
-import { Detention, Points, StaySentence, Villain, Wallet, type PlayerSetup } from '../src/core/game/player';
+import {
+  BankBalance,
+  Detention,
+  Points,
+  StaySentence,
+  TokenPosition,
+  Villain,
+  Wallet,
+  type PlayerSetup,
+} from '../src/core/game/player';
 import { Rng } from '../src/core/rng';
 import { GameRules } from '../src/core/game/rules';
+import { GameSession } from '../src/core/game/session';
 import { Ledger } from '../src/core/game/settle';
 import { ShopStock } from '../src/core/game/shop';
 import { beginGame, installCore, type GameHandles } from '../src/core/game/world';
@@ -416,5 +433,205 @@ describe('AI 座位', () => {
     for (let i = 0; i < 150_000 && phase(g.world) !== 'Over'; i++) g.app.update();
     expect(phase(g.world)).toBe('Over');
     expect(g.handles.session.turnCount).toBeGreaterThan(50);
+  });
+});
+
+// ===== P2-12：AI 的三条判据与敌意选目标 =====
+
+const itemCardSet = (): CardSet =>
+  CardSet.fromJson(
+    JSON.parse(readFileSync(new URL('../public/assets/data/cards/item_cards.json', import.meta.url), 'utf8')),
+  );
+
+describe('P2-12：AI 的三条判据', () => {
+  it('买地判据（07 §3.3(1)）：现金 + 存款 − 价格 > min(初始资金 5%, 7000)×PI', () => {
+    const g = boot([HUMAN, ...seats([{ ...AI_PROFILES.PLAIN, fumble: 0 }])]);
+    const w = g.world;
+    const ai = g.handles.players[1]!;
+    const ledger = w.res(Ledger);
+    const land = g.board.lands[0]!.id;
+    const price = ledger.buyPrice(ai, land)!;
+    const pi = w.res(GameSession).priceIndex;
+    const reserve = Math.min(Math.trunc(w.res(GameRules).startCash * 0.05), 7000) * pi;
+    const wallet = w.get(ai, Wallet)!;
+    const bank = w.get(ai, BankBalance)!;
+    const offer = (): void => {
+      w.res(PendingDecision).offer(ai, { kind: 'Buy', land });
+      setPhase(w, 'WaitDecision');
+      run(g, 30);
+    };
+
+    // 现金 + 存款 − 价格 恰好等于保底 → 不买（判据是**严格大于**）
+    wallet.cash = price;
+    bank.deposit = reserve;
+    offer();
+    expect(ledger.view(land)!.owner).toBeNull();
+
+    // 压过保底一线：买
+    bank.deposit = reserve + 1;
+    offer();
+    expect(ledger.view(land)!.owner).toBe(ledger.idOf(ai));
+  });
+
+  it('每回合只试一种（07 §3.2 第 4 步）：抽到道具就不出牌，抽到卡就不埋东西', () => {
+    let triedCard = 0;
+    for (const seed of [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
+      const g = boot(seats([{ ...AI_PROFILES.SHARK, fumble: 0 }, AI_PROFILES.PLAIN]), 'prototype', seed);
+      const w = g.world;
+      const ai = g.handles.players[0]!;
+      const other = g.handles.players[1]!;
+      w.setRes(new ItemCards(itemCardSet()));
+      // 对方名下有值钱的地 → 陷害卡值得打
+      const e = w.res(ActiveBoard).lands.get(0)!;
+      w.get(e, Owner)!.id = w.res(Ledger).idOf(other)!;
+      w.get(e, BuildingLevel)!.level = 2;
+      gainCard(w, ai, 'item_frame');
+
+      // 冻住电脑，等回合机停在它的 WaitRoll
+      w.res(AiClock).readyAt = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 50 && phase(w) !== 'WaitRoll'; i++) g.app.update();
+      expect(w.res(TurnOrder).current()).toBe(ai);
+      w.res(AiClock).readyAt = 0;
+      run(g, 5);
+
+      const errands = w.res(AiErrands);
+      expect(errands.tried?.player).toBe(ai);
+      if (errands.tried?.what === 'Card') {
+        triedCard += 1;
+        expect(errands.playedCard, '抽到卡就出牌').not.toBeNull();
+        expect(errands.planted, '抽到卡就不埋东西').toBeNull();
+      } else {
+        expect(errands.playedCard, '抽到道具就不出牌').toBeNull();
+      }
+    }
+    expect(triedCard, '八个种子里至少有一个抽到卡').toBeGreaterThan(0);
+  });
+
+  it('拍卖出价上限（07 §3.3(9)）：稀缺系数、估值、封顶与现金三者取小', () => {
+    const n = auctionNumbers({
+      level: 2,
+      same: 0,
+      opening: 1000,
+      price: 1000,
+      pi: 1,
+      free: 0,
+      total: 10,
+      r: 0.5,
+      capRand: 0,
+    });
+    expect(n.scarcity).toBe(6); // 6 − 4 × 0/10
+    expect(n.value).toBe(Math.trunc(((2 >> 1) + 1) * 1000 * 1 * 6 * 0.5));
+    expect(n.cap).toBe(3000); // 地价 × PI × (3 + 0)
+    expect(auctionCeiling(n, 999_999)).toBe(Math.min(n.value, n.cap));
+    expect(auctionCeiling(n, 100), '现金不够时以现金为上限').toBe(100);
+
+    // 估值这一头也能当上限：封顶给得够高时就是估值说了算
+    const rich = auctionNumbers({
+      level: 0,
+      same: 0,
+      opening: 1000,
+      price: 10000,
+      pi: 1,
+      free: 0,
+      total: 10,
+      r: 0.5,
+      capRand: 0,
+    });
+    expect(rich.cap).toBe(30000);
+    expect(auctionCeiling(rich, 999_999)).toBe(rich.value);
+
+    // 地越稀缺，估值越低（稀缺系数 = 6 − 4 × 无主占比）
+    const plenty = auctionNumbers({
+      level: 2,
+      same: 0,
+      opening: 1000,
+      price: 1000,
+      pi: 1,
+      free: 10,
+      total: 10,
+      r: 0.5,
+      capRand: 0,
+    });
+    expect(plenty.scarcity).toBe(2);
+    expect(plenty.value).toBeLessThan(n.value);
+
+    // 同一路段自己手里的地越多，估值越高
+    const own = auctionNumbers({
+      level: 2,
+      same: 2,
+      opening: 1000,
+      price: 1000,
+      pi: 1,
+      free: 0,
+      total: 10,
+      r: 0.5,
+      capRand: 0,
+    });
+    expect(own.value).toBeGreaterThan(n.value);
+  });
+});
+
+describe('P2-12：AI 用敌意值选目标', () => {
+  it('嫁祸卡的对象是敌意值最高的那位（04 §2.6）', () => {
+    const g = boot(seats([{ ...AI_PROFILES.SHARK, fumble: 0 }, AI_PROFILES.PLAIN, AI_PROFILES.PLAIN]));
+    const w = g.world;
+    const [ai, rich, hated] = g.handles.players as [Entity, Entity, Entity];
+    w.setRes(new ItemCards(itemCardSet()));
+    // 对方名下有一块 5 级的徐家汇：过路费 8000（够大，嫁祸卡会被问起）
+    const e = w.res(ActiveBoard).lands.get(3)!;
+    w.get(e, Owner)!.id = w.res(Ledger).idOf(rich)!;
+    w.get(e, BuildingLevel)!.level = 5;
+    // 嫁祸卡在 AI 手里
+    gainCard(w, ai, 'item_shift');
+    // 「最恨的那位」什么地产都没有，只是敌意值最高
+    updateHostility(w, ai, hated, 500);
+
+    // 让电脑走到自己的回合，再踩上那块地
+    w.res(AiClock).readyAt = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 50 && phase(w) !== 'WaitRoll'; i++) g.app.update();
+    expect(w.res(TurnOrder).current()).toBe(ai);
+    w.get(ai, TokenPosition)!.tile = g.board.tilesBoundToLand(3)[0]!;
+    setPhase(w, 'Landed');
+    g.app.update();
+
+    // 门在问「嫁祸给谁」
+    expect(w.res(PassiveGate).asking()?.[1]).toBe('Shift');
+
+    w.res(AiClock).readyAt = 0;
+    aiAnswerSystem(w, new SystemRuntime(w));
+    const answers = w.messages.read(Msg.PassiveAnswered, 0)[0] as { move: PassiveMove }[];
+    expect(answers.at(-1)!.move).toEqual({ kind: 'Shift', to: hated });
+  });
+
+  it('陷害卡打的是最恨的那位，不是最值钱的那位（04 §2.6）', () => {
+    let played = 0;
+    for (const seed of [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
+      const g = boot(seats([{ ...AI_PROFILES.SHARK, fumble: 0 }, AI_PROFILES.PLAIN, AI_PROFILES.PLAIN]), 'prototype', seed);
+      const w = g.world;
+      const [ai, rich, hated] = g.handles.players as [Entity, Entity, Entity];
+      w.setRes(new ItemCards(itemCardSet()));
+      // 「最值钱的那位」：名下有一块 2 级的南京路
+      const e = w.res(ActiveBoard).lands.get(0)!;
+      w.get(e, Owner)!.id = w.res(Ledger).idOf(rich)!;
+      w.get(e, BuildingLevel)!.level = 2;
+      // 「最恨的那位」：什么地产都没有，但敌意值最高
+      updateHostility(w, ai, hated, 500);
+      gainCard(w, ai, 'item_frame');
+
+      w.res(AiClock).readyAt = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 50 && phase(w) !== 'WaitRoll'; i++) g.app.update();
+      expect(w.res(TurnOrder).current()).toBe(ai);
+      w.res(AiClock).readyAt = 0;
+      run(g, 5);
+
+      const errands = w.res(AiErrands);
+      if (errands.tried?.what !== 'Card') continue; // 这一位抽到的是道具（每回合只试一种）
+      expect(errands.playedCard, '抽到卡就出牌').not.toBeNull();
+      played += 1;
+      // 陷害卡的效果就是「关进监狱 5 天」—— 看世界状态，不看消息（消息一出就被消费掉了）
+      expect(w.get(hated, Detention), '打的是最恨的那位').toBeDefined();
+      expect(w.get(rich, Detention), '不是最值钱的那位').toBeUndefined();
+    }
+    expect(played, '八个种子里至少有一个抽到卡').toBeGreaterThan(0);
   });
 });

@@ -3,6 +3,7 @@ import type { Entity, World } from '../ecs/world';
 import type { Heading as HeadingName, Mount as MountName, TileIndex } from '../ids';
 import type { Rng } from '../rng';
 import type { AiProfile } from './ai';
+import { Hostility } from './hostility';
 import { Inventory } from './items';
 
 /**
@@ -377,6 +378,7 @@ export function spawnPlayers(
       new Mount('Foot'),
       new WalkQueue(),
       new LotteryTickets(),
+      new Hostility(new Array(setup.players.length).fill(0)),
       Inventory.starting(),
     );
     out.push(e);

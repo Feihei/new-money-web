@@ -35,7 +35,7 @@ import { Time, type SysFn } from '../ecs/app';
 import type { Entity, World } from '../ecs/world';
 import { DIE_FACES, Rng } from '../rng';
 import { ActiveBoard } from './active';
-import { Auction } from './auction';
+import { Auction, type Lot } from './auction';
 import { BUILDING_KINDS, FACILITY_MAX_LEVEL, facilityUpgradable, type BoardDef, type BuildingKind } from './board';
 import { HolidaySet } from './calendar';
 import { ItemCards, type CardDef, type CardEffect } from './cards';
@@ -53,6 +53,7 @@ import {
   type LandView,
 } from './economy';
 import { Hand } from './hand';
+import { mostHostile } from './hostility';
 import { Inventory, ITEM_KINDS, type ItemKind } from './items';
 import { Facility } from './land';
 import { PendingDecision } from './landing';
@@ -175,6 +176,13 @@ export class AiErrands {
   rebalanced: { player: Entity; turn: number } | null = null;
   playedCard: { player: Entity; turn: number } | null = null;
   planted: { player: Entity; turn: number } | null = null;
+  /**
+   * 这一回合试的是**卡**还是**道具**（原版 07 §3.2 第 4 步：`rand() & 1`，
+   * 为 1 试卡、为 0 试道具 —— **每回合只试其中一种**）。
+   *
+   * 它是「一回合一抽」的闸门：抽完就记下这一回合试过哪一种，另一条路这一回合就不碰。
+   */
+  tried: { player: Entity; turn: number; what: 'Card' | 'Item' } | null = null;
   /**
    * 远程建设（日产建设公司）一回合只动一块地。
    *
@@ -445,6 +453,62 @@ function fumble(w: World, profile: AiProfile): boolean {
   return w.res(Rng).pickAi() < profile.fumble;
 }
 
+/**
+ * 拍卖出价上限的三段算术（07 §3.3(9) / `fcn_00439f0d`）：
+ *
+ * ```
+ * r        = 0.5 + rand()/32767 × 0.3              （0.5–0.8）
+ * 稀缺系数 = 6 − 4 × (无主地数 / 总地数)
+ * 估值 v   = trunc(((等级 >> 1) + 1 + 同名街道自有地数) × 起拍价 × PI × 稀缺系数 × r)
+ * 封顶     = trunc(地价 × PI × (3 + rand()/65536))
+ * 上限     = min(v, 封顶, 现金)
+ * ```
+ *
+ * 拆成纯函数是为了让用例能逐条钉住这几个数 —— 竞价公式错一位，
+ * 「电脑为什么不出价」这种症状在局面上根本看不出来。
+ */
+export interface AuctionNumbers {
+  /** 稀缺系数 = 6 − 4 × (无主地数 / 总地数) */
+  scarcity: number;
+  /** 估值 v */
+  value: number;
+  /** 封顶 */
+  cap: number;
+}
+
+export function auctionNumbers(args: {
+  /** 这一块地的等级 */
+  level: number;
+  /** 同名街道自有地数 */
+  same: number;
+  /** 起拍价（已过物价） */
+  opening: number;
+  /** 地价（未过物价） */
+  price: number;
+  /** 物价指数 */
+  pi: number;
+  /** 同类地里的无主块数 */
+  free: number;
+  /** 同类地的总块数 */
+  total: number;
+  /** rand()/32767 × 0.3 + 0.5 */
+  r: number;
+  /** rand()/65536 */
+  capRand: number;
+}): AuctionNumbers {
+  const scarcity = 6 - (4 * args.free) / Math.max(1, args.total);
+  const value = Math.trunc(
+    ((args.level >> 1) + 1 + args.same) * args.opening * args.pi * scarcity * args.r,
+  );
+  const cap = Math.trunc(args.price * args.pi * (3 + args.capRand));
+  return { scarcity, value, cap };
+}
+
+/** 出价上限 = min(估值, 封顶, 现金)。 */
+export function auctionCeiling(n: AuctionNumbers, cash: number): number {
+  return Math.min(n.value, n.cap, cash);
+}
+
 /** 读世界、写候选表。一条规则一条读数，不在 system 里各写一遍。 */
 class AiHand {
   constructor(private readonly w: World) {}
@@ -711,13 +775,27 @@ class AiHand {
 
   // ----- 11 张打分表 -----
 
-  buyTable(subject: Entity, profile: AiProfile, land: number): Candidates {
+  /**
+   * 买地（07 §3.3(1) / 02 §12.1）：
+   *
+   * ```
+   * 保底 = min(trunc(初始资金 × 0.05), 7000) × PI
+   * 买   ⇔ 现金 + 存款 − 价格 > 保底
+   * ```
+   *
+   * 这条判据**不看性格、不随机**（原版 `fcn_0041d7d4` 就是这一句），
+   * 所以性格那条保命线不再叠加在这里 —— 它留在加盖、埋物与出牌上。
+   * 另一个前置条件照旧：钱要**用现金**付（现金不够就根本不会成交）。
+   */
+  buyTable(subject: Entity, _profile: AiProfile, land: number): Candidates {
     const table = new Candidates();
     table.add(0, { kind: 'Decide', action: 'Decline' });
     const price = this.ledger.buyPrice(subject, land);
-    if (price !== undefined && this.canAfford(subject, profile, price)) {
-      table.add(1, { kind: 'Decide', action: 'Accept' });
-    }
+    if (price === undefined) return table;
+    if (this.ledger.balance(subject) < price) return table;
+    const reserve = Math.min(Math.trunc(this.rules.startCash * 0.05), 7000) * this.session.priceIndex;
+    const left = this.ledger.balance(subject) + this.ledger.bankOf(subject).deposit - price;
+    if (left > reserve) table.add(1, { kind: 'Decide', action: 'Accept' });
     return table;
   }
 
@@ -855,16 +933,51 @@ class AiHand {
     return table;
   }
 
-  bidTable(subject: Entity, profile: AiProfile): Candidates {
+  /**
+   * 电脑的出价上限（07 §3.3(9) / `fcn_00439f0d`）：
+   *
+   * 算术本身在模块级的 `auctionNumbers` / `auctionCeiling`（纯函数，用例直接钉它）。
+   * 两个随机数都走 AI 那条子流（「AI 想了多久」不该改变骰子与牌序）。
+   */
+  bidCeiling(subject: Entity, lot: Lot): number {
+    const def = this.board.land(lot.land);
+    if (!def) return 0;
+    const pi = this.session.priceIndex;
+    const level = this.ledger.view(lot.land)?.level ?? 0;
+    const commercial = def.landType === 'commercial';
+    // 稀缺系数按**同一类地**算：住宅看住宅，设施看设施（重制版也是这么分的）
+    const kin = this.ledger
+      .views()
+      .filter((v) => (this.board.land(v.id)?.landType === 'commercial') === commercial);
+    const free = kin.filter((v) => v.owner === null).length;
+    // 同名街道自有地数（设施不参与那一项）
+    const me = this.ledger.idOf(subject);
+    const same =
+      commercial || me === undefined
+        ? 0
+        : kin.filter((v) => v.owner === me && v.group === def.group).length;
+    const numbers = auctionNumbers({
+      level,
+      same,
+      opening: lot.opening,
+      price: def.price,
+      pi,
+      free,
+      total: kin.length,
+      r: 0.5 + this.w.res(Rng).pickAi() * 0.3,
+      capRand: this.w.res(Rng).pickAi(),
+    });
+    return auctionCeiling(numbers, this.ledger.balance(subject));
+  }
+
+  bidTable(subject: Entity, _profile: AiProfile): Candidates {
     const table = new Candidates();
     table.add(0, { kind: 'Bid', what: 'Withdraw' });
     const lot = this.w.res(Auction).lot;
     if (!lot || lot.bidder() !== subject) return table;
-    const worth = this.ledger.marketValue(lot.land);
-    if (worth === undefined) return table;
-    const ceiling = Math.round(worth * (1 + profile.debt));
+    const ceiling = this.bidCeiling(subject, lot);
     const needed = lot.nextAmount();
-    if (needed <= ceiling && this.canAfford(subject, profile, needed)) {
+    if (needed <= ceiling && this.ledger.balance(subject) >= needed) {
       table.add(ceiling - needed, { kind: 'Bid', what: 'Raise' });
     }
     return table;
@@ -975,12 +1088,26 @@ class AiHand {
     } else {
       table.add(0, { kind: 'Gate', move: { kind: 'Decline' } });
       if (profile.harm >= HARM_START) {
-        for (const foe of this.foes(subject)) {
-          table.add(this.affairValue(foe, aff) * profile.harm, { kind: 'Gate', move: { kind: 'Shift', to: foe } });
+        // 电脑的嫁祸对象（04 §2.6）：敌意值最高的那位；全都是 0 时，
+        // 从「还在场上、且没被关着」的那些里随机挑一个
+        const target = mostHostile(this.w, subject) ?? this.randomFoe(subject);
+        if (target !== undefined) {
+          table.add(this.affairValue(target, aff) * profile.harm, { kind: 'Gate', move: { kind: 'Shift', to: target } });
         }
       }
     }
     return table;
+  }
+
+  /**
+   * 电脑的嫁祸对象在「敌意全是 0」时的兜底（04 §2.6）：
+   * 从「仍在游戏、且不在饭店/消失/牢/院」的其他玩家里随机挑一个；一个都没有就不嫁祸。
+   */
+  private randomFoe(subject: Entity): Entity | undefined {
+    const pool = this.foes(subject).filter((foe) => !this.ledger.detained(foe));
+    if (pool.length === 0) return undefined;
+    const at = this.w.res(Rng).pickAi();
+    return pool[Math.min(pool.length - 1, Math.floor(at * pool.length))];
   }
 
   bailTable(subject: Entity, profile: AiProfile, place: DetentionPlace): Candidates {
@@ -1104,10 +1231,20 @@ class AiHand {
     return out;
   }
 
-  /** 陷害：挑挡在我前面最贵的那位。 */
+  /**
+   * 陷害卡：原版挑的是**敌意值最高的那位**（04 §2.6 / 07 §3.3(10)）。
+   *
+   * 一个敌意都没有的时候才退回本作自己的尺（「挡在我前面最贵的那位」）。
+   */
   private detainAims(subject: Entity, profile: AiProfile): [number, CardAim][] {
     if (profile.harm < HARM_START) return [];
     const out: [number, CardAim][] = [];
+    const hated = mostHostile(this.w, subject);
+    if (hated !== undefined && !this.ledger.detained(hated)) {
+      const score = Math.max(1, Math.round(this.rentSum(subject, hated) * profile.harm));
+      out.push([score, { kind: 'Player', player: hated }]);
+      return out;
+    }
     for (const foe of this.foes(subject)) {
       if (this.ledger.detained(foe)) continue;
       const value = this.rentSum(subject, foe) * profile.harm;
@@ -1466,36 +1603,25 @@ export const aiRollSystem: SysFn = (w) => {
   const errands = w.res(AiErrands);
   const turn = turnOf(w);
 
-  // 1. 出牌
-  if (!sameErrand(errands.playedCard, current, turn)) {
-    let played = false;
-    const table = hand.cardTable(current, profile);
+  // 1. 出牌 / 2. 埋东西：原版 07 §3.2 第 4 步 `rand() & 1` —— 为 1 试卡、为 0 试道具，
+  // **每回合只试其中一种**。这一位抽一次就定了：抽到卡就不碰道具，抽到道具就不碰卡。
+  if (!sameErrand(errands.tried, current, turn)) {
+    const what = Math.floor(w.res(Rng).pickAi() * 2) === 1 ? 'Card' : 'Item';
+    errands.tried = { player: current, turn, what };
+    const table = what === 'Card' ? hand.cardTable(current, profile) : hand.plantTable(current, profile);
     if (table.hasMove()) {
       const mv = table.take(fumble(w, profile));
-      if (mv && mv.kind === 'Play' && mv.move.kind === 'Card') {
+      const acted =
+        mv !== undefined &&
+        (what === 'Card'
+          ? mv.kind === 'Play' && mv.move.kind === 'Card'
+          : mv.kind === 'Place' && mv.move.kind === 'Plant');
+      if (acted && mv !== undefined) {
         charge(w);
         hand.emit(current, mv);
-        played = true;
+        return;
       }
     }
-    errands.playedCard = { player: current, turn };
-    if (played) return;
-  }
-
-  // 2. 埋东西
-  if (!sameErrand(errands.planted, current, turn)) {
-    let planted = false;
-    const table = hand.plantTable(current, profile);
-    if (table.hasMove()) {
-      const mv = table.take(fumble(w, profile));
-      if (mv && mv.kind === 'Place' && mv.move.kind === 'Plant') {
-        charge(w);
-        hand.emit(current, mv);
-        planted = true;
-      }
-    }
-    errands.planted = { player: current, turn };
-    if (planted) return;
   }
 
   // 3. 理财

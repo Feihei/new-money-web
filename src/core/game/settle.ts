@@ -7,9 +7,10 @@ import { Charge, Corrections, stage, type ChargeKind } from './charge';
 import { buildOpAllowed, facilityHasFee, type BuildDeny } from './build';
 import { FACILITY_MAX_LEVEL, facilityUpgradable, type BuildingKind } from './board';
 import { strike, type LandDamage } from './damage';
-import { bankCounterActive, bankCounterAdd, bankCounterDays, canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanDueDay, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, withdrawPlan } from './economy';
+import { bankCounterActive, bankCounterAdd, bankCounterDays, canBuy, canUpgrade, canUpgradeFacility, calculateRent, calcMaxLoan, depositInterest, depositPlan, estateValue, landPrice, loanDueDay, loanPlan, mortgageCashout, netWorth, priceIndex, redeemCost, repayPlan, tollSplit, withdrawPlan } from './economy';
 import type { LandView } from './economy';
 import { deniesAcquire, extraLevels, heldGod, takesLanding, type God } from './gods';
+import { Hostility } from './hostility';
 import { areaOfLands, BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind } from './land';
 import type { LandArea } from './cards';
 import { Msg, type CashCause } from './msgs';
@@ -738,8 +739,42 @@ export class Ledger {
       this.bankrupt(staged.payer, staged.amount);
       return undefined;
     }
-    if (staged.payee !== null) this.credit(staged.payee, staged.amount);
+    if (staged.payee !== null) {
+      // 同盟分账（02 §3.7）：地主收自己那一份，同盟伙伴直接收他那一份
+      const share = this.allyShareOf(staged);
+      this.credit(staged.payee, staged.amount - share.amount);
+      if (share.ally !== undefined) this.credit(share.ally, share.amount);
+      // 敌意**不在这里记**：原版是「神明修正之后、免费卡与嫁祸卡之前」记的，
+      // 那一格在 `passive.ts` 的过门处（`noteRentHostility`）—— 免单与嫁祸都不改它记给谁
+    }
     return staged;
+  }
+
+  /**
+   * 同盟伙伴那一份（02 §3.3 的 `allyRatio` 与 §3.7 的两笔转账）：
+   * 付款人这笔过路费里，直接进同盟伙伴口袋的那部分。
+   *
+   * 只有「收款人就是地主」这一路才分：间谍那条（钱改交给雇主）照旧整笔给收款人。
+   */
+  private allyShareOf(staged: Charge): { ally: Entity | undefined; amount: number } {
+    const none = { ally: undefined, amount: 0 };
+    if (staged.kind.kind !== 'Rent' || staged.payee === null) return none;
+    const view = this.view(staged.kind.land);
+    if (!view || view.owner === null) return none;
+    if (this.idOf(staged.payee) !== view.owner) return none;
+    const allySeat = view.ownerAlly ?? null;
+    if (allySeat === null) return none;
+    const ally = this.holder(allySeat);
+    if (ally === undefined) return none;
+    const split = tollSplit(this.active.def, view, this.views(), this.rules, {
+      payer: staged.payer === null ? undefined : this.idOf(staged.payer),
+      ownerAlly: allySeat,
+    });
+    if (split.total <= 0 || split.allyShare <= 0) return none;
+    // 神明修正改的是总额，比例不变
+    const amount = Math.trunc(staged.amount * (split.allyShare / split.total));
+    if (amount <= 0) return none;
+    return { ally, amount };
   }
 
   /** 加钱的唯一入口；`amount <= 0` 什么都不做。 */  credit(player: Entity, amount: number): void {
@@ -837,6 +872,15 @@ export class Ledger {
       }
     }
     this.world.set(player, new Bankrupt());
+    // 破产：他人对这一位的敌意清零（原版 02 §9.3；自己的那份也一并归零）
+    const own = this.world.get(player, Hostility);
+    if (own) own.values.fill(0);
+    if (pid !== undefined) {
+      for (const [other] of this.solvent()) {
+        const held = this.world.get(other, Hostility);
+        if (held) held.set(pid, 0);
+      }
+    }
     this.world.send(Msg.PlayerBankrupt, { player, unpaid });
   }
 

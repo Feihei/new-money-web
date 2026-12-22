@@ -121,7 +121,7 @@ function plotRent(def: BoardDef, land: LandView, rules: GameRules): number {
  * 商业地只看自己那一份（设施收费不走租金表）。
  *
  * 免收判定走 `tollExemptReason`（原版 02 §3.4 九条）；原地主被关着 / 查封 / 附身死神都归零。
- * 同盟分账（原版 §3.3 的 allyRatio）留待 P2-12 同盟落地。
+ * 同盟分账（原版 02 §3.3 的 allyRatio）见 `tollSplit`。
  */
 export function calculateRent(
   def: BoardDef,
@@ -130,10 +130,62 @@ export function calculateRent(
   rules: GameRules,
   ctx: TollContext = {},
 ): number {
+  return tollSplit(def, land, all, rules, ctx).total;
+}
+
+/** 过路费的三份账：付款人应付多少、地主拿多少、同盟伙伴拿多少（02 §3.3 / §3.7）。 */
+export interface TollSplit {
+  /** 付款人应付的总额（地主部分 + 同盟伙伴部分）。 */
+  total: number;
+  /** 地主那一份。 */
+  ownerShare: number;
+  /** 同盟伙伴那一份（没有同盟、没有同段地就是 0）。 */
+  allyShare: number;
+}
+
+/**
+ * 过路费与**同盟分账**（原版 02 §3.3 的 `allyRatio` 与 §3.7 的两笔转账）：
+ *
+ * ```
+ * base     = 地主在同名路段（或连锁）的过路费
+ * allyPart = 同盟伙伴在同名路段（或连锁）的过路费
+ * total    = base + allyPart
+ * allyShare = trunc(total × allyPart / total)；ownerShare = total − allyShare
+ * ```
+ *
+ * 地主与伙伴**各收各的那一份**（收款进现金，与本作其它过路费一致）。
+ */
+export function tollSplit(
+  def: BoardDef,
+  land: LandView,
+  all: readonly LandView[],
+  rules: GameRules,
+  ctx: TollContext = {},
+): TollSplit {
+  const none: TollSplit = { total: 0, ownerShare: 0, allyShare: 0 };
+  if (land.owner === null) return none;
+  if (land.mortgaged) return none;
+  if (tollExemptReason(land, ctx) !== undefined) return none;
+  const base = ownerPart(def, land, all, rules, ctx);
+  const allySeat = ctx.ownerAlly !== undefined ? ctx.ownerAlly : (land.ownerAlly ?? null);
+  if (allySeat === null) return { total: base, ownerShare: base, allyShare: 0 };
+  const part = allyPart(def, land, all, rules, allySeat, ctx);
+  if (part <= 0) return { total: base, ownerShare: base, allyShare: 0 };
+  const total = base + part;
+  const allyShare = Math.trunc(total * (part / total));
+  return { total, ownerShare: total - allyShare, allyShare };
+}
+
+/** 地主自己在这一路段（或连锁）的过路费。 */
+function ownerPart(
+  def: BoardDef,
+  land: LandView,
+  all: readonly LandView[],
+  rules: GameRules,
+  ctx: TollContext,
+): number {
   const owner = land.owner;
   if (owner === null) return 0;
-  if (land.mortgaged) return 0;
-  if (tollExemptReason(land, ctx) !== undefined) return 0;
   const group = land.group;
   if (group === undefined) return plotRent(def, land, rules);
   if (def.land(land.id)?.landType === 'commercial') return plotRent(def, land, rules);
@@ -141,6 +193,30 @@ export function calculateRent(
   for (const o of all) {
     if (o.group !== group) continue;
     if (o.owner !== owner) continue;
+    if (o.mortgaged) continue;
+    if (tollExemptReason(o, { payer: ctx.payer, ownerAlly: o.ownerAlly }) !== undefined) continue;
+    const t: LandType | undefined = def.land(o.id)?.landType;
+    if (t === 'commercial') continue;
+    sum += plotRent(def, o, rules);
+  }
+  return sum;
+}
+
+/** 同盟伙伴在同一路段的地并入总额（02 §3.3 的 `allyPart`）；伙伴自己被关着就不收他那份。 */
+function allyPart(
+  def: BoardDef,
+  land: LandView,
+  all: readonly LandView[],
+  rules: GameRules,
+  allySeat: number,
+  ctx: TollContext,
+): number {
+  const group = land.group;
+  if (group === undefined) return 0;
+  let sum = 0;
+  for (const o of all) {
+    if (o.group !== group) continue;
+    if (o.owner !== allySeat) continue;
     if (o.mortgaged) continue;
     if (tollExemptReason(o, { payer: ctx.payer, ownerAlly: o.ownerAlly }) !== undefined) continue;
     const t: LandType | undefined = def.land(o.id)?.landType;

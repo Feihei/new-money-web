@@ -6,6 +6,7 @@ import { ActiveBoard } from './active';
 import { AtmAccess } from './bank';
 import { bankCounterTick } from './economy';
 import { agePossession, drainCards } from './gods';
+import { updateHostility } from './hostility';
 import { Inventory } from './items';
 import { refreshStockQuotas } from './market';
 import { offerOwnLand, PendingDecision } from './landing';
@@ -105,10 +106,18 @@ export const beginTurnSystem: SysFn = (w) => {
   const kept = agePossession(w, player);
   if (kept !== undefined) drainCards(w, player, kept);
   // 同盟计数：每个自己的回合开始走一格；走到末日后的下一回合解除双方同盟
+  // 同盟每日：双方各 −20×PI（04 §3.29 / 07 §3.3(10)）—— 就在同盟计数递减的那一处
   const ally = w.get(player, Ally);
   if (ally) {
     if (ally.value === -1) endAlly(w, player);
-    else ally.value = bankCounterTick(ally.value);
+    else {
+      if (ally.value > 0) {
+        const relief = -20 * w.res(GameSession).priceIndex;
+        updateHostility(w, player, ally.ally, relief);
+        updateHostility(w, ally.ally, player, relief);
+      }
+      ally.value = bankCounterTick(ally.value);
+    }
   }
   const pos = w.get(player, TokenPosition);
   const held = w.get(player, Detention);

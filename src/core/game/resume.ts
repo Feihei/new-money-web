@@ -21,6 +21,7 @@ import { CouponBoxes } from './coupon';
 import { Decks } from './deck';
 import { Possession } from './gods';
 import { Hand } from './hand';
+import { Hostility } from './hostility';
 import { Inventory, ItemSupply } from './items';
 import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { Landing, PendingDecision } from './landing';
@@ -266,6 +267,8 @@ function restorePlayer(w: World, e: Entity, p: GameSnapshot['players'][number]):
   else w.remove(e, Sleepwalk);
   if (p.insured) w.set(e, new Insured(p.insured.insurer, p.insured.daysLeft, p.insured.indemnityPerDay));
   else w.remove(e, Insured);
+  // 敌意值（按座位号）；旧档没有这一项 → 空表（人人都还在 0 上）
+  must(w.get(e, Hostility), 'Hostility', e).values = [...(p.hostility ?? [])];
   if (p.bankrupt) w.set(e, new Bankrupt());
   else w.remove(e, Bankrupt);
   if (p.possession) w.set(e, new Possession(p.possession.god, p.possession.daysLeft, p.possession.origin));

@@ -25,6 +25,7 @@ import { Decks, type CardKind, type DeckOrder, type DeckState } from './deck';
 import type { LandStatus } from './economy';
 import { Possession, type God } from './gods';
 import { Hand } from './hand';
+import { Hostility } from './hostility';
 import { Inventory, ItemSupply, type ItemKind } from './items';
 import { BuildingLevel, Facility, LandTag, Mortgaged, Owner, PlotKind, RentLedger } from './land';
 import { PendingDecision } from './landing';
@@ -182,6 +183,8 @@ export interface PlayerSnapshot {
   sleepwalkTurns?: number | null;
   /** P1-6：同盟对象与天数；旧档缺省按 null。 */
   ally?: { ally: SeatRef; turns: number } | null;
+  /** P2-12：敌意值（按座位号，下标 = 座位）；旧档缺省按空表。 */
+  hostility?: number[];
   insured: InsuredSnapshot | null;
   bankrupt: boolean;
   possession: PossessionSnapshot | null;
@@ -440,6 +443,7 @@ function capturePlayers(w: World): PlayerSnapshot[] {
       ally: w.get(e, Ally)
         ? { ally: seatOf(w, w.get(e, Ally)!.ally), turns: w.get(e, Ally)!.value }
         : null,
+      hostility: [...(w.get(e, Hostility)?.values ?? [])],
       insured: insuredSnapshot(w.get(e, Insured)),
       bankrupt: w.has(e, Bankrupt),
       possession: possessionSnapshot(w.get(e, Possession)),

@@ -416,6 +416,7 @@ export const playCardSystem: SysFn = (w, rt) => {
         r.aim,
         { kind: 'Played', card: briefOf(def), player: r.player },
         { kind: 'Card', founder: r.player },
+        def.id,
       ),
     );
   }
